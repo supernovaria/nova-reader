@@ -266,6 +266,7 @@ export function assembleDocument(raw: RawIngestResult): NovaDocument {
     blocks,
     headings,
     footnotes: raw.footnotes,
+    ...(raw.anchors && Object.keys(raw.anchors).length > 0 ? { anchors: raw.anchors } : {}),
     tokens,
     sentenceStarts,
     chunks2,

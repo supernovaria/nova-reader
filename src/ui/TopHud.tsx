@@ -43,7 +43,10 @@ export function TopHud(props: TopHudProps) {
   const { engine } = props;
   const doc = engine.doc.value;
   const settings = engine.settings.value;
-  const currentIndex = engine.currentIndex.value;
+  const currentIndex = engine.displayIndex.value;
+  const lineIndex = engine.currentIndex.value;
+  const showLineTick =
+    engine.mode.value === 'prose' && engine.readingPosition.value !== null && lineIndex !== currentIndex;
   const effectiveWpm = engine.effectiveWpm.value;
   const targetRampActive = engine.targetRampActive.value;
   const activeHeadingIndex = engine.activeHeadingIndex.value;
@@ -65,7 +68,9 @@ export function TopHud(props: TopHudProps) {
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
-  const totalTokens = doc?.tokens.length ?? 0;
+  // Progress, scrubbing and word count cover the counted main text (see bodyEndToken)
+  const totalTokens = doc ? engine.bodyEndToken.value : 0;
+  const inBackMatter = Boolean(doc) && totalTokens < (doc?.tokens.length ?? 0) && currentIndex >= totalTokens;
   const activeHeading =
     doc && activeHeadingIndex >= 0 ? doc.headings[activeHeadingIndex] ?? null : null;
   const docTitle = doc?.meta.title?.trim() || 'Nova Reader';
@@ -178,7 +183,7 @@ export function TopHud(props: TopHudProps) {
 
   const headingTicks =
     doc && totalTokens > 0
-      ? doc.headings.filter((h) => h.level === 1 || h.level === 2)
+      ? doc.headings.filter((h) => (h.level === 1 || h.level === 2) && h.startToken < totalTokens)
       : [];
 
   const displayWord = totalTokens > 0 ? Math.min(totalTokens, currentIndex + 1) : 0;
@@ -215,6 +220,22 @@ export function TopHud(props: TopHudProps) {
             style={{ left: `${(h.startToken / totalTokens) * 100}%` }}
           />
         ))}
+        {showLineTick && totalTokens > 0 && (
+          <span
+            class="nova-progress-line-tick"
+            title="Your line"
+            style={{
+              left: `${
+                Math.min(
+                  100,
+                  engine.getRangeDurationMs(0, totalTokens) > 0
+                    ? (engine.getRangeDurationMs(0, lineIndex) / engine.getRangeDurationMs(0, totalTokens)) * 100
+                    : (lineIndex / totalTokens) * 100,
+                )
+              }%`,
+            }}
+          />
+        )}
         {hoverInfo && (
           <div
             class="nova-progress-tooltip"
@@ -283,7 +304,9 @@ export function TopHud(props: TopHudProps) {
               <span class="nova-hud-meta-dot" aria-hidden="true">
                 •
               </span>
-              <span class="nova-hud-eta">~{formatDuration(remainingMs)} left</span>
+              <span class="nova-hud-eta">
+                {inBackMatter ? 'main text done' : `~${formatDuration(remainingMs)} left`}
+              </span>
             </>
           )}
         </div>

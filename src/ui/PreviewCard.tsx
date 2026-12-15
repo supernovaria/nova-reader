@@ -5,6 +5,8 @@ export interface PreviewInfo {
   title?: string;
   body: string;
   url?: string;
+  /** Figure preview (in-page links to figures) */
+  imageSrc?: string;
 }
 
 export function PreviewCard({
@@ -16,6 +18,7 @@ export function PreviewCard({
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
+  const [imageTick, setImageTick] = useState(0);
 
   useLayoutEffect(() => {
     if (!info) {
@@ -44,7 +47,7 @@ export function PreviewCard({
     }
 
     setCoords({ left: Math.round(left), top: Math.round(top) });
-  }, [info]);
+  }, [info, imageTick]);
 
   if (!info) return null;
 
@@ -60,7 +63,7 @@ export function PreviewCard({
   return (
     <div
       ref={cardRef}
-      class="nova-preview-card"
+      class={info.imageSrc ? 'nova-preview-card nova-preview-card--figure' : 'nova-preview-card'}
       role="tooltip"
       style={{
         left: `${coords ? coords.left : fallbackLeft}px`,
@@ -80,6 +83,15 @@ export function PreviewCard({
           </button>
         )}
       </div>
+      {info.imageSrc && (
+        <img
+          class="nova-preview-image"
+          src={info.imageSrc}
+          alt=""
+          loading="eager"
+          onLoad={() => setImageTick((t) => t + 1)}
+        />
+      )}
       <div class="nova-preview-body">{info.body}</div>
       {info.url && <div class="nova-preview-url">{info.url}</div>}
     </div>

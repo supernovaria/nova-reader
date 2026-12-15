@@ -1,6 +1,24 @@
 import type { MediaPolicy, ReaderMode, ReaderSurface, ResolvedTheme, ThemeChoice } from './types';
 
 export type FontFamilyChoice = 'atkinson' | 'literata' | 'system' | 'mono';
+/** CSS font stacks for the reading font choice */
+export const FONT_STACK_MAP: Record<FontFamilyChoice, string> = {
+  atkinson: "'Atkinson Hyperlegible', sans-serif",
+  literata: "'Literata', Georgia, serif",
+  system: 'system-ui, -apple-system, sans-serif',
+  mono: "'JetBrains Mono', monospace",
+};
+
+export type CitationMarkerStyle = 'quiet' | 'src' | 'dagger' | 'asterisk' | 'dot';
+
+/** [single source, several sources] */
+export const CITATION_MARKER_GLYPHS: Record<CitationMarkerStyle, readonly [string, string]> = {
+  quiet: ['\u00B0', '+'],
+  src: ['[src]', '[srcs]'],
+  dagger: ['\u2020', '\u2021'],
+  asterisk: ['*', '**'],
+  dot: ['\u2022', '\u2022\u2022'],
+};
 
 export interface NovaSettings {
   // Speed & Target Ramp
@@ -36,6 +54,10 @@ export interface NovaSettings {
   adaptivePacing: boolean;
   adaptivePacingStrength: number;
   skipCitations: boolean;
+  /** Progress, words and time left cover the main text only (not appendix / references) */
+  progressMainBodyOnly: boolean;
+  /** Glyph shown in place of hidden citations (prose views) */
+  citationMarker: CitationMarkerStyle;
   showProseOnPause: boolean;
   spotlightDimming: boolean;
   bionicMode: boolean;
@@ -119,6 +141,8 @@ export const DEFAULT_SETTINGS: NovaSettings = {
   adaptivePacing: true,
   adaptivePacingStrength: 1.0,
   skipCitations: false,
+  progressMainBodyOnly: true,
+  citationMarker: 'quiet',
   showProseOnPause: true,
   spotlightDimming: true,
   bionicMode: false,
@@ -240,6 +264,10 @@ export function migrateV1Settings(raw: Record<string, unknown> = {}): NovaSettin
   if (typeof raw.adaptivePacing === 'boolean') next.adaptivePacing = raw.adaptivePacing;
   next.adaptivePacingStrength = clamp(finiteNumber(raw.adaptivePacingStrength, DEFAULT_SETTINGS.adaptivePacingStrength), 0, 2);
   if (typeof raw.skipCitations === 'boolean') next.skipCitations = raw.skipCitations;
+  if (typeof raw.progressMainBodyOnly === 'boolean') next.progressMainBodyOnly = raw.progressMainBodyOnly;
+  if (isOneOf(raw.citationMarker, ['quiet', 'src', 'dagger', 'asterisk', 'dot'] as const)) {
+    next.citationMarker = raw.citationMarker;
+  }
   if (typeof raw.showProseOnPause === 'boolean') next.showProseOnPause = raw.showProseOnPause;
   if (typeof raw.spotlightDimming === 'boolean') next.spotlightDimming = raw.spotlightDimming;
   if (typeof raw.bionicMode === 'boolean') next.bionicMode = raw.bionicMode;
@@ -285,7 +313,7 @@ export function migrateV1Settings(raw: Record<string, unknown> = {}): NovaSettin
       : DEFAULT_SETTINGS.rsvpFontSize;
   next.rsvpFontSize = clamp(finiteNumber(rawRsvpSize, DEFAULT_SETTINGS.rsvpFontSize), 24, 110);
   next.proseFontSize = clamp(finiteNumber(raw.proseFontSize, DEFAULT_SETTINGS.proseFontSize), 14, 32);
-  next.proseMeasureCh = clamp(finiteNumber(raw.proseMeasureCh, DEFAULT_SETTINGS.proseMeasureCh), 45, 90);
+  next.proseMeasureCh = clamp(finiteNumber(raw.proseMeasureCh, DEFAULT_SETTINGS.proseMeasureCh), 30, 120);
   next.proseLineHeight = clamp(finiteNumber(raw.proseLineHeight, DEFAULT_SETTINGS.proseLineHeight), 1.3, 2.2);
 
   // Custom ORP color

@@ -160,7 +160,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       { id: 'rsvp', name: 'Focus RSVP' },
       { id: 'guided', name: 'Guided Context' },
       { id: 'split', name: 'Split View' },
-      { id: 'prose', name: 'Editorial Prose' },
+      { id: 'prose', name: 'Reader (self-paced)' },
     ];
     for (const m of modes) {
       items.push({

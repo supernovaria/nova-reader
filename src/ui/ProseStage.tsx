@@ -1,4 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { CITATION_MARKER_GLYPHS, FONT_STACK_MAP, type CitationMarkerStyle } from '../shared/settings';
+import { sameDocumentUrl } from '../shared/find-on-page';
+import { updateSettings } from '../storage/settings-store';
+
 import {
   TokenFlag,
   type Block,
@@ -288,6 +292,105 @@ function splitBionicParts(text: string): { head: string; tail: string } | null {
   };
 }
 
+const CITE_PUNCT_ONLY_RE = /^[\s()[\];,.:\u2013\u2014-]+$/;
+const CITE_TRAILING_RE = /^[.,;:!?\u2026"'\u201D\u2019]*$/;
+
+interface CitationRun {
+  /** Last token index (inclusive) consumed by the run */
+  end: number;
+  /** Visible word text before an attached citation, e.g. "result" in "result[12]" */
+  prefixText: string | null;
+  citeText: string;
+  trailing: string;
+  count: number;
+}
+
+function isCollapsibleCitation(tok: Token): boolean {
+  return (tok.flags & TokenFlag.Citation) !== 0 && !tok.footnoteId;
+}
+
+function bracketBalance(text: string): number {
+  let d = 0;
+  for (const ch of text) {
+    if (ch === '(' || ch === '[') d++;
+    else if (ch === ')' || ch === ']') d--;
+  }
+  return d;
+}
+
+function countCitationSources(citeText: string): number {
+  const inner = citeText.trim().replace(/^[([]+/, '').replace(/[)\]]+$/, '').trim();
+  const segs = inner.split(/\s*;\s*/).filter((x) => /[\p{L}\p{N}]/u.test(x));
+  if (segs.length === 1 && /^[\d\s,\u2013\u2014-]+$/.test(inner)) {
+    return inner.split(',').length + (/[\u2013\u2014-]/.test(inner) ? 1 : 0);
+  }
+  return Math.max(1, segs.length);
+}
+
+/**
+ * When citations are hidden, a citation (plus stray brackets / semicolons around
+ * it) collapses into one superscript marker instead of leaving "( ; ; )" residue.
+ */
+function detectCitationRun(tokens: Token[], i: number, end: number): CitationRun | null {
+  const tok = tokens[i];
+  let prefixText: string | null = null;
+  let head: string;
+
+  if (isCollapsibleCitation(tok)) {
+    head = tok.raw;
+  } else if (
+    tok.strippedDisplay !== null &&
+    !tok.footnoteId &&
+    /[([]/.test(tok.raw) &&
+    tok.raw.search(/[([]/) > 0
+  ) {
+    const b = tok.raw.search(/[([]/);
+    prefixText = tok.raw.slice(0, b);
+    head = tok.raw.slice(b);
+  } else if (CITE_PUNCT_ONLY_RE.test(tok.raw) && i + 1 < end && isCollapsibleCitation(tokens[i + 1])) {
+    head = tok.raw;
+  } else {
+    return null;
+  }
+
+  const parts = [head];
+  let j = i;
+  while (j + 1 < end) {
+    const nx = tokens[j + 1];
+    if (isCollapsibleCitation(nx)) {
+      parts.push(nx.raw);
+      j++;
+      continue;
+    }
+    if (CITE_PUNCT_ONLY_RE.test(nx.raw)) {
+      if (j + 2 < end && isCollapsibleCitation(tokens[j + 2])) {
+        parts.push(nx.raw);
+        j++;
+        continue;
+      }
+      if (/^[)\]]/.test(nx.raw.trim()) && bracketBalance(parts.join(' ')) > 0) {
+        parts.push(nx.raw);
+        j++;
+      }
+    }
+    break;
+  }
+
+  const combined = parts.join(' ');
+  const lastClose = Math.max(combined.lastIndexOf(')'), combined.lastIndexOf(']'));
+  let citeText = combined;
+  let trailing = '';
+  if (lastClose >= 0 && CITE_TRAILING_RE.test(combined.slice(lastClose + 1))) {
+    citeText = combined.slice(0, lastClose + 1);
+    trailing = combined.slice(lastClose + 1);
+  } else if (prefixText !== null) {
+    return null;
+  }
+  if (!/[\p{L}\p{N}]/u.test(citeText)) return null;
+
+  return { end: j, prefixText, citeText, trailing, count: countCitationSources(citeText) };
+}
+
 function renderTokenBlockDom(
   container: HTMLElement,
   doc: NovaDocument,
@@ -297,6 +400,7 @@ function renderTokenBlockDom(
   >,
   bionicMode: boolean,
   skipCitations: boolean,
+  citationMarker: CitationMarkerStyle,
   tokenAnchors: Array<TokenDomAnchor | null>,
   textNodeMap: WeakMap<Text, TextNodeTokenEntry[]>,
 ): void {
@@ -358,8 +462,61 @@ function renderTokenBlockDom(
   const end = Math.min(block.endToken, doc.tokens.length);
   for (let i = block.startToken; i < end; i++) {
     const tok = doc.tokens[i];
-    const sig = getWrapperSignature(tok, skipCitations);
     const needsSpace = i > block.startToken && tok.continuation === null;
+
+    if (skipCitations) {
+      const run = detectCitationRun(doc.tokens, i, end);
+      if (run) {
+        flushActiveText();
+        activeContainer = fragment;
+        activeSignature = '';
+
+        if (run.prefixText) {
+          if (needsSpace) fragment.appendChild(document.createTextNode(' '));
+          const pNode = document.createTextNode(run.prefixText);
+          fragment.appendChild(pNode);
+          textNodeMap.set(pNode, [{ start: 0, end: run.prefixText.length, tokenIndex: tok.index }]);
+          tokenAnchors[tok.index] = {
+            startNode: pNode,
+            startOffset: 0,
+            endNode: pNode,
+            endOffset: run.prefixText.length,
+          };
+        }
+
+        const [one, many] = CITATION_MARKER_GLYPHS[citationMarker] ?? CITATION_MARKER_GLYPHS.src;
+        const glyph = run.count > 1 ? many : one;
+        const sup = document.createElement('sup');
+        sup.className = 'nova-cite-marker';
+        sup.setAttribute('data-cite-text', run.citeText);
+        sup.setAttribute('data-cite-count', String(run.count));
+        sup.setAttribute('data-cite-style', citationMarker);
+        sup.setAttribute('aria-label', run.count > 1 ? `${run.count} sources` : '1 source');
+        sup.tabIndex = 0;
+        const markerNode = document.createTextNode(glyph);
+        sup.appendChild(markerNode);
+        fragment.appendChild(sup);
+        for (let k = run.prefixText ? i + 1 : i; k <= run.end; k++) {
+          tokenAnchors[k] = {
+            startNode: markerNode,
+            startOffset: 0,
+            endNode: markerNode,
+            endOffset: glyph.length,
+          };
+        }
+
+        if (run.trailing) {
+          const tNode = document.createTextNode(run.trailing);
+          fragment.appendChild(tNode);
+          textNodeMap.set(tNode, [{ start: 0, end: run.trailing.length, tokenIndex: run.end }]);
+        }
+
+        i = run.end;
+        continue;
+      }
+    }
+
+    const sig = getWrapperSignature(tok, skipCitations);
 
     if (sig !== activeSignature) {
       flushActiveText();
@@ -522,6 +679,7 @@ interface TextBlockProps {
   isActiveBlock: boolean;
   bionicMode: boolean;
   skipCitations: boolean;
+  citationMarker: CitationMarkerStyle;
   tokenAnchorsRef: { current: Array<TokenDomAnchor | null> };
   textNodeMapRef: { current: WeakMap<Text, TextNodeTokenEntry[]> };
   onBlockBuilt: () => void;
@@ -533,6 +691,7 @@ function ProseTextBlock({
   isActiveBlock,
   bionicMode,
   skipCitations,
+  citationMarker,
   tokenAnchorsRef,
   textNodeMapRef,
   onBlockBuilt,
@@ -548,11 +707,12 @@ function ProseTextBlock({
       block,
       bionicMode,
       skipCitations,
+      citationMarker,
       tokenAnchorsRef.current,
       textNodeMapRef.current,
     );
     onBlockBuilt();
-  }, [doc, block, bionicMode, skipCitations]);
+  }, [doc, block, bionicMode, skipCitations, citationMarker]);
 
   const activeAttr = isActiveBlock ? 'true' : undefined;
 
@@ -680,7 +840,135 @@ function buildRangeFromTokens(
   }
 }
 
-export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: ProseStageProps) {
+/** Soft full-width band behind the visual line containing `range`. */
+function paintLineFocus(
+  band: HTMLDivElement | null,
+  article: HTMLElement | null,
+  range: Range | null,
+  forceSnap = false,
+): void {
+  if (!band) return;
+  const r = range ? Array.from(range.getClientRects()).find((x) => x.width > 0 && x.height > 0) : undefined;
+  if (!r || !article) {
+    band.style.opacity = '0';
+    band.dataset.shown = '';
+    return;
+  }
+  const base = article.getBoundingClientRect();
+  const lineEl = range!.startContainer.parentElement?.closest<HTMLElement>('[data-block-id]') ?? null;
+  const lh = lineEl ? parseFloat(getComputedStyle(lineEl).lineHeight) : NaN;
+  const h = Number.isFinite(lh) && lh > 0 ? lh : r.height * 1.5;
+  const top = r.top - base.top + r.height / 2 - h / 2;
+  const firstShow = band.dataset.shown !== '1' || forceSnap;
+  if (firstShow) band.classList.add('is-snap');
+  band.style.opacity = '1';
+  band.style.height = `${h}px`;
+  band.style.transform = `translateY(${top}px)`;
+  band.dataset.shown = '1';
+  if (firstShow) {
+    void band.offsetWidth;
+    band.classList.remove('is-snap');
+  }
+}
+
+type PillLayer = HTMLDivElement & { __srcBlock?: Element | null; __srcVersion?: number; __shown?: boolean };
+
+function hidePills(layer: PillLayer): void {
+  for (const child of Array.from(layer.children)) (child as HTMLElement).style.opacity = '0';
+  layer.__shown = false;
+}
+
+/**
+ * Active-word pill drawn ABOVE the text as a mask: a red rounded window holding a
+ * white copy of the active block. While the pill glides, the copy counter-moves
+ * with identical timing, so only the glyphs under the red turn white.
+ */
+function paintWordPills(
+  rawLayer: HTMLDivElement | null,
+  article: HTMLElement | null,
+  range: Range | null,
+  version: number,
+): void {
+  const layer = rawLayer as PillLayer | null;
+  if (!layer) return;
+  if (!range || !article) {
+    hidePills(layer);
+    return;
+  }
+  const blockEl = (range.startContainer.parentElement ?? null)?.closest<HTMLElement>('[data-block-id]') ?? null;
+  const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+  if (!blockEl || rects.length === 0) {
+    hidePills(layer);
+    return;
+  }
+
+  const base = article.getBoundingClientRect();
+  const blockRect = blockEl.getBoundingClientRect();
+  const bx = blockRect.left - base.left;
+  const by = blockRect.top - base.top;
+
+  const sourceChanged = layer.__srcBlock !== blockEl || layer.__srcVersion !== version;
+  // Snap (no glide) on first show, when jumping to another block, and on reflow redraws
+  const snap = !layer.__shown || layer.__srcBlock !== blockEl || version < 0;
+  layer.__srcBlock = blockEl;
+  layer.__srcVersion = version;
+  layer.__shown = true;
+
+  while (layer.children.length < rects.length) {
+    const pill = document.createElement('div');
+    pill.className = 'nova-word-pill';
+    const ink = document.createElement('div');
+    ink.className = 'nova-word-pill-ink';
+    (ink as HTMLElement & { inert: boolean }).inert = true;
+    pill.appendChild(ink);
+    layer.appendChild(pill);
+  }
+
+  Array.from(layer.children).forEach((child, i) => {
+    const pill = child as HTMLElement;
+    const ink = pill.firstElementChild as HTMLElement;
+    const r = rects[i];
+    if (!r) {
+      pill.style.opacity = '0';
+      return;
+    }
+    if (sourceChanged || ink.childElementCount === 0) {
+      const clone = blockEl.cloneNode(true) as HTMLElement;
+      clone.removeAttribute('data-block-id');
+      clone.removeAttribute('data-active-block');
+      clone.style.position = 'absolute';
+      clone.style.left = '0';
+      clone.style.top = '0';
+      clone.style.margin = '0';
+      clone.style.width = `${blockRect.width}px`;
+      ink.replaceChildren(clone);
+    }
+
+    const padX = 2.5;
+    const padY = 0.5;
+    const px = r.left - base.left - padX;
+    const py = r.top - base.top - padY;
+    if (snap) pill.classList.add('is-snap');
+    pill.style.opacity = '1';
+    pill.style.width = `${r.width + padX * 2}px`;
+    pill.style.height = `${r.height + padY * 2}px`;
+    pill.style.transform = `translate(${px}px, ${py}px)`;
+    ink.style.transform = `translate(${bx - px}px, ${by - py}px)`;
+    if (snap) {
+      void pill.offsetWidth; // commit final position before re-enabling transitions
+      pill.classList.remove('is-snap');
+    }
+  });
+}
+
+export function ProseStage({
+  engine,
+  rootNode,
+  onShowPreview,
+  onContextMenuRequest,
+  onLineNavChange,
+  compactStrip,
+}: ProseStageProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const tokenAnchorsRef = useRef<Array<TokenDomAnchor | null>>([]);
@@ -689,8 +977,33 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
   const lastLineTopRef = useRef<number | null>(null);
   const detachTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPreviewTargetRef = useRef<Element | null>(null);
+  const wordPillLayerRef = useRef<HTMLDivElement | null>(null);
+  const lineFocusRef = useRef<HTMLDivElement | null>(null);
+  /** Redraws pill + line band from the last computed ranges (after a reflow) */
+  const repaintOverlaysRef = useRef<() => void>(() => {});
+  /** Token this stage just moved to itself (click / arrows): don't auto-reveal it */
+  const selfSeekTargetRef = useRef<number | null>(null);
 
   const [domVersion, setDomVersion] = useState(0);
+  const [layoutVersion, setLayoutVersion] = useState(0);
+  const [edgeNear, setEdgeNear] = useState<'left' | 'right' | null>(null);
+  const [lineChip, setLineChip] = useState<'above' | 'below' | null>(null);
+  /** Scroll positions to return to after section / figure link jumps */
+  const backStackRef = useRef<Array<{ top: number; from: HTMLElement | null }>>([]);
+  const [backCount, setBackCount] = useState(0);
+  const goBackRef = useRef<() => void>(() => {});
+  const jumpToLineRef = useRef<() => void>(() => {});
+  const [edgeDragging, setEdgeDragging] = useState(false);
+  const edgeDragRef = useRef<{
+    side: 'left' | 'right';
+    startX: number;
+    startWidth: number;
+    pxPerCh: number;
+    lastCh: number;
+    /** Token kept at a fixed screen position while the text reflows */
+    anchorToken: number | null;
+    anchorY: number;
+  } | null>(null);
   const [copiedBlockId, setCopiedBlockId] = useState<number | null>(null);
   const [autoScrollDetached, setAutoScrollDetached] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<PendingSelection | null>(null);
@@ -735,6 +1048,47 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
     };
   }, []);
 
+  // Keep your place across typography reflows (text size keys, font, line height,
+  // width presets). The stage sets its own typography variables (see stageStyle), so
+  // the reflow happens in THIS component's commit: measure the anchor line during
+  // render (old layout), then restore its screen position in a layout effect.
+  const reflowAnchorRef = useRef<{ token: number; y: number } | null>(null);
+  const typoSignature = `${settings.proseFontSize}|${settings.proseLineHeight}|${settings.fontFamily}|${settings.proseMeasureCh}|${settings.bionicMode}`;
+  const typoSigRef = useRef(typoSignature);
+  useLayoutEffect(() => {
+    const a = reflowAnchorRef.current;
+    reflowAnchorRef.current = null;
+    const scroller = scrollerRef.current;
+    if (a && scroller) {
+      const r = tokenRect(a.token);
+      if (r) scroller.scrollTop += r.top - a.y;
+    }
+    repaintOverlaysRef.current();
+    setLayoutVersion((v) => v + 1);
+  }, [typoSignature]);
+  const stageStyle: Record<string, string> = {
+    '--nova-font-active': FONT_STACK_MAP[settings.fontFamily] ?? FONT_STACK_MAP.atkinson,
+    '--nova-prose-size': `${settings.proseFontSize}px`,
+    '--nova-prose-measure': `${settings.proseMeasureCh}ch`,
+    '--nova-prose-lh': String(settings.proseLineHeight),
+  };
+
+  // Re-measure the word pill when the article reflows (width drag, font size, window resize)
+  useEffect(() => {
+    const el = articleRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => setLayoutVersion((v) => v + 1));
+    });
+    ro.observe(el);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [doc?.id]);
+
   // Reset auto-scroll detach when playback stops or document changes
   useEffect(() => {
     if (!playing) {
@@ -761,19 +1115,45 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
     const anchors = tokenAnchorsRef.current;
     const clampedIdx = Math.max(0, Math.min(doc.tokens.length - 1, currentIndex));
 
-    // 1. Active word / phrase chunk
+    // Reader ('prose') mode is self-paced: no word cursor, but the sentence wash stays
+    // as a focus / "where was I" marker.
+    const showCursor = mode !== 'prose';
+
+    // 1. Active word / phrase chunk: white text via CSS.highlights, solid rounded
+    //    pill drawn behind it (the Highlight API cannot round corners).
     const wordStart = activeChunk ? activeChunk.startToken : clampedIdx;
     const wordEnd = activeChunk ? Math.max(wordStart, activeChunk.endToken - 1) : clampedIdx;
-    const wordRange = buildRangeFromTokens(anchors, wordStart, wordEnd);
+    const wordRange = showCursor ? buildRangeFromTokens(anchors, wordStart, wordEnd) : null;
     if (wordRange) {
       registry.set('nova-active-word', new Highlight(wordRange));
     } else {
       registry.delete('nova-active-word');
     }
+    paintWordPills(wordPillLayerRef.current, articleRef.current, wordRange, domVersion * 100000 + layoutVersion);
+    const lineRange =
+      mode === 'prose' && settings.showSentenceHighlight
+        ? buildRangeFromTokens(anchors, clampedIdx, clampedIdx)
+        : null;
+    repaintOverlaysRef.current = () => {
+      // Negative, ever-changing version forces a fresh white copy at the new font size
+      paintWordPills(wordPillLayerRef.current, articleRef.current, wordRange, -performance.now());
+      paintLineFocus(lineFocusRef.current, articleRef.current, lineRange, true);
+    };
 
-    // 2. Active sentence wash
+    // 2. Active sentence wash (word excluded so the wash doesn't tint the pill)
     const showSentence =
-      settings.showSentenceHighlight && (mode === 'guided' || mode === 'split' || !playing);
+      settings.showSentenceHighlight &&
+      mode !== 'prose' &&
+      (mode === 'guided' || mode === 'split' || !playing);
+
+    // Reader mode: a line focus band (reading ruler) instead of a sentence wash
+    paintLineFocus(
+      lineFocusRef.current,
+      articleRef.current,
+      mode === 'prose' && settings.showSentenceHighlight
+        ? buildRangeFromTokens(anchors, clampedIdx, clampedIdx)
+        : null,
+    );
     if (showSentence) {
       const tok = doc.tokens[clampedIdx];
       const sentId = tok.sentenceId;
@@ -781,9 +1161,17 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
       const sentEnd =
         (sentId + 1 < doc.sentenceStarts.length ? doc.sentenceStarts[sentId + 1] : doc.tokens.length) -
         1;
-      const sentRange = buildRangeFromTokens(anchors, sentStart, sentEnd);
-      if (sentRange) {
-        registry.set('nova-active-sentence', new Highlight(sentRange));
+      const sentRanges: Range[] = [];
+      const before = wordStart > sentStart ? buildRangeFromTokens(anchors, sentStart, wordStart - 1) : null;
+      const after = wordEnd < sentEnd ? buildRangeFromTokens(anchors, wordEnd + 1, sentEnd) : null;
+      if (before) sentRanges.push(before);
+      if (after) sentRanges.push(after);
+      if (!wordRange) {
+        const whole = buildRangeFromTokens(anchors, sentStart, sentEnd);
+        if (whole) sentRanges.splice(0, sentRanges.length, whole);
+      }
+      if (sentRanges.length > 0) {
+        registry.set('nova-active-sentence', new Highlight(...sentRanges));
       } else {
         registry.delete('nova-active-sentence');
       }
@@ -811,6 +1199,7 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
     playing,
     userHighlights,
     domVersion,
+    layoutVersion,
   ]);
 
   const scrollToActiveBand = (forceImmediate = false) => {
@@ -874,6 +1263,488 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
     }
   }, [currentIndex, doc?.id, playing, compactStrip, mode, autoScrollDetached, domVersion]);
 
+  // Without auto-scroll (Reader mode, paused prose), jumps made elsewhere (outline,
+  // progress bar, palette, paragraph buttons) still need to bring the target into view.
+  // Moves made here (clicks, arrows) and plain scrolling never trigger this.
+  useEffect(() => {
+    const selfTarget = selfSeekTargetRef.current;
+    selfSeekTargetRef.current = null;
+    if (!doc || playing || compactStrip || mode === 'guided') return;
+    if (selfTarget !== null && Math.abs(selfTarget - currentIndex) <= 3) return;
+    const scroller = scrollerRef.current;
+    const range = buildRangeFromTokens(tokenAnchorsRef.current, currentIndex, currentIndex);
+    let r: DOMRect | undefined = range
+      ? Array.from(range.getClientRects()).find((x) => x.height > 0)
+      : undefined;
+    if (!r) {
+      // Figures / tables / math have no word to measure: use their block element
+      const blockId = doc.tokens[currentIndex]?.blockId;
+      r = articleRef.current
+        ?.querySelector<HTMLElement>(`[data-block-id="${blockId}"]`)
+        ?.getBoundingClientRect();
+    }
+    if (!scroller || !r) return;
+    const sRect = scroller.getBoundingClientRect();
+    const margin = sRect.height * 0.1;
+    if (r.top >= sRect.top + margin && r.bottom <= sRect.bottom - margin) return;
+    scroller.scrollTo({
+      top: Math.max(0, scroller.scrollTop + (r.top - sRect.top) - sRect.height * 0.3),
+      behavior: 'smooth',
+    });
+  }, [currentIndex]);
+
+  // Vim-style smooth scrolling: hold j/k to glide, Ctrl+d/u half page, gg/G ends.
+  const handleUserScrollIntentRef = useRef<() => void>(() => {});
+  const modeRef = useRef(mode);
+  const scrollRafRef = useRef(0);
+  modeRef.current = mode;
+  useEffect(() => {
+    if (compactStrip || typeof window === 'undefined') return;
+    const MAX_SPEED = 1150; // px/s while held
+    const TAU = 0.085; // s, velocity smoothing time constant
+    let dir = 0;
+    let velocity = 0;
+    let raf = 0;
+    let lastT = 0;
+    let lastG = 0;
+    let stepTarget: number | null = null;
+    let stepTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // Smooth step that accumulates on rapid presses instead of restarting from scrollTop
+    const smoothStepTo = (scroller: HTMLElement, top: number) => {
+      const max = scroller.scrollHeight - scroller.clientHeight;
+      stepTarget = Math.max(0, Math.min(max, top));
+      scroller.scrollTo({ top: stepTarget, behavior: 'smooth' });
+      if (stepTimer !== null) clearTimeout(stepTimer);
+      stepTimer = setTimeout(() => {
+        stepTarget = null;
+        stepTimer = null;
+      }, 350);
+    };
+
+    const readingLineOffset = (scroller: HTMLElement) => scroller.clientHeight * 0.3;
+
+    // ---- Reader-mode line cursor -------------------------------------------
+    const firstRectOf = (t: number): DOMRect | null => {
+      const range = buildRangeFromTokens(tokenAnchorsRef.current, t, t);
+      if (!range) return null;
+      return Array.from(range.getClientRects()).find((r) => r.width > 0 && r.height > 0) ?? null;
+    };
+
+    /** Token starting the next (dir 1) / previous (dir -1) visual line, or null. */
+    const adjacentLineToken = (cur: number, dir: 1 | -1): number | null => {
+      const d = engine.doc.value;
+      const cr = firstRectOf(cur);
+      if (!d || !cr) return null;
+      const half = cr.height * 0.5;
+      const LIMIT = 600;
+      if (dir === 1) {
+        for (let t = cur + 1; t < d.tokens.length && t <= cur + LIMIT; t++) {
+          const r = firstRectOf(t);
+          if (r && r.top > cr.top + half) return t;
+        }
+        return null;
+      }
+      let lineTop: number | null = null;
+      let target: number | null = null;
+      for (let t = cur - 1; t >= 0 && t >= cur - LIMIT; t--) {
+        const r = firstRectOf(t);
+        if (!r) continue;
+        if (lineTop === null) {
+          if (r.top < cr.top - half) {
+            lineTop = r.top;
+            target = t;
+          }
+        } else if (Math.abs(r.top - lineTop) < half) {
+          target = t;
+        } else {
+          break;
+        }
+      }
+      return target;
+    };
+
+    /** First token of the next / previous text block (or of the current one, going back). */
+    const adjacentParagraphToken = (cur: number, dir: 1 | -1): number | null => {
+      const d = engine.doc.value;
+      if (!d) return null;
+      const textBlocks = d.blocks.filter(
+        (b): b is Extract<typeof b, { startToken: number }> => 'startToken' in b && b.endToken > b.startToken,
+      );
+      if (dir === 1) return textBlocks.find((b) => b.startToken > cur)?.startToken ?? null;
+      const containing = textBlocks.find((b) => cur >= b.startToken && cur < b.endToken);
+      if (containing && cur > containing.startToken) return containing.startToken;
+      const prev = [...textBlocks].reverse().find((b) => b.startToken < cur);
+      return prev?.startToken ?? null;
+    };
+
+    /**
+     * Move the focus line without scrolling; the page only scrolls (minimally) when
+     * the new line would leave the visible area.
+     */
+    const moveFocusTo = (scroller: HTMLElement, target: number | null): boolean => {
+      if (target === null) return false;
+      selfSeekTargetRef.current = target;
+      engine.seekToToken(target);
+      const r = firstRectOf(engine.currentIndex.value);
+      if (!r) return true;
+      const sRect = scroller.getBoundingClientRect();
+      const margin = Math.max(r.height * 2, sRect.height * 0.12);
+      if (r.top < sRect.top + margin) {
+        smoothStepTo(scroller, scroller.scrollTop - (sRect.top + margin - r.top));
+      } else if (r.bottom > sRect.bottom - margin) {
+        smoothStepTo(scroller, scroller.scrollTop + (r.bottom - (sRect.bottom - margin)));
+      }
+      return true;
+    };
+
+    const paragraphTarget = (scroller: HTMLElement, dir: 1 | -1): number | null => {
+      const article = articleRef.current;
+      if (!article) return null;
+      const sTop = scroller.getBoundingClientRect().top;
+      const base = stepTarget ?? scroller.scrollTop;
+      const line = base + readingLineOffset(scroller);
+      const tops = Array.from(article.querySelectorAll<HTMLElement>('[data-block-id]')).map(
+        (el) => el.getBoundingClientRect().top - sTop + scroller.scrollTop,
+      );
+      if (dir === 1) {
+        const next = tops.find((t) => t > line + 4);
+        return next === undefined ? null : next - readingLineOffset(scroller);
+      }
+      let prev: number | null = null;
+      for (const t of tops) {
+        if (t < line - 4) prev = t;
+        else break;
+      }
+      return prev === null ? 0 : prev - readingLineOffset(scroller);
+    };
+
+    const isEditable = (e: KeyboardEvent): boolean => {
+      const t = ((typeof e.composedPath === 'function' ? e.composedPath()[0] : null) ?? e.target) as Element | null;
+      if (!t || !(t instanceof Element)) return false;
+      const tag = t.tagName.toLowerCase();
+      return tag === 'input' || tag === 'textarea' || tag === 'select' || (t as HTMLElement).isContentEditable;
+    };
+
+    const tick = (now: number) => {
+      const scroller = scrollerRef.current;
+      if (!scroller) {
+        raf = 0;
+        return;
+      }
+      const dt = Math.min(0.05, (now - lastT) / 1000 || 0.016);
+      lastT = now;
+      const target = dir * MAX_SPEED;
+      velocity += (target - velocity) * (1 - Math.exp(-dt / TAU));
+      scroller.scrollTop += velocity * dt;
+      if (dir === 0 && Math.abs(velocity) < 8) {
+        velocity = 0;
+        raf = 0;
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+
+    const startGlide = (d: number) => {
+      dir = d;
+      if (!raf) {
+        lastT = performance.now();
+        raf = requestAnimationFrame(tick);
+      }
+    };
+
+    const consume = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      handleUserScrollIntentRef.current();
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey || e.metaKey || isEditable(e)) return;
+      // Menus and palettes own the keyboard while open
+      if (rootNode.querySelector('.nova-context-menu, .nova-command-palette, [role="dialog"]')) return;
+
+      // Backspace: undo the last section / figure link jump
+      if (!e.ctrlKey && e.key === 'Backspace' && backStackRef.current.length > 0) {
+        consume(e);
+        goBackRef.current();
+        return;
+      }
+
+      // Reader mode: ' jumps back to your focus line (vim's "jump back")
+      if (modeRef.current === 'prose' && !e.ctrlKey && e.key === "'") {
+        consume(e);
+        jumpToLineRef.current();
+        return;
+      }
+
+      // Reader mode: arrows move by line, Shift+arrows by paragraph
+      if (modeRef.current === 'prose' && !e.ctrlKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        const scroller = scrollerRef.current;
+        if (!scroller) return;
+        consume(e);
+        const d: 1 | -1 = e.key === 'ArrowDown' ? 1 : -1;
+        const cur = engine.currentIndex.value;
+        const target = e.shiftKey ? adjacentParagraphToken(cur, d) : adjacentLineToken(cur, d);
+        if (!moveFocusTo(scroller, target)) {
+          // Focus not rendered (e.g. at a figure): fall back to plain scrolling
+          if (e.shiftKey) {
+            const t = paragraphTarget(scroller, d);
+            if (t !== null) smoothStepTo(scroller, t);
+          } else {
+            const s = engine.settings.value;
+            smoothStepTo(scroller, (stepTarget ?? scroller.scrollTop) + d * s.proseFontSize * s.proseLineHeight);
+          }
+        }
+        return;
+      }
+
+      // Never shadow a key the user has bound to a reader action
+      if (!e.ctrlKey) {
+        const st = engine.settings.value as unknown as Record<string, unknown>;
+        const bound = Object.keys(st).some(
+          (key) => key.startsWith('key') && typeof st[key] === 'string' && st[key] === e.key,
+        );
+        if (bound) return;
+      }
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+
+      if (e.ctrlKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'd' || k === 'u') {
+          consume(e);
+          const delta = (k === 'd' ? 1 : -1) * scroller.clientHeight * 0.5;
+          scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      if (e.key === 'j' || e.key === 'k') {
+        consume(e);
+        if (!e.repeat || dir === 0) startGlide(e.key === 'j' ? 1 : -1);
+        return;
+      }
+      if (e.key === 'G') {
+        consume(e);
+        scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+        return;
+      }
+      if (e.key === 'g') {
+        consume(e);
+        const now = performance.now();
+        if (now - lastG < 500) {
+          scroller.scrollTo({ top: 0, behavior: 'smooth' });
+          lastG = 0;
+        } else {
+          lastG = now;
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if ((e.key === 'j' && dir === 1) || (e.key === 'k' && dir === -1) || e.key === 'J' || e.key === 'K') {
+        dir = 0;
+      }
+    };
+    const onBlur = () => {
+      dir = 0;
+    };
+
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    window.addEventListener('keyup', onKeyUp, { capture: true });
+    window.addEventListener('blur', onBlur);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (stepTimer !== null) clearTimeout(stepTimer);
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+      window.removeEventListener('keyup', onKeyUp, { capture: true });
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [compactStrip]);
+
+  // Edge handles: drag either side of the text block to resize line width continuously.
+  const EDGE_PROXIMITY_PX = 36;
+  const handleScrollerPointerMove = (e: PointerEvent) => {
+    if (compactStrip || edgeDragRef.current) return;
+    const article = articleRef.current;
+    if (!article) return;
+    const r = article.getBoundingClientRect();
+    let next: 'left' | 'right' | null = null;
+    if (Math.abs(e.clientX - r.left) <= EDGE_PROXIMITY_PX) next = 'left';
+    else if (Math.abs(e.clientX - r.right) <= EDGE_PROXIMITY_PX) next = 'right';
+    if (next !== edgeNear) setEdgeNear(next);
+  };
+
+  const tokenRect = (t: number): DOMRect | null => {
+    const range = buildRangeFromTokens(tokenAnchorsRef.current, t, t);
+    if (!range) return null;
+    return Array.from(range.getClientRects()).find((r) => r.width > 0 && r.height > 0) ?? null;
+  };
+
+  /** Focus token if on screen, else the first token visible at the top. */
+  const pickReflowAnchor = (): number | null => {
+    const scroller = scrollerRef.current;
+    const article = articleRef.current;
+    if (!scroller || !article || !doc) return null;
+    const sRect = scroller.getBoundingClientRect();
+    const cur = engine.currentIndex.value;
+    const cr = tokenRect(cur);
+    if (cr && cr.bottom > sRect.top && cr.top < sRect.bottom) return cur;
+    for (const el of Array.from(article.querySelectorAll<HTMLElement>('[data-block-id]'))) {
+      if (el.getBoundingClientRect().bottom <= sRect.top) continue;
+      const block = doc.blocks.find((b) => b.id === Number(el.getAttribute('data-block-id')));
+      if (!block || !('startToken' in block)) continue;
+      for (let t = block.startToken; t < block.endToken; t++) {
+        const r = tokenRect(t);
+        if (r && r.top >= sRect.top) return t;
+      }
+    }
+    return null;
+  };
+
+  const handleEdgePointerDown = (side: 'left' | 'right') => (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    const article = articleRef.current;
+    if (!article) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const width = article.getBoundingClientRect().width;
+    const ch = settings.proseMeasureCh;
+    const anchorToken = pickReflowAnchor();
+    edgeDragRef.current = {
+      side,
+      startX: e.clientX,
+      startWidth: width,
+      pxPerCh: width / Math.max(1, ch),
+      lastCh: ch,
+      anchorToken,
+      anchorY: anchorToken !== null ? tokenRect(anchorToken)?.top ?? 0 : 0,
+    };
+    setEdgeDragging(true);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleEdgePointerMove = (e: PointerEvent) => {
+    const drag = edgeDragRef.current;
+    const article = articleRef.current;
+    if (!drag || !article) return;
+    const dx = e.clientX - drag.startX;
+    // Block is centered, so each side moves by dx: total width changes by 2*dx
+    const delta = drag.side === 'right' ? dx * 2 : -dx * 2;
+    const nextCh = Math.min(120, Math.max(30, (drag.startWidth + delta) / drag.pxPerCh));
+    drag.lastCh = nextCh;
+    // Live update without a storage round-trip per frame
+    article.style.maxWidth = `${nextCh}ch`;
+
+    // Keep the anchor line where it was on screen while lines rewrap
+    const scroller = scrollerRef.current;
+    if (scroller && drag.anchorToken !== null) {
+      const r = tokenRect(drag.anchorToken);
+      if (r) scroller.scrollTop += r.top - drag.anchorY;
+    }
+    // Re-measure the pill / line band in this same frame (not a frame late)
+    setLayoutVersion((v) => v + 1);
+  };
+
+  const handleEdgePointerUp = (e: PointerEvent) => {
+    const drag = edgeDragRef.current;
+    if (!drag) return;
+    edgeDragRef.current = null;
+    setEdgeDragging(false);
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
+    // Inline max-width stays until the stored setting lands (see effect below) to avoid snap-back
+    updateSettings({ proseMeasureCh: Math.round(drag.lastCh * 2) / 2 });
+  };
+
+  useEffect(() => {
+    if (!edgeDragRef.current && articleRef.current) articleRef.current.style.maxWidth = '';
+  }, [settings.proseMeasureCh]);
+
+  // ---- Reader mode: passive reading position + "back to your line" chip ----
+  const lineRectOnScreen = (): 'above' | 'below' | null => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !doc) return null;
+    const r = tokenRect(engine.currentIndex.value);
+    if (!r) return null;
+    const sRect = scroller.getBoundingClientRect();
+    if (r.bottom < sRect.top) return 'above';
+    if (r.top > sRect.bottom) return 'below';
+    return null;
+  };
+
+  const tokenAtReadingLine = (): number | null => {
+    const scroller = scrollerRef.current;
+    const article = articleRef.current;
+    if (!scroller || !article || !doc) return null;
+    const sRect = scroller.getBoundingClientRect();
+    const lineY = sRect.top + sRect.height * 0.3;
+    for (const el of Array.from(article.querySelectorAll<HTMLElement>('[data-block-id]'))) {
+      if (el.getBoundingClientRect().bottom < lineY) continue;
+      const block = doc.blocks.find((b) => b.id === Number(el.getAttribute('data-block-id')));
+      if (!block) return null;
+      if ('startToken' in block) {
+        for (let t = block.startToken; t < block.endToken; t++) {
+          const r = tokenRect(t);
+          if (r && r.bottom >= lineY) return t;
+        }
+        return block.startToken;
+      }
+      return 'tokenIndex' in block ? block.tokenIndex : null;
+    }
+    return null;
+  };
+
+  const handleScroll = () => {
+    if (mode !== 'prose' || playing || compactStrip || !doc) return;
+    cancelAnimationFrame(scrollRafRef.current);
+    scrollRafRef.current = requestAnimationFrame(() => {
+      const t = tokenAtReadingLine();
+      if (t !== null) engine.setReadingPosition(t);
+      setLineChip(lineRectOnScreen());
+    });
+  };
+
+  const jumpToLine = () => {
+    const scroller = scrollerRef.current;
+    const r = tokenRect(engine.currentIndex.value);
+    if (!scroller || !r) return;
+    const sRect = scroller.getBoundingClientRect();
+    scroller.scrollTo({
+      top: Math.max(0, scroller.scrollTop + (r.top - sRect.top) - sRect.height * 0.3),
+      behavior: 'smooth',
+    });
+  };
+  jumpToLineRef.current = jumpToLine;
+
+  useEffect(() => {
+    setLineChip(mode === 'prose' && !compactStrip ? lineRectOnScreen() : null);
+  }, [currentIndex, mode, domVersion, layoutVersion, compactStrip]);
+
+  // The "Your line" button lives in the bottom bar; report state up to ReaderApp
+  useEffect(() => {
+    if (compactStrip) return;
+    onLineNavChange?.({
+      dir: lineChip,
+      jump: () => jumpToLineRef.current(),
+      canGoBack: backCount > 0,
+      goBack: () => goBackRef.current(),
+    });
+  }, [lineChip, backCount, compactStrip]);
+  useEffect(() => {
+    backStackRef.current = [];
+    setBackCount(0);
+  }, [doc?.id]);
+  useEffect(() => () => onLineNavChange?.(null), []);
+
   const handleUserScrollIntent = () => {
     if (!playing || (mode !== 'guided' && mode !== 'split')) return;
     setAutoScrollDetached(true);
@@ -885,6 +1756,8 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
       setAutoScrollDetached(false);
     }, 4500);
   };
+
+  handleUserScrollIntentRef.current = handleUserScrollIntent;
 
   const handleResumeAutoScroll = () => {
     if (detachTimerRef.current !== null) {
@@ -961,6 +1834,13 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
 
     if (target.closest('button')) return;
 
+    const citeEl = target.closest('[data-cite-text]');
+    if (citeEl) {
+      e.preventDefault();
+      showPreviewForElement(citeEl);
+      return;
+    }
+
     const footnoteEl = target.closest('[data-footnote-id]');
     if (footnoteEl) {
       e.preventDefault();
@@ -978,7 +1858,14 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
       return;
     }
 
-    if (target.closest('a[href]')) {
+    const linkEl = target.closest('a[href]');
+    if (linkEl) {
+      const internal = internalTargetBlock(linkEl.getAttribute('href'));
+      if (internal) {
+        e.preventDefault();
+        onShowPreview?.(null);
+        jumpToBlock(internal, linkEl as HTMLElement);
+      }
       return;
     }
 
@@ -994,12 +1881,142 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
 
     const tokenIdx = lookupTokenInEntries(entries, caret.offset);
     if (tokenIdx !== null) {
+      selfSeekTargetRef.current = tokenIdx;
       engine.seekToToken(tokenIdx);
     }
   };
 
+  const handleArticleContextMenu = (e: MouseEvent) => {
+    if (!onContextMenuRequest || e.shiftKey || !doc) return;
+    const target = e.target as Element | null;
+    if (target?.closest('a[href], img, .nova-code-block')) return;
+    e.preventDefault();
+    onShowPreview?.(null);
+
+    let selection: { startToken: number; endToken: number } | null = null;
+    if (pendingSelection) {
+      selection = { startToken: pendingSelection.startToken, endToken: pendingSelection.endToken };
+    }
+
+    let tokenIndex: number | null = null;
+    const caret = resolveCaretPoint(e, rootNode);
+    if (caret && caret.node.nodeType === Node.TEXT_NODE) {
+      const entries = textNodeMapRef.current.get(caret.node as Text);
+      if (entries) tokenIndex = lookupTokenInEntries(entries, caret.offset);
+    }
+    if (tokenIndex === null) {
+      const blockEl = target?.closest('[data-block-id]');
+      const id = blockEl ? Number(blockEl.getAttribute('data-block-id')) : NaN;
+      const block = doc.blocks.find((b) => b.id === id);
+      if (block && 'startToken' in block) tokenIndex = block.startToken;
+    }
+    if (tokenIndex === null && !selection) return;
+
+    onContextMenuRequest({ x: e.clientX, y: e.clientY, tokenIndex, selection });
+  };
+
+  // ---- In-page links (Figure 6, Section 4.2): jump inside the reader --------
+  const internalTargetBlock = (href: string | null): Block | null => {
+    if (!href || !doc?.anchors) return null;
+    let hash = '';
+    try {
+      const u = new URL(href, doc.meta.url || 'https://nova.invalid/');
+      if (!href.startsWith('#') && doc.meta.url && !sameDocumentUrl(u.href, doc.meta.url)) return null;
+      hash = u.hash.slice(1);
+    } catch {
+      return null;
+    }
+    try {
+      hash = decodeURIComponent(hash);
+    } catch {
+      // keep raw
+    }
+    const id = doc.anchors[hash];
+    return id === undefined ? null : doc.blocks.find((b) => b.id === id) ?? null;
+  };
+
+  /** Flash `el` once the smooth scroll has arrived (not while it is still travelling). */
+  const flashAfterScroll = (el: HTMLElement, willScroll = true) => {
+    const scroller = scrollerRef.current;
+    let done = false;
+    const fire = () => {
+      if (done) return;
+      done = true;
+      scroller?.removeEventListener('scrollend', fire);
+      el.classList.remove('nova-jump-flash');
+      void el.offsetWidth;
+      el.classList.add('nova-jump-flash');
+      setTimeout(() => el.classList.remove('nova-jump-flash'), 2300);
+    };
+    if (!willScroll) {
+      fire();
+      return;
+    }
+    scroller?.addEventListener('scrollend', fire, { once: true });
+    setTimeout(fire, 1500); // fallback for browsers without scrollend
+  };
+
+  /** Link jumps only move the view: your line / reading cursor stays where it was. */
+  const jumpToBlock = (block: Block, from: HTMLElement | null) => {
+    const scroller = scrollerRef.current;
+    const el = articleRef.current?.querySelector<HTMLElement>(`[data-block-id="${block.id}"]`);
+    if (!scroller || !el) return;
+    if (playing) handleUserScrollIntent(); // pause auto-follow while you look
+    backStackRef.current.push({ top: scroller.scrollTop, from });
+    setBackCount(backStackRef.current.length);
+    const sRect = scroller.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const target = Math.max(0, scroller.scrollTop + (r.top - sRect.top) - sRect.height * 0.2);
+    scroller.scrollTo({ top: target, behavior: 'smooth' });
+    flashAfterScroll(el, Math.abs(target - scroller.scrollTop) > 2);
+  };
+
+  const goBack = () => {
+    const scroller = scrollerRef.current;
+    const entry = backStackRef.current.pop();
+    setBackCount(backStackRef.current.length);
+    if (!scroller || !entry) return;
+    if (playing) handleUserScrollIntent();
+    const willScroll = Math.abs(entry.top - scroller.scrollTop) > 2;
+    scroller.scrollTo({ top: entry.top, behavior: 'smooth' });
+    // Show which link you came from
+    if (entry.from?.isConnected) flashAfterScroll(entry.from, willScroll);
+  };
+  goBackRef.current = goBack;
+
+  const blockPreviewText = (block: Block): string => {
+    if (block.type === 'figure') return block.captionText || block.alt || '';
+    if (block.type === 'table') return [block.headers.join(' · '), ...block.rows.slice(0, 2).map((r) => r.join(' · '))].join('\n');
+    if (block.type === 'code-block') return block.code.slice(0, 240);
+    if (block.type === 'math-block') return block.tex;
+    if ('inlines' in block) return block.inlines.map((s) => s.text).join('');
+    return '';
+  };
+
   const showPreviewForElement = (el: Element) => {
     if (!doc || !onShowPreview) return;
+
+    const internal = el.matches('a[href]') ? internalTargetBlock(el.getAttribute('href')) : null;
+    if (internal) {
+      const text = blockPreviewText(internal);
+      onShowPreview({
+        rect: el.getBoundingClientRect(),
+        title: internal.type === 'heading' ? 'Section' : undefined,
+        body: text.length > 320 ? `${text.slice(0, 317)}\u2026` : text,
+        imageSrc: internal.type === 'figure' ? internal.src : undefined,
+      });
+      return;
+    }
+
+    const citeText = el.getAttribute('data-cite-text');
+    if (citeText) {
+      const inner = citeText.trim().replace(/^[([]+/, '').replace(/[)\]]+$/, '').trim();
+      onShowPreview({
+        rect: el.getBoundingClientRect(),
+        body: inner.split(/\s*;\s*/).filter(Boolean).join('\n'),
+      });
+      return;
+    }
 
     const fnId = el.getAttribute('data-footnote-id');
     if (fnId) {
@@ -1034,7 +2051,7 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
 
   const handleMouseOver = (e: MouseEvent) => {
     if (!onShowPreview) return;
-    const trigger = (e.target as Element | null)?.closest?.('[data-footnote-id], a[href]') ?? null;
+    const trigger = (e.target as Element | null)?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
     if (trigger === lastPreviewTargetRef.current) return;
     lastPreviewTargetRef.current = trigger;
     if (trigger) {
@@ -1047,7 +2064,7 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
   const handleMouseOut = (e: MouseEvent) => {
     if (!onShowPreview) return;
     const related = e.relatedTarget as Element | null;
-    const nextTrigger = related?.closest?.('[data-footnote-id], a[href]') ?? null;
+    const nextTrigger = related?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
     if (nextTrigger !== lastPreviewTargetRef.current) {
       lastPreviewTargetRef.current = nextTrigger;
       if (nextTrigger) {
@@ -1060,7 +2077,7 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
 
   const handleFocusIn = (e: FocusEvent) => {
     if (!onShowPreview) return;
-    const trigger = (e.target as Element | null)?.closest?.('[data-footnote-id], a[href]') ?? null;
+    const trigger = (e.target as Element | null)?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
     if (trigger) {
       lastPreviewTargetRef.current = trigger;
       showPreviewForElement(trigger);
@@ -1070,7 +2087,7 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
   const handleFocusOut = (e: FocusEvent) => {
     if (!onShowPreview) return;
     const related = e.relatedTarget as Element | null;
-    const nextTrigger = related?.closest?.('[data-footnote-id], a[href]') ?? null;
+    const nextTrigger = related?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
     if (!nextTrigger) {
       lastPreviewTargetRef.current = null;
       onShowPreview(null);
@@ -1099,9 +2116,23 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
     }
   };
 
+  // Typography changed: measure the anchor line now, while the DOM still has the old
+  // layout (this stage's style is only patched after render). Restored in a layout effect.
+  if (typoSigRef.current !== typoSignature) {
+    typoSigRef.current = typoSignature;
+    if (!edgeDragRef.current && doc) {
+      const t = pickReflowAnchor();
+      const r = t !== null ? tokenRect(t) : null;
+      reflowAnchorRef.current = t !== null && r ? { token: t, y: r.top } : null;
+    }
+  }
+
   if (!doc) {
     return (
-      <div class={compactStrip ? 'nova-prose-stage nova-prose-stage--compact' : 'nova-prose-stage'}>
+      <div
+      class={compactStrip ? 'nova-prose-stage nova-prose-stage--compact' : 'nova-prose-stage'}
+      style={stageStyle}
+    >
         <div class="nova-prose-empty">No document loaded.</div>
       </div>
     );
@@ -1126,7 +2157,10 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
   }
 
   return (
-    <div class={compactStrip ? 'nova-prose-stage nova-prose-stage--compact' : 'nova-prose-stage'}>
+    <div
+      class={compactStrip ? 'nova-prose-stage nova-prose-stage--compact' : 'nova-prose-stage'}
+      style={stageStyle}
+    >
       <div
         ref={scrollerRef}
         class={
@@ -1134,6 +2168,11 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
         }
         onWheel={handleUserScrollIntent}
         onTouchStart={handleUserScrollIntent}
+        onScroll={handleScroll}
+        onPointerMove={handleScrollerPointerMove}
+        onPointerLeave={() => {
+          if (!edgeDragRef.current) setEdgeNear(null);
+        }}
       >
         <article
           ref={articleRef}
@@ -1141,11 +2180,13 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
             'nova-prose-article',
             compactStrip ? 'nova-prose-article--compact' : '',
             spotlightActive ? 'nova-spotlight-active' : '',
+            edgeDragging ? 'is-resizing' : '',
           ]
             .filter(Boolean)
             .join(' ')}
           onClick={handleArticleClick}
           onDblClick={handleArticleClick}
+          onContextMenu={handleArticleContextMenu}
           onMouseUp={evaluateSelection}
           onKeyUp={evaluateSelection}
           onMouseOver={handleMouseOver}
@@ -1153,6 +2194,26 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
           onFocusIn={handleFocusIn}
           onFocusOut={handleFocusOut}
         >
+          <div ref={lineFocusRef} class="nova-line-focus" aria-hidden="true" />
+          <div ref={wordPillLayerRef} class="nova-word-pill-layer" aria-hidden="true" />
+          {!compactStrip &&
+            (['left', 'right'] as const).map((side) => (
+              <div
+                key={side}
+                class={`nova-measure-handle nova-measure-handle--${side}${
+                  edgeNear === side || edgeDragging ? ' is-visible' : ''
+                }`}
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Drag to resize line width"
+                title="Drag to resize line width"
+                onPointerDown={handleEdgePointerDown(side)}
+                onPointerMove={handleEdgePointerMove}
+                onPointerUp={handleEdgePointerUp}
+                onPointerCancel={handleEdgePointerUp}
+                onClick={(e) => e.stopPropagation()}
+              />
+            ))}
           {!compactStrip && (
             <header class="nova-prose-header">
               <h1 class="nova-prose-doc-title">{doc.meta.title}</h1>
@@ -1195,6 +2256,7 @@ export function ProseStage({ engine, rootNode, onShowPreview, compactStrip }: Pr
                   isActiveBlock={isActiveBlock}
                   bionicMode={settings.bionicMode}
                   skipCitations={settings.skipCitations}
+                  citationMarker={settings.citationMarker}
                   tokenAnchorsRef={tokenAnchorsRef}
                   textNodeMapRef={textNodeMapRef}
                   onBlockBuilt={handleBlockBuilt}

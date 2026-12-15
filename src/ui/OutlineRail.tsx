@@ -62,7 +62,7 @@ function selectCollapsedTicks(
 export function OutlineRail(props: OutlineRailProps) {
   const { engine } = props;
   const doc = engine.doc.value;
-  const currentIndex = engine.currentIndex.value;
+  const currentIndex = engine.displayIndex.value;
   const activeHeadingIndex = engine.activeHeadingIndex.value;
 
   const [expanded, setExpanded] = useState(false);

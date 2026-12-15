@@ -392,7 +392,9 @@ function PopupApp() {
           <span class="nova-popup-brand-dot" aria-hidden="true" />
           <span>Nova Reader</span>
         </div>
-        <span class="nova-popup-version">v2.0</span>
+        <span class="nova-popup-version">
+          v{typeof chrome !== 'undefined' && chrome.runtime?.getManifest ? chrome.runtime.getManifest().version : ''}
+        </span>
       </header>
 
       <nav class="nova-popup-tabs" role="tablist" aria-label="Popup sections">
@@ -712,6 +714,40 @@ function PopupApp() {
                     })
                   }
                 />
+              </div>
+              <div class="nova-settings-row">
+                <label for="nova-set-body-progress" title="Progress, words and time left skip acknowledgements, references and appendices">
+                  Progress: main text only
+                </label>
+                <input
+                  id="nova-set-body-progress"
+                  type="checkbox"
+                  checked={settings.progressMainBodyOnly}
+                  onChange={(e) =>
+                    updateSettings({
+                      progressMainBodyOnly: (e.currentTarget as HTMLInputElement).checked,
+                    })
+                  }
+                />
+              </div>
+              <div class="nova-settings-row">
+                <label for="nova-set-cite-marker">Hidden citation marker</label>
+                <select
+                  id="nova-set-cite-marker"
+                  value={settings.citationMarker}
+                  onChange={(e) =>
+                    updateSettings({
+                      citationMarker: (e.currentTarget as HTMLSelectElement)
+                        .value as NovaSettings['citationMarker'],
+                    })
+                  }
+                >
+                  <option value="quiet">° / + (quiet)</option>
+                  <option value="src">[src] / [srcs]</option>
+                  <option value="dagger">† / ‡</option>
+                  <option value="asterisk">* / **</option>
+                  <option value="dot">• / ••</option>
+                </select>
               </div>
             </div>
 

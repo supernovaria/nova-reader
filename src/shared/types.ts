@@ -61,6 +61,8 @@ export interface RawIngestResult {
   };
   blocks: RawBlock[];
   footnotes: Record<string, FootnoteDef>;
+  /** In-page link targets ("S4.F6") -> index into `blocks` */
+  anchors?: Record<string, number>;
 }
 
 /** Post-assembly block stored in NovaDocument */
@@ -126,6 +128,8 @@ export interface NovaDocument {
   blocks: Block[];
   headings: HeadingNode[];
   footnotes: Record<string, FootnoteDef>;
+  /** In-page link targets ("S4.F6") -> block id; absent on documents saved before v2.1 */
+  anchors?: Record<string, number>;
   tokens: Token[];
   sentenceStarts: number[];   // sentenceId -> first token index
   chunks2: PhraseChunk[];
@@ -160,6 +164,10 @@ export interface IReaderEngine {
   readonly playing: ReadonlySignal<boolean>;
   readonly mode: ReadonlySignal<ReaderMode>;
   readonly currentIndex: ReadonlySignal<number>;
+  /** Reader mode: passive scroll position (null = same as currentIndex) */
+  readonly readingPosition: ReadonlySignal<number | null>;
+  /** Index progress / ETA / section reflect (reading position in Reader mode) */
+  readonly displayIndex: ReadonlySignal<number>;
   readonly effectiveWpm: ReadonlySignal<number>;
   readonly targetRampActive: ReadonlySignal<boolean>;
   readonly activeChunk: ReadonlySignal<PhraseChunk | null>;
@@ -170,6 +178,8 @@ export interface IReaderEngine {
   readonly remainingMs: ReadonlySignal<number>;
   readonly totalMs: ReadonlySignal<number>;
   readonly progressRatio: ReadonlySignal<number>;
+  /** End of the counted main text (exclusive); tokens.length unless back matter is excluded */
+  readonly bodyEndToken: ReadonlySignal<number>;
 
   loadDocument(doc: NovaDocument, initialIndex?: number): Promise<void>;
   play(): void;
@@ -177,6 +187,7 @@ export interface IReaderEngine {
   togglePause(): void;
   setMode(mode: ReaderMode): void;
   seekToToken(index: number): void;
+  setReadingPosition(index: number): void;
   stepWord(delta: -1 | 1): void;
   stepParagraph(delta: -1 | 1): void;
   rewindSentence(): void;
@@ -196,7 +207,31 @@ export interface IReaderEngine {
 export interface StageProps {
   engine: IReaderEngine;
   rootNode: Document | ShadowRoot;
-  onShowPreview?: (info: { rect: DOMRect; title?: string; body: string; url?: string } | null) => void;
+  onShowPreview?: (
+    info: { rect: DOMRect; title?: string; body: string; url?: string; imageSrc?: string } | null,
+  ) => void;
+  /** Right-click on prose: open the reader's context menu */
+  onContextMenuRequest?: (info: ProseContextMenuRequest) => void;
+  /** Reader mode: your focus line is off screen (direction + how to get back), or null */
+  onLineNavChange?: (nav: LineNav | null) => void;
+}
+
+export interface LineNav {
+  /** Reader mode: where your focus line is, when it is off screen */
+  dir: 'above' | 'below' | null;
+  jump: () => void;
+  /** Section / figure link jumps that can be undone */
+  canGoBack: boolean;
+  goBack: () => void;
+}
+
+export interface ProseContextMenuRequest {
+  x: number;
+  y: number;
+  /** Token under the pointer (null when not over text) */
+  tokenIndex: number | null;
+  /** Active text selection, as an inclusive token range */
+  selection: { startToken: number; endToken: number } | null;
 }
 
 /** Worker & Runtime RPC Discriminated Unions */
@@ -224,4 +259,8 @@ export type RuntimeMessage =
   | { type: 'NOVA_EXTRACT_PAGE'; onlySelection?: boolean }
   | { type: 'NOVA_OPEN_OVERLAY'; docId: string }
   | { type: 'NOVA_DB_RPC'; call: DbRpcCall }
-  | { type: 'NOVA_LAUNCH_DOC'; docId: string; surface: ReaderSurface };
+  | { type: 'NOVA_LAUNCH_DOC'; docId: string; surface: ReaderSurface }
+  /** Reader -> background: reveal this passage on the document's original page */
+  | { type: 'NOVA_SHOW_ON_PAGE'; url: string; text: string }
+  /** Background -> content script: reveal the passage if this tab is that page */
+  | { type: 'NOVA_REVEAL_TEXT'; url: string; text: string };

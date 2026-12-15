@@ -539,3 +539,50 @@ describe('resolveZipPath & ingestEpub', () => {
     expect(fig?.type === 'figure' && fig.src.startsWith('data:')).toBe(false);
   });
 });
+
+describe('arXiv / LaTeXML cross-references', () => {
+  it('keeps ltx_ref figure links and citations that Defuddle would delete', () => {
+    const filler = '<p>Filler sentence to pass the minimum word thresholds for extraction here.</p>'.repeat(8);
+    const html = `<html><body><article><h1>Paper</h1>${filler}
+      <p class="ltx_p">We plot curves in <a href="#S4.F6" class="ltx_ref"><span class="ltx_text ltx_ref_tag">Figure</span>&nbsp;<span class="ltx_text ltx_ref_tag">6</span></a>, as shown before
+      (<a href="#bib.bib12" class="ltx_ref">Burns et al., 2023</a>; <a href="#bib.bib7" class="ltx_ref">Wei, 2022</a>).</p>
+      <figure id="S4.F6"><figcaption>Figure 6: caption</figcaption></figure></article></body></html>`;
+    const raw = ingestHtml(html, { url: 'https://arxiv.org/html/2312.09390v1', sourceType: 'webpage' });
+    const para = raw.blocks.find(
+      (b) => b.type === 'paragraph' && b.inlines.some((s) => s.text.includes('We plot')),
+    );
+    expect(para).toBeDefined();
+    const inlines = (para as Extract<typeof para, { inlines: unknown }>)!.inlines;
+    const text = inlines.map((s) => s.text).join('');
+    expect(text).toContain('in Figure 6, as shown');
+    expect(text).toContain('(Burns et al., 2023; Wei, 2022).');
+    const fig = inlines.find((s) => s.text === 'Figure 6');
+    expect(fig?.linkUrl).toBe('https://arxiv.org/html/2312.09390v1#S4.F6');
+  });
+});
+
+describe('in-page link targets', () => {
+  const filler = '<p>Filler sentence to pass the minimum word thresholds for extraction here.</p>'.repeat(8);
+  const html = `<html><body><article><h1>Paper</h1>
+    <section id="S1"><h2>1 Introduction</h2>${filler}
+      <p>See <a href="#S2.F1" class="ltx_ref">Figure 1</a> and <a href="#S2" class="ltx_ref">Section 2</a> and <a href="#A1" class="ltx_ref">Appendix A</a>.</p>
+    </section>
+    <section id="S2"><h2>2 Results</h2>${filler}
+      <figure id="S2.F1"><figure><img src="a.png"><figcaption>(a)</figcaption></figure>
+        <img src="main.png"><figcaption>Figure 1: Accuracy across model sizes.</figcaption></figure>
+    </section>
+    <section id="A1" class="ltx_appendix"><h2 class="ltx_title_appendix">Appendix A Training details</h2>${filler}</section>
+  </article></body></html>`;
+
+  it('maps link targets to blocks by heading / caption text and keeps the appendix', () => {
+    const raw = ingestHtml(html, { url: 'https://arxiv.org/html/x', sourceType: 'webpage' });
+    const text = (i: number | undefined) => {
+      if (i === undefined) return 'MISSING';
+      const b = raw.blocks[i];
+      return b.type === 'figure' ? `figure:${b.captionText}` : 'inlines' in b ? `${b.type}:${b.inlines.map((s) => s.text).join('')}` : b.type;
+    };
+    expect(text(raw.anchors?.['S2'])).toBe('heading:2 Results');
+    expect(text(raw.anchors?.['S2.F1'])).toBe('figure:Figure 1: Accuracy across model sizes.');
+    expect(text(raw.anchors?.['A1'])).toBe('heading:Appendix A Training details');
+  });
+});

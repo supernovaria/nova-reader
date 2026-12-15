@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from '../src/shared/settings';
 import type { NovaDocument } from '../src/shared/types';
 import { resetDbConnectionForTest } from '../src/storage/idb-store';
 import { disposeSettingsStore, updateSettings } from '../src/storage/settings-store';
+import { tokensToText } from '../src/ui/ContextMenu';
 import { ReaderApp } from '../src/ui/ReaderApp';
 
 function buildArticleDocument(): NovaDocument {
@@ -100,6 +101,103 @@ describe('ReaderApp full integration', () => {
     disposeSettingsStore();
     await resetDbConnectionForTest();
     vi.restoreAllMocks();
+  });
+
+  it('collapses hidden citations into a single superscript marker with no bracket residue', async () => {
+    const html = `<!doctype html><html><head><title>Cites</title></head><body><article>
+      <p>Scaling laws hold across many regimes (Kaplan et al., 2020; Hoffmann et al., 2022; Wei, 2022). They were confirmed later [12].</p>
+    </article></body></html>`;
+    const citeDoc = assembleDocument(
+      ingestHtml(html, { url: 'https://example.com/c', title: 'Cites', sourceType: 'webpage' }),
+    );
+    await engine.loadDocument(citeDoc, 0);
+    updateSettings({ skipCitations: true, citationMarker: 'src' });
+    engine.setMode('prose');
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+
+    const p = container.querySelector('.nova-prose-p');
+    expect(p).not.toBeNull();
+    const text = p!.textContent ?? '';
+    expect(text).not.toMatch(/Kaplan|\(\s*;|;\s*\)/);
+    const markers = Array.from(p!.querySelectorAll('.nova-cite-marker'));
+    expect(markers.map((m) => m.textContent)).toEqual(['[srcs]', '[src]']);
+    expect(markers[0].getAttribute('data-cite-count')).toBe('3');
+    expect(text).toContain('regimes[srcs].');
+    expect(text).toContain('later[src].');
+
+    // "Show on original page" searches with the citations restored, as on the page
+    const firstSentenceEnd = citeDoc.sentenceStarts[1] - 1;
+    expect(tokensToText(citeDoc, 0, firstSentenceEnd)).toBe(
+      'Scaling laws hold across many regimes (Kaplan et al., 2020; Hoffmann et al., 2022; Wei, 2022).',
+    );
+  });
+
+  it('right-click opens the prose menu; Show on original page sends the sentence to the background', async () => {
+    const sendMessage = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+    engine.setMode('prose');
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+
+    const p = container.querySelector('.nova-prose-p')!;
+    const textNode = Array.from(p.childNodes).find((n) => n.nodeType === Node.TEXT_NODE)!;
+    (document as unknown as { caretRangeFromPoint: () => Range }).caretRangeFromPoint = () => {
+      const r = document.createRange();
+      r.setStart(textNode, 2);
+      return r;
+    };
+    p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+    await flushUi();
+
+    const items = Array.from(container.querySelectorAll<HTMLButtonElement>('.nova-context-item'));
+    expect(items.map((b) => b.textContent)).toEqual([
+      'Show on original page',
+      'Focus this line',
+      'Highlight sentence',
+      'Copy sentence',
+    ]);
+    items[0].click();
+    await flushUi();
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'NOVA_SHOW_ON_PAGE',
+      url: 'https://example.com/architecture-notes',
+      text: 'Careful reading builds durable mental models across complex systems.',
+    });
+    expect(container.querySelector('.nova-context-menu')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('in-page links scroll inside the reader without moving your line, and can go back', async () => {
+    const filler = '<p>Filler sentence to pass the minimum word thresholds for extraction here.</p>'.repeat(8);
+    const html = `<html><head><title>P</title></head><body><article><h1>P</h1>${filler}
+      <p>We show results in <a href="#S2.F1" class="ltx_ref">Figure 1</a> clearly.</p>${filler}
+      <figure id="S2.F1"><img src="https://example.com/main.png"><figcaption>Figure 1: Accuracy across sizes.</figcaption></figure>
+      ${filler}</article></body></html>`;
+    const linkDoc = assembleDocument(ingestHtml(html, { url: 'https://example.com/p', title: 'P', sourceType: 'webpage' }));
+    await engine.loadDocument(linkDoc, 0);
+    engine.setMode('prose');
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+
+    const link = Array.from(container.querySelectorAll<HTMLAnchorElement>('a.nova-prose-link')).find(
+      (a) => a.textContent?.includes('Figure'),
+    )!;
+    expect(link).toBeDefined();
+    const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(ev);
+    await flushUi();
+    expect(ev.defaultPrevented).toBe(true);
+    // The jump only moves the view: your line / position stays where it was
+    expect(engine.currentIndex.value).toBe(0);
+    // ...and "Go back" becomes available in the bottom bar
+    const back = Array.from(container.querySelectorAll<HTMLButtonElement>('.nova-line-nav-btn')).find((b) =>
+      b.textContent?.includes('Go back'),
+    )!;
+    expect(back.classList.contains('is-shown')).toBe(true);
+    back.click();
+    await flushUi();
+    expect(back.classList.contains('is-shown')).toBe(false);
   });
 
   it('transitions cleanly across rsvp (paused prose & active rsvp), guided, split, and prose modes', async () => {

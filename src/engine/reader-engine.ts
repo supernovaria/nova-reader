@@ -133,12 +133,35 @@ function buildSyntheticChunk(
   };
 }
 
+const BACK_MATTER_RE =
+  /^(?:(?:\d+|[A-Z])(?:\.\d+)*\.?\s+)?(?:references|bibliography|works cited|literature cited|acknowledge?ments?|appendix|appendices|supplementary (?:materials?|information)|supplemental materials?)\b/i;
+
+/** First back-matter heading (past the first third, so a TOC can't match), as a token index. */
+export function findBackMatterStart(d: NovaDocument): number | null {
+  const minToken = d.tokens.length * 0.33;
+  for (const h of d.headings) {
+    if (h.startToken < minToken) continue;
+    if (BACK_MATTER_RE.test(h.title.trim())) return h.startToken;
+  }
+  return null;
+}
+
 export class ReaderEngine implements IReaderEngine {
   readonly doc = signal<NovaDocument | null>(null);
   readonly settings: ReadonlySignal<NovaSettings> = settingsSignal;
   readonly playing = signal<boolean>(false);
   readonly mode = signal<ReaderMode>(settingsSignal.value.defaultMode);
   readonly currentIndex = signal<number>(0);
+  /**
+   * Reader mode: passive position at the reading line while you scroll (null = same
+   * as the focus line). Drives progress, time left and the saved session there.
+   */
+  readonly readingPosition = signal<number | null>(null);
+  /** Index that progress / ETA / section reflect: reading position in Reader mode. */
+  readonly displayIndex = computed<number>(() => {
+    const rp = this.readingPosition.value;
+    return this.mode.value === 'prose' && rp !== null ? rp : this.currentIndex.value;
+  });
   readonly effectiveWpm = signal<number>(settingsSignal.value.wpm);
   readonly targetRampActive = signal<boolean>(false);
   readonly activeMediaBlock = signal<Block | null>(null);
@@ -159,27 +182,37 @@ export class ReaderEngine implements IReaderEngine {
     return p[p.length - 1] ?? 0;
   });
 
+  /**
+   * End of the main text (exclusive token index). With `progressMainBodyOnly`, back
+   * matter (acknowledgements, references, appendices) is left out of progress / ETA.
+   */
+  readonly bodyEndToken = computed<number>(() => {
+    const d = this.doc.value;
+    if (!d) return 0;
+    const n = d.tokens.length;
+    if (!this.settings.value.progressMainBodyOnly) return n;
+    return findBackMatterStart(d) ?? n;
+  });
+
   readonly remainingMs = computed<number>(() => {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0) return 0;
     const p = this.prefixMs.value;
-    const idx = Math.max(0, Math.min(d.tokens.length, this.currentIndex.value));
-    const total = p[p.length - 1] ?? 0;
-    const elapsed = p[idx] ?? 0;
-    return Math.max(0, total - elapsed);
+    const end = this.bodyEndToken.value;
+    const idx = Math.max(0, Math.min(end, this.displayIndex.value));
+    return Math.max(0, (p[end] ?? 0) - (p[idx] ?? 0));
   });
 
   readonly progressRatio = computed<number>(() => {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0) return 0;
-    const total = this.totalMs.value;
-    if (total > 0) {
-      const p = this.prefixMs.value;
-      const idx = Math.max(0, Math.min(d.tokens.length, this.currentIndex.value));
-      return Math.max(0, Math.min(1, (p[idx] ?? 0) / total));
-    }
-    if (d.tokens.length <= 1) return 0;
-    return Math.max(0, Math.min(1, this.currentIndex.value / (d.tokens.length - 1)));
+    const p = this.prefixMs.value;
+    const end = this.bodyEndToken.value;
+    const total = p[end] ?? 0;
+    const idx = Math.max(0, Math.min(end, this.displayIndex.value));
+    if (total > 0) return Math.max(0, Math.min(1, (p[idx] ?? 0) / total));
+    if (end <= 1) return 0;
+    return Math.max(0, Math.min(1, idx / (end - 1)));
   });
 
   readonly activeBlock = computed<Block | null>(() => {
@@ -193,7 +226,7 @@ export class ReaderEngine implements IReaderEngine {
   readonly activeHeadingIndex = computed<number>(() => {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0) return -1;
-    const idx = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
+    const idx = Math.max(0, Math.min(d.tokens.length - 1, this.displayIndex.value));
     return d.tokens[idx]?.headingIndex ?? -1;
   });
 
@@ -292,6 +325,7 @@ export class ReaderEngine implements IReaderEngine {
     this.targetRampActive.value = false;
     this.effectiveWpm.value = this.settings.value.wpm;
     this.doc.value = doc;
+    this.readingPosition.value = null;
 
     let restoredIndex = 0;
     let restoredMode: ReaderMode = this.settings.value.defaultMode;
@@ -338,6 +372,16 @@ export class ReaderEngine implements IReaderEngine {
     if (!d || d.tokens.length === 0 || this.playing.value || this.disposed) return;
 
     this.activeMediaBlock.value = null;
+
+    // Reader mode is self-paced; starting playback hands over to Guided.
+    if (this.mode.value === 'prose') {
+      // Start from wherever the reader was most recently: scrolling sets a reading
+      // position, while moving the focus line clears it.
+      const rp = this.readingPosition.value;
+      if (rp !== null) this.currentIndex.value = rp;
+      this.readingPosition.value = null;
+      this.mode.value = 'guided';
+    }
 
     if (this.currentIndex.value >= d.tokens.length) {
       this.currentIndex.value = 0;
@@ -392,6 +436,15 @@ export class ReaderEngine implements IReaderEngine {
     }
   }
 
+  setReadingPosition(index: number): void {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return;
+    const clamped = Math.max(0, Math.min(d.tokens.length - 1, Math.round(index)));
+    if (this.readingPosition.value === clamped) return;
+    this.readingPosition.value = clamped;
+    this.scheduleSessionSave();
+  }
+
   setMode(mode: ReaderMode): void {
     this.mode.value = mode;
     if (mode === 'prose' && this.playing.value) {
@@ -412,6 +465,7 @@ export class ReaderEngine implements IReaderEngine {
       target = prevReadableIndex(d, clamped, this.settings.value.skipCitations);
     }
     this.currentIndex.value = target;
+    this.readingPosition.value = null;
     this.scheduleSessionSave();
 
     if (this.playing.value) {
@@ -872,7 +926,7 @@ export class ReaderEngine implements IReaderEngine {
         docId: d.id,
         url: d.meta.url,
         title: d.meta.title,
-        tokenIndex: this.currentIndex.value,
+        tokenIndex: this.displayIndex.value,
         totalTokens: d.tokens.length,
         mode: this.mode.value,
         updatedAt: Date.now(),

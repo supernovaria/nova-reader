@@ -1,16 +1,18 @@
-import type { IReaderEngine, ReaderMode } from '../shared/types';
+import type { IReaderEngine, LineNav, ReaderMode } from '../shared/types';
 import { updateSettings } from '../storage/settings-store';
 
 export interface ControlBarProps {
   engine: IReaderEngine;
   onOpenCommandPalette?: () => void;
+  /** Reader mode: shown when your focus line is scrolled off screen */
+  lineNav?: LineNav | null;
 }
 
 const MODE_OPTIONS: ReadonlyArray<{ id: ReaderMode; label: string; title: string }> = [
   { id: 'rsvp', label: 'RSVP', title: 'Focus RSVP mode' },
   { id: 'guided', label: 'Guided', title: 'Guided Context speed-reader' },
   { id: 'split', label: 'Split', title: 'Split RSVP + live prose strip' },
-  { id: 'prose', label: 'Reader', title: 'Editorial Prose reader' },
+  { id: 'prose', label: 'Reader', title: 'Self-paced reading with a line focus: click a line or use Up/Down (Shift for paragraphs). Play hands over to Guided.' },
 ];
 
 export function ControlBar(props: ControlBarProps) {
@@ -32,22 +34,48 @@ export function ControlBar(props: ControlBarProps) {
 
   return (
     <footer class="nova-control-bar">
-      <div class="nova-mode-switcher" role="group" aria-label="Reading mode">
-        {MODE_OPTIONS.map((opt) => {
-          const active = mode === opt.id;
-          return (
-            <button
-              key={opt.id}
-              type="button"
-              class={`nova-mode-btn${active ? ' is-active' : ''}`}
-              aria-pressed={active}
-              title={opt.title}
-              onClick={() => engine.setMode(opt.id)}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
+      <div class="nova-bar-left">
+        <div class="nova-mode-switcher" role="group" aria-label="Reading mode">
+          {MODE_OPTIONS.map((opt) => {
+            const active = mode === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                class={`nova-mode-btn${active ? ' is-active' : ''}`}
+                aria-pressed={active}
+                title={opt.title}
+                onClick={() => engine.setMode(opt.id)}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Fixed-width slot: these buttons fade in/out without shifting the bar */}
+        <div class="nova-line-nav-slot" role="group" aria-label="Navigation">
+          <button
+            type="button"
+            class={`nova-line-nav-btn${props.lineNav?.canGoBack ? ' is-shown' : ''}`}
+            onClick={() => props.lineNav?.goBack()}
+            disabled={!props.lineNav?.canGoBack}
+            tabIndex={props.lineNav?.canGoBack ? 0 : -1}
+            title="Go back to where you followed the link (Backspace)"
+          >
+            {'\u21A9'} Go back
+          </button>
+          <button
+            type="button"
+            class={`nova-line-nav-btn${props.lineNav?.dir ? ' is-shown' : ''}`}
+            onClick={() => props.lineNav?.jump()}
+            disabled={!props.lineNav?.dir}
+            tabIndex={props.lineNav?.dir ? 0 : -1}
+            title="Back to your line (')"
+          >
+            {props.lineNav?.dir === 'below' ? '\u2193' : '\u2191'} Your line
+          </button>
+        </div>
       </div>
 
       <div class="nova-transport" role="group" aria-label="Playback transport">
@@ -98,7 +126,7 @@ export function ControlBar(props: ControlBarProps) {
           disabled={!hasDoc}
           onClick={() => engine.togglePause()}
           aria-label={playing ? 'Pause' : 'Play'}
-          title={playing ? 'Pause (Space)' : 'Play (Space)'}
+          title={playing ? 'Pause (Space or .)' : 'Play (Space or .)'}
         >
           {playing ? (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -147,7 +175,7 @@ export function ControlBar(props: ControlBarProps) {
             class="nova-ctrl-btn nova-step-btn"
             onClick={() => engine.adjustSpeed(-settings.wpmStep)}
             aria-label="Decrease speed"
-            title={`Slower -${settings.wpmStep} WPM (S)`}
+            title={`Slower -${settings.wpmStep} WPM (S or ,)`}
           >
             −
           </button>
@@ -167,7 +195,7 @@ export function ControlBar(props: ControlBarProps) {
             class="nova-ctrl-btn nova-step-btn"
             onClick={() => engine.adjustSpeed(settings.wpmStep)}
             aria-label="Increase speed"
-            title={`Faster +${settings.wpmStep} WPM (D)`}
+            title={`Faster +${settings.wpmStep} WPM (D or /)`}
           >
             +
           </button>

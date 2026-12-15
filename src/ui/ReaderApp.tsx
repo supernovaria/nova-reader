@@ -1,9 +1,17 @@
 import type { JSX } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { resolveTheme, type FontFamilyChoice } from '../shared/settings';
-import type { IReaderEngine, ReaderMode, ReaderSurface } from '../shared/types';
+import { FONT_STACK_MAP, resolveTheme } from '../shared/settings';
+import type {
+  IReaderEngine,
+  LineNav,
+  ProseContextMenuRequest,
+  ReaderMode,
+  ReaderSurface,
+  RuntimeMessage,
+} from '../shared/types';
 import { updateSettings } from '../storage/settings-store';
 import { CommandPalette } from './CommandPalette';
+import { ContextMenu } from './ContextMenu';
 import { ControlBar } from './ControlBar';
 import { FileDropZone } from './FileDropZone';
 import { HighlightsPopover } from './HighlightsPopover';
@@ -22,16 +30,12 @@ export interface ReaderAppProps {
   surface: ReaderSurface;
   onClose?: () => void;
   onFilesSelected?: (files: FileList) => void;
+  /** Overlay surface reveals in the same page; others go through the background worker */
+  onShowOnPage?: (text: string) => void;
 }
 
 const MODE_CYCLE: readonly ReaderMode[] = ['rsvp', 'guided', 'split', 'prose'];
 
-const FONT_STACK_MAP: Record<FontFamilyChoice, string> = {
-  atkinson: "'Atkinson Hyperlegible', sans-serif",
-  literata: "'Literata', Georgia, serif",
-  system: 'system-ui, -apple-system, sans-serif',
-  mono: "'JetBrains Mono', monospace",
-};
 
 function getSystemPrefersDark(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -79,7 +83,7 @@ function stopEvent(e: KeyboardEvent): void {
 }
 
 export function ReaderApp(props: ReaderAppProps) {
-  const { engine, rootNode, surface, onClose, onFilesSelected } = props;
+  const { engine, rootNode, surface, onClose, onFilesSelected, onShowOnPage } = props;
 
   const doc = engine.doc.value;
   const settings = engine.settings.value;
@@ -93,6 +97,56 @@ export function ReaderApp(props: ReaderAppProps) {
   const [preview, setPreview] = useState<PreviewInfo | null>(null);
   const [fileDragActive, setFileDragActive] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<ProseContextMenuRequest | null>(null);
+  const [lineNav, setLineNav] = useState<LineNav | null>(null);
+  const [pointerIdle, setPointerIdle] = useState(false);
+  const [nearChrome, setNearChrome] = useState(false);
+
+  // Calm chrome: fade HUD / controls / outline while reading, wake on pointer near them
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const EDGE_TOP = 84;
+    const EDGE_BOTTOM = 96;
+    const EDGE_LEFT = 56;
+    // Once calm, the chrome only wakes after the pointer travels WAKE_DISTANCE px,
+    // so small hand jitters on the mouse don't flash the UI back in.
+    const WAKE_DISTANCE = 30;
+    let idle = false;
+    let idleOrigin: { x: number; y: number } | null = null;
+    let lastPos: { x: number; y: number } | null = null;
+    const arm2 = () => {
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idle = true;
+        idleOrigin = lastPos; // distance is measured from where the pointer rested
+        setPointerIdle(true);
+      }, 2200);
+    };
+    const onMove = (e: PointerEvent) => {
+      lastPos = { x: e.clientX, y: e.clientY };
+      const h = window.innerHeight;
+      const near = e.clientY < EDGE_TOP || e.clientY > h - EDGE_BOTTOM || e.clientX < EDGE_LEFT;
+      if (idle && !near) {
+        if (!idleOrigin) idleOrigin = { x: e.clientX, y: e.clientY };
+        if (Math.hypot(e.clientX - idleOrigin.x, e.clientY - idleOrigin.y) < WAKE_DISTANCE) return;
+      }
+      idle = false;
+      idleOrigin = null;
+      setPointerIdle(false);
+      setNearChrome(near);
+      arm2();
+    };
+    const onLeave = () => setNearChrome(false);
+    arm2();
+    window.addEventListener('pointermove', onMove, { passive: true });
+    document.documentElement.addEventListener('pointerleave', onLeave);
+    return () => {
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      window.removeEventListener('pointermove', onMove);
+      document.documentElement.removeEventListener('pointerleave', onLeave);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -176,6 +230,11 @@ export function ReaderApp(props: ReaderAppProps) {
       }
 
       if (e.key === 'Escape') {
+        if (contextMenu) {
+          stopEvent(e);
+          setContextMenu(null);
+          return;
+        }
         if (paletteOpen) {
           stopEvent(e);
           setPaletteOpen(false);
@@ -210,8 +269,8 @@ export function ReaderApp(props: ReaderAppProps) {
         return;
       }
 
-      // Let CommandPalette handle arrow navigation, Enter, and typing when open
-      if (paletteOpen) {
+      // Let CommandPalette / context menu handle arrow navigation, Enter, and typing when open
+      if (paletteOpen || contextMenu) {
         return;
       }
 
@@ -226,6 +285,11 @@ export function ReaderApp(props: ReaderAppProps) {
       }
 
       const s = engine.settings.value;
+
+      // Reader mode: ProseStage owns Up/Down (line) and Shift+Up/Down (paragraph) scrolling
+      if (engine.mode.value === 'prose' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        return;
+      }
 
       if (matchesBinding(e.key, s.keyPause)) {
         stopEvent(e);
@@ -311,9 +375,27 @@ export function ReaderApp(props: ReaderAppProps) {
         return;
       }
 
-      if (e.key === '[' || e.key === ']') {
+      // Alternate keys: ',' slower, '.' play / pause, '/' faster
+      if (e.key === ',' || e.key === '/') {
         stopEvent(e);
-        const dir = e.key === '[' ? -1 : 1;
+        engine.adjustSpeed(e.key === '/' ? s.wpmStep : -s.wpmStep);
+        return;
+      }
+      if (e.key === '.') {
+        stopEvent(e);
+        if (engine.activeMediaBlock.value) {
+          engine.dismissMediaCard(true);
+        } else {
+          engine.togglePause();
+        }
+        return;
+      }
+
+      // Text size: '-' / '=' (no modifiers) and '[' / ']'. Only the reading text
+      // changes, never the UI; ProseStage keeps your place while it reflows.
+      if (e.key === '[' || e.key === ']' || e.key === '-' || e.key === '=') {
+        stopEvent(e);
+        const dir = e.key === '[' || e.key === '-' ? -1 : 1;
         const curMode = engine.mode.value;
         const isPlaying = engine.playing.value;
         const rsvpVisible =
@@ -330,9 +412,11 @@ export function ReaderApp(props: ReaderAppProps) {
 
     window.addEventListener('keydown', onKeyDown, { capture });
     return () => window.removeEventListener('keydown', onKeyDown, { capture });
-  }, [surface, engine, paletteOpen, typoOpen, highlightsOpen, preview, fileDragActive, onClose]);
+  }, [surface, engine, paletteOpen, typoOpen, highlightsOpen, preview, fileDragActive, onClose, contextMenu]);
 
   const resolvedTheme = resolveTheme(settings.theme, systemPrefersDark);
+  const anyOverlayOpen = typoOpen || highlightsOpen || paletteOpen || Boolean(contextMenu);
+  const calm = Boolean(doc) && !anyOverlayOpen && !nearChrome && (playing || pointerIdle);
 
   const shellStyle: JSX.CSSProperties & Record<string, string | number> = {
     '--nova-font-active': FONT_STACK_MAP[settings.fontFamily] ?? FONT_STACK_MAP.atkinson,
@@ -359,6 +443,22 @@ export function ReaderApp(props: ReaderAppProps) {
     setHighlightsOpen((prev) => !prev);
   };
 
+  const handleShowOnPage = (text: string) => {
+    if (onShowOnPage) {
+      onShowOnPage(text);
+      return;
+    }
+    const url = engine.doc.value?.meta.url;
+    if (!url || typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+    const msg: RuntimeMessage = { type: 'NOVA_SHOW_ON_PAGE', url, text };
+    void chrome.runtime.sendMessage(msg).catch(() => undefined);
+  };
+
+  const handleContextMenuRequest = (req: ProseContextMenuRequest) => {
+    setPreview(null);
+    setContextMenu(req);
+  };
+
   const handleFiles = (files: FileList) => {
     setDropError(null);
     setFileDragActive(false);
@@ -377,15 +477,33 @@ export function ReaderApp(props: ReaderAppProps) {
   } else if (mode === 'rsvp') {
     const showPauseProse = !playing && settings.showProseOnPause;
     stageContent = showPauseProse ? (
-      <ProseStage engine={engine} rootNode={rootNode} onShowPreview={setPreview} />
+      <ProseStage
+        engine={engine}
+        rootNode={rootNode}
+        onShowPreview={setPreview}
+        onContextMenuRequest={handleContextMenuRequest}
+        onLineNavChange={setLineNav}
+      />
     ) : (
       <RsvpStage engine={engine} rootNode={rootNode} />
     );
   } else if (mode === 'split') {
-    stageContent = <SplitStage engine={engine} rootNode={rootNode} onShowPreview={setPreview} />;
+    stageContent = <SplitStage
+        engine={engine}
+        rootNode={rootNode}
+        onShowPreview={setPreview}
+        onContextMenuRequest={handleContextMenuRequest}
+        onLineNavChange={setLineNav}
+      />;
   } else {
     // 'guided' and 'prose' both use ProseStage
-    stageContent = <ProseStage engine={engine} rootNode={rootNode} onShowPreview={setPreview} />;
+    stageContent = <ProseStage
+        engine={engine}
+        rootNode={rootNode}
+        onShowPreview={setPreview}
+        onContextMenuRequest={handleContextMenuRequest}
+        onLineNavChange={setLineNav}
+      />;
   }
 
   return (
@@ -393,6 +511,7 @@ export function ReaderApp(props: ReaderAppProps) {
       class="nova-reader-shell"
       data-nova-theme={resolvedTheme}
       data-nova-surface={surface}
+      data-nova-calm={calm ? 'true' : undefined}
       style={shellStyle}
     >
       <TopHud
@@ -449,11 +568,18 @@ export function ReaderApp(props: ReaderAppProps) {
         )}
 
         <PreviewCard info={preview} onClose={() => setPreview(null)} />
+        <ContextMenu
+          engine={engine}
+          request={contextMenu}
+          onClose={() => setContextMenu(null)}
+          onShowOnPage={handleShowOnPage}
+        />
         <MediaInspector engine={engine} />
       </main>
 
       <ControlBar
         engine={engine}
+        lineNav={lineNav}
         onOpenCommandPalette={() => {
           setTypoOpen(false);
           setHighlightsOpen(false);

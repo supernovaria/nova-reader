@@ -293,7 +293,11 @@ export function extractBlocksFromRoot(
       }
     }
 
-    const resolved = resolveUrl(trimmed, opts.baseUrl);
+    // In-page anchors (#S4.F6) point at the original page, not the reader
+    const resolved =
+      trimmed.startsWith('#') && opts.baseUrl && /^https?:/i.test(opts.baseUrl)
+        ? `${opts.baseUrl.split('#')[0]}${trimmed}`
+        : resolveUrl(trimmed, opts.baseUrl);
     return { linkUrl: resolved || undefined, footnoteId };
   }
 
@@ -618,7 +622,8 @@ export function extractBlocksFromRoot(
         const rawSrc = img.getAttribute('src')?.trim() || '';
         const src = resolveUrl(rawSrc, opts.baseUrl);
         if (src) {
-          const figcaption = el.querySelector('figcaption');
+          // The figure's own caption, not a sub-figure's "(a)" caption
+          const figcaption = el.querySelector(':scope > figcaption') ?? el.querySelector('figcaption');
           const captionText = figcaption ? normalizeWhitespace(figcaption.textContent || '') : '';
           blocks.push({
             type: 'figure',
@@ -742,6 +747,127 @@ function encodeMathForExtractors(root: Element, ownerDoc: Document): void {
   }
 }
 
+/**
+ * Defuddle deletes elements whose class looks like clutter, which includes arXiv /
+ * LaTeXML cross-references (`a.ltx_ref`): "Figure 6", "Section 4.2" and every
+ * author-year citation vanish, leaving "in , as" or "( ; ; )". In-page links carry
+ * no styling we need, so drop their classes (and their children's) before extraction.
+ */
+function protectInPageReferences(root: Element): void {
+  // Bibliography citations become plain text ("(Christiano et al., 2017; …)") so our
+  // own citation detection can hide them; otherwise Defuddle renumbers them as footnotes.
+  for (const a of Array.from(root.querySelectorAll('a[href^="#bib"], cite a[href^="#"]'))) {
+    if (a.hasAttribute('data-nova-footnote')) continue;
+    a.replaceWith(a.ownerDocument.createTextNode(a.textContent ?? ''));
+  }
+  for (const c of Array.from(root.querySelectorAll('cite[class]'))) {
+    c.removeAttribute('class');
+  }
+  // Defuddle also drops anything classed like "appendix", but appendices are real
+  // content (arXiv: `section.ltx_appendix` holds most figures and details).
+  // Same for the appendix headings and their "Appendix A" labels.
+  for (const el of Array.from(root.querySelectorAll('[class*="appendix" i]'))) {
+    el.setAttribute('class', (el.getAttribute('class') || '').replace(/\S*appendix\S*/gi, '').trim());
+  }
+  for (const a of Array.from(root.querySelectorAll('a[href^="#"]'))) {
+    a.removeAttribute('class');
+    for (const child of Array.from(a.querySelectorAll('[class]'))) {
+      child.removeAttribute('class');
+    }
+  }
+}
+
+interface AnchorTarget {
+  id: string;
+  kind: 'figure' | 'heading' | 'other';
+  signature: string;
+}
+
+function compactText(text: string): string {
+  return text.replace(/\s+/g, '').toLowerCase();
+}
+
+/**
+ * Collect the targets of in-page links (#S4.F6, #sec-2 …) with a text signature
+ * (figure caption, heading text, or leading text). Extractors often strip ids, so
+ * targets are matched to blocks by this text afterwards. Generic, not site-specific.
+ */
+function collectAnchorTargets(root: Element, doc: Document): AnchorTarget[] {
+  const ids = new Set<string>();
+  for (const a of Array.from(root.querySelectorAll('a[href^="#"]'))) {
+    if (a.hasAttribute('data-nova-footnote')) continue;
+    const raw = (a.getAttribute('href') || '').slice(1).trim();
+    if (!raw) continue;
+    try {
+      ids.add(decodeURIComponent(raw));
+    } catch {
+      ids.add(raw);
+    }
+  }
+  const out: AnchorTarget[] = [];
+  for (const id of ids) {
+    const el = doc.getElementById(id);
+    if (!el) continue;
+    // Sections (which may contain figures) are identified by their own heading first
+    const heading = el.matches('h1, h2, h3, h4, h5, h6')
+      ? el
+      : el.querySelector(':scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6');
+    const figure = el.matches('figure, table')
+      ? el
+      : !heading
+        ? el.querySelector(':scope > figure, :scope > table')
+        : null;
+    if (figure) {
+      const caption =
+        figure.querySelector(':scope > figcaption, :scope > caption') ??
+        figure.querySelector('figcaption, caption');
+      const sig = compactText(caption?.textContent || '').slice(0, 48);
+      if (sig.length >= 6) out.push({ id, kind: 'figure', signature: sig });
+      continue;
+    }
+    if (heading) {
+      const sig = compactText(heading.textContent || '').slice(0, 48);
+      if (sig.length >= 2) out.push({ id, kind: 'heading', signature: sig });
+      continue;
+    }
+    const sig = compactText(el.textContent || '').slice(0, 48);
+    if (sig.length >= 12) out.push({ id, kind: 'other', signature: sig });
+  }
+  return out;
+}
+
+function blockSearchText(b: RawBlock): string {
+  switch (b.type) {
+    case 'figure':
+      return compactText(b.captionText || b.alt || '');
+    case 'table':
+      return compactText([...b.headers, ...b.rows.flat()].join(' '));
+    case 'code-block':
+      return compactText(b.code);
+    case 'math-block':
+      return compactText(b.tex);
+    case 'hr':
+      return '';
+    default:
+      return compactText(b.inlines.map((s) => s.text).join(''));
+  }
+}
+
+function matchAnchorTargets(targets: AnchorTarget[], blocks: RawBlock[]): Record<string, number> {
+  const anchors: Record<string, number> = {};
+  if (targets.length === 0) return anchors;
+  const texts = blocks.map(blockSearchText);
+  for (const t of targets) {
+    const prefer = (i: number) =>
+      t.kind === 'figure' ? blocks[i].type === 'figure' : t.kind === 'heading' ? blocks[i].type === 'heading' : true;
+    let idx = texts.findIndex((x, i) => prefer(i) && x.startsWith(t.signature));
+    if (idx < 0) idx = texts.findIndex((x) => x.startsWith(t.signature));
+    if (idx < 0 && t.signature.length >= 16) idx = texts.findIndex((x) => x.includes(t.signature));
+    if (idx >= 0) anchors[t.id] = idx;
+  }
+  return anchors;
+}
+
 export function ingestHtml(
   html: string,
   opts: {
@@ -766,6 +892,8 @@ export function ingestHtml(
   };
 
   encodeMathForExtractors(rootEl, parsedDoc);
+  protectInPageReferences(rootEl);
+  const anchorTargets = collectAnchorTargets(rootEl, parsedDoc);
 
   let chosenRoot: Element = parsedDoc.body ?? rootEl;
   let extractedTitle: string | undefined;
@@ -866,5 +994,6 @@ export function ingestHtml(
     },
     blocks,
     footnotes,
+    anchors: matchAnchorTargets(anchorTargets, blocks),
   };
 }

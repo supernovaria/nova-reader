@@ -4,6 +4,7 @@ import { assembleDocument } from '../ingestion/assemble';
 import { captureLiveDom } from '../ingestion/dom-capture';
 import { ingestHtml } from '../ingestion/html-ingestor';
 import { buildFontFacesCss } from '../shared/font-faces';
+import { revealTextInPage, sameDocumentUrl } from '../shared/find-on-page';
 import type { RuntimeMessage } from '../shared/types';
 import { initSettingsStore } from '../storage/settings-store';
 import { storageClient } from '../storage/storage-client';
@@ -17,6 +18,8 @@ const OVERLAY_HOST_ID = 'nova-reader-overlay-host';
 const FONTFACES_STYLE_ID = 'nova-reader-fontfaces';
 
 let activeCleanup: (() => void) | null = null;
+let activeShowOnPage: ((text: string) => boolean) | null = null;
+const BACK_BTN_ID = 'nova-reader-back-btn';
 
 function ensureFontFacesInjected(): void {
   if (document.getElementById(FONTFACES_STYLE_ID)) return;
@@ -34,7 +37,13 @@ function clearCssHighlights(): void {
   registry?.delete('nova-user-highlights');
 }
 
+function removeBackButton(): void {
+  document.getElementById(BACK_BTN_ID)?.remove();
+}
+
 function closeOverlay(): void {
+  removeBackButton();
+  activeShowOnPage = null;
   if (activeCleanup) {
     const cleanup = activeCleanup;
     activeCleanup = null;
@@ -93,22 +102,70 @@ async function openOverlay(docId: string): Promise<{ ok: boolean; error?: string
     closeOverlay();
   };
 
+  // The reader is unmounted (not disposed) while the user looks at the real page,
+  // so its keyboard handlers don't hijack the page; "Back" remounts it in place.
+  const mountReader = () => {
+    render(
+      h(ReaderApp, {
+        surface: 'overlay',
+        rootNode: shadowRoot,
+        engine,
+        onClose: handleClose,
+        onShowOnPage: (text: string) => {
+          showPassageOnPage(text);
+        },
+      }),
+      mountEl,
+    );
+  };
+
+  const restoreReader = () => {
+    removeBackButton();
+    document.removeEventListener('keydown', onPageKey, true);
+    host.style.display = 'block';
+    mountReader();
+  };
+
+  const onPageKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      restoreReader();
+    }
+  };
+
+  const showPassageOnPage = (text: string): boolean => {
+    engine.pause();
+    render(null, mountEl);
+    clearCssHighlights();
+    host.style.display = 'none';
+    const found = revealTextInPage(text, OVERLAY_HOST_ID);
+
+    removeBackButton();
+    const btn = document.createElement('button');
+    btn.id = BACK_BTN_ID;
+    btn.type = 'button';
+    btn.textContent = found ? '\u21A9 Back to Reader' : 'Passage not found \u00B7 \u21A9 Back to Reader';
+    btn.style.cssText =
+      'position:fixed;right:18px;bottom:18px;z-index:2147483646;padding:8px 14px;border-radius:999px;' +
+      'border:1px solid #d9383a;background:#fff;color:#9c1f21;font:600 13px/1.2 system-ui,sans-serif;' +
+      'box-shadow:0 6px 20px rgba(0,0,0,.18);cursor:pointer;';
+    btn.addEventListener('click', restoreReader);
+    (document.body || document.documentElement).appendChild(btn);
+    document.addEventListener('keydown', onPageKey, true);
+    return found;
+  };
+  activeShowOnPage = showPassageOnPage;
+
   activeCleanup = () => {
+    document.removeEventListener('keydown', onPageKey, true);
     render(null, mountEl);
     engine.dispose();
     clearCssHighlights();
     host.remove();
   };
 
-  render(
-    h(ReaderApp, {
-      surface: 'overlay',
-      rootNode: shadowRoot,
-      engine,
-      onClose: handleClose,
-    }),
-    mountEl,
-  );
+  mountReader();
 
   return { ok: true };
 }
@@ -155,6 +212,18 @@ if (!winRecord[CONTENT_LOADED_KEY]) {
           }),
         );
       return true;
+    }
+
+    if (message.type === 'NOVA_REVEAL_TEXT') {
+      if (!sameDocumentUrl(location.href, message.url)) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      const ok = activeShowOnPage
+        ? activeShowOnPage(message.text)
+        : revealTextInPage(message.text, OVERLAY_HOST_ID);
+      sendResponse({ ok });
+      return false;
     }
 
     if (message.type === 'NOVA_OPEN_OVERLAY') {

@@ -92,9 +92,9 @@ body {
 }
 
 .nova-popup-tab.is-active {
-  background: var(--nova-hl-word-bg);
-  color: var(--nova-hl-word-fg);
-  border-color: var(--nova-focus-line);
+  background: transparent;
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  border-color: var(--nova-orp);
 }
 
 .nova-popup-body {
@@ -119,8 +119,8 @@ body {
 
 .nova-popup-status.is-error {
   border-color: var(--nova-orp);
-  background: var(--nova-hl-sentence-bg);
-  color: var(--nova-hl-word-fg);
+  background: transparent;
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
 }
 
 .nova-popup-primary-btn {
@@ -203,7 +203,7 @@ body {
 
 .nova-surface-btn.is-preferred {
   border-color: var(--nova-orp);
-  background: var(--nova-hl-sentence-bg);
+  background: transparent;
 }
 
 .nova-recent-list {
@@ -371,8 +371,8 @@ body {
 
 .nova-keybind-btn.is-recording {
   border-color: var(--nova-orp);
-  background: var(--nova-hl-word-bg);
-  color: var(--nova-hl-word-fg);
+  background: transparent;
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
 }
 
 .nova-reset-btn {

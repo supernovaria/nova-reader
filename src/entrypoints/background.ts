@@ -3,6 +3,7 @@ import { ingestMarkdown } from '../ingestion/markdown-ingestor';
 import { DEFAULT_SETTINGS, migrateV1Settings, type NovaSettings } from '../shared/settings';
 import type { ReaderSurface, RuntimeMessage } from '../shared/types';
 import { saveDocument } from '../storage/idb-store';
+import { buildTextFragmentUrl } from '../shared/find-on-page';
 import { handleDbRpc } from '../storage/storage-client';
 
 const MENU_READ_SELECTION = 'nova-read-selection';
@@ -127,6 +128,33 @@ async function openReaderWindowOrTab(
   } else {
     await chrome.tabs.create({ url });
   }
+}
+
+/**
+ * Reveal a passage on the document's original page: reuse an open tab showing that
+ * URL (its content script searches the live DOM), else open the URL with a
+ * text fragment so Chrome scrolls to and highlights it natively.
+ */
+async function showOnOriginalPage(url: string, text: string): Promise<void> {
+  const tabs = await chrome.tabs.query({});
+  tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
+  const revealMsg: RuntimeMessage = { type: 'NOVA_REVEAL_TEXT', url, text };
+  for (const tab of tabs) {
+    if (tab.id === undefined) continue;
+    try {
+      const res = (await chrome.tabs.sendMessage(tab.id, revealMsg)) as { ok?: boolean } | undefined;
+      if (res?.ok) {
+        await chrome.tabs.update(tab.id, { active: true });
+        if (tab.windowId !== undefined) {
+          await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined);
+        }
+        return;
+      }
+    } catch {
+      // No content script in this tab (restricted page or opened before install)
+    }
+  }
+  await chrome.tabs.create({ url: buildTextFragmentUrl(url, text) });
 }
 
 async function launchDoc(
@@ -296,6 +324,15 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   if (message.type === 'NOVA_DB_RPC') {
     handleDbRpc(message.call)
       .then((result) => sendResponse({ ok: true, result }))
+      .catch((err: unknown) =>
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+      );
+    return true;
+  }
+
+  if (message.type === 'NOVA_SHOW_ON_PAGE') {
+    void showOnOriginalPage(message.url, message.text)
+      .then(() => sendResponse({ ok: true }))
       .catch((err: unknown) =>
         sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
       );

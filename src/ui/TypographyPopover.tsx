@@ -220,7 +220,7 @@ export function TypographyPopover(props: TypographyPopoverProps) {
             <div class="nova-studio-label">Line Width (Measure)</div>
             <div class="nova-segmented-row" role="radiogroup" aria-label="Line width">
               {MEASURE_OPTIONS.map((m) => {
-                const active = settings.proseMeasureCh === m.ch;
+                const active = Math.abs(settings.proseMeasureCh - m.ch) < 2.5;
                 return (
                   <button
                     key={m.ch}
