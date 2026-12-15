@@ -17,6 +17,8 @@ export const TokenFlag = {
   BlockEnd:         1 << 10,
   HeadingWord:      1 << 11,
   InspectableMedia: 1 << 12,
+  /** Inline formula: raw/display hold its linear form; doc.math has the MathML */
+  Math:             1 << 13,
 } as const;
 export type TokenFlagMask = number;
 
@@ -63,6 +65,8 @@ export interface RawIngestResult {
   footnotes: Record<string, FootnoteDef>;
   /** In-page link targets ("S4.F6") -> index into `blocks` */
   anchors?: Record<string, number>;
+  /** Formula key (linear text, or "block:" + TeX) -> sanitized MathML */
+  math?: Record<string, string>;
 }
 
 /** Post-assembly block stored in NovaDocument */
@@ -130,6 +134,8 @@ export interface NovaDocument {
   footnotes: Record<string, FootnoteDef>;
   /** In-page link targets ("S4.F6") -> block id; absent on documents saved before v2.1 */
   anchors?: Record<string, number>;
+  /** Formula key (linear text, or "block:" + TeX) -> sanitized MathML; absent before v2.5 */
+  math?: Record<string, string>;
   tokens: Token[];
   sentenceStarts: number[];   // sentenceId -> first token index
   chunks2: PhraseChunk[];

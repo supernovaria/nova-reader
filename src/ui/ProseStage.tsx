@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { CITATION_MARKER_GLYPHS, FONT_STACK_MAP, type CitationMarkerStyle } from '../shared/settings';
 import { sameDocumentUrl } from '../shared/find-on-page';
+import { buildMathElement, splitMathToken } from '../shared/math-render';
 import { updateSettings } from '../storage/settings-store';
 
 import {
@@ -512,6 +513,50 @@ function renderTokenBlockDom(
         }
 
         i = run.end;
+        continue;
+      }
+    }
+
+    // Inline formula: render the MathML in place of its linear text
+    if (tok.flags & TokenFlag.Math) {
+      const parts = splitMathToken(tok.raw, doc.math);
+      const mathEl = parts ? buildMathElement(parts.mathMl) : null;
+      if (parts && mathEl) {
+        flushActiveText();
+        activeContainer = fragment;
+        activeSignature = '';
+        if (needsSpace) fragment.appendChild(document.createTextNode(' '));
+        const textNodes: Text[] = [];
+        if (parts.prefix) {
+          const n = document.createTextNode(parts.prefix);
+          fragment.appendChild(n);
+          textNodes.push(n);
+        }
+        const span = document.createElement('span');
+        span.className = 'nova-math-inline';
+        span.appendChild(mathEl);
+        fragment.appendChild(span);
+        const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+          if (n.data.length > 0) textNodes.push(n);
+        }
+        if (parts.suffix) {
+          const n = document.createTextNode(parts.suffix);
+          fragment.appendChild(n);
+          textNodes.push(n);
+        }
+        for (const n of textNodes) {
+          textNodeMap.set(n, [{ start: 0, end: n.data.length, tokenIndex: tok.index }]);
+        }
+        if (textNodes.length > 0) {
+          const last = textNodes[textNodes.length - 1];
+          tokenAnchors[tok.index] = {
+            startNode: textNodes[0],
+            startOffset: 0,
+            endNode: last,
+            endOffset: last.data.length,
+          };
+        }
         continue;
       }
     }
@@ -2353,7 +2398,15 @@ export function ProseStage({
                     engine.activeMediaBlock.value = block;
                   }}
                 >
-                  <code>{block.tex}</code>
+                  {doc.math?.[`block:${block.tex}`] ? (
+                    <div
+                      class="nova-math-display"
+                      // Sanitized at ingestion through a MathML allowlist (src/ingestion/mathml.ts)
+                      dangerouslySetInnerHTML={{ __html: doc.math[`block:${block.tex}`] }}
+                    />
+                  ) : (
+                    <code>{block.tex}</code>
+                  )}
                 </div>
               );
             }

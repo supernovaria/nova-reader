@@ -1,5 +1,6 @@
 import { useRef } from 'preact/hooks';
 import type { JSX } from 'preact';
+import { splitMathToken } from '../shared/math-render';
 import { TokenFlag, type StageProps, type Token } from '../shared/types';
 
 export interface RsvpStageProps extends StageProps {
@@ -60,6 +61,15 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
   const text = chunk?.text ?? '';
   const orpOffset = chunk ? Math.max(0, Math.min(text.length, chunk.orpOffset)) : 0;
   const orpEnd = chunk ? Math.max(orpOffset, Math.min(text.length, orpOffset + chunk.orpLength)) : 0;
+
+  // A single formula: show it whole and centred (rendered MathML), not split at an ORP
+  const mathParts =
+    primaryToken &&
+    primaryToken.flags & TokenFlag.Math &&
+    chunk &&
+    chunk.endToken - chunk.startToken === 1
+      ? splitMathToken(primaryToken.raw, doc?.math)
+      : null;
 
   const beforeText = text.slice(0, orpOffset);
   const orpText = text.slice(orpOffset, orpEnd);
@@ -146,14 +156,22 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
               </span>
             )}
             <span class="nova-word-before" style={wordStyle}>
-              {beforeText}
+              {mathParts ? mathParts.prefix : beforeText}
             </span>
           </div>
-          <span class="nova-word-orp" style={wordStyle}>
-            {orpText}
-          </span>
+          {mathParts ? (
+            <span
+              class="nova-word-orp nova-rsvp-math"
+              // Sanitized at ingestion through a MathML allowlist (src/ingestion/mathml.ts)
+              dangerouslySetInnerHTML={{ __html: mathParts.mathMl }}
+            />
+          ) : (
+            <span class="nova-word-orp" style={wordStyle}>
+              {orpText}
+            </span>
+          )}
           <span class="nova-word-after">
-            <span style={wordStyle}>{afterText}</span>
+            <span style={wordStyle}>{mathParts ? mathParts.suffix : afterText}</span>
             {contextAfter && (
               <span class="nova-rsvp-context nova-rsvp-context--after" aria-hidden="true">
                 {contextAfter}

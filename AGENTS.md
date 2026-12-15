@@ -90,6 +90,14 @@ handling a key).
 - In-page link targets are matched to blocks by heading/caption text (`doc.anchors`), because
   extractors strip ids. Prefer a figure's direct `:scope > figcaption` over sub-figure captions.
 
+- **Formulas:** `<math>` (and KaTeX/MathJax MathML layers) become `nova-math` with `data-linear`
+  (compact readable form: `d(sᵢ,s₀)`, no whitespace / `-` / `/`, so it stays one token) and
+  `data-mathml` (sanitized through the allowlist in `src/ingestion/mathml.ts`). Tokens get
+  `TokenFlag.Math`; `doc.math` maps linear form (or `block:` + TeX) → MathML, rendered natively by
+  the reader and RSVP. Formulas are paced 2× + 0.25× per symbol (max 6×).
+- **Emphasis by class:** `span.ltx_font_bold` / `ltx_font_italic` / inline `font-weight` styles are
+  wrapped in real `<strong>`/`<em>` before extraction (`normalizeStyledEmphasis`).
+
 ## Rendering traps (src/ui/ProseStage.tsx)
 
 - The CSS Highlight API can't do border-radius or masks; the word pill is a positioned overlay with a

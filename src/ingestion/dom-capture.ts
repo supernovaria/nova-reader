@@ -1,4 +1,5 @@
 import type { FootnoteDef } from '../shared/types';
+import { linearizeMathMl, mathKey, sanitizeMathMl } from './mathml';
 
 const TINY_IMAGE_MIN_PX = 64;
 const TRACKER_SRC_PATTERN = /tracking|pixel|spacer|avatar/i;
@@ -130,6 +131,15 @@ function replaceMathElement(el: Element, doc: Document, display: 'block' | 'inli
   const novaMath = doc.createElement('nova-math');
   novaMath.setAttribute('data-display', display);
   novaMath.textContent = tex;
+  // Keep a readable linear form and a sanitized MathML copy so the reader can render
+  // the formula instead of raw TeX (read back by ingestHtml into doc.math).
+  const mathEl = el.localName.toLowerCase() === 'math' ? el : el.querySelector('math');
+  if (mathEl) {
+    const mathMl = sanitizeMathMl(mathEl);
+    const linear = mathKey(linearizeMathMl(mathEl));
+    if (mathMl) novaMath.setAttribute('data-mathml', mathMl);
+    if (linear) novaMath.setAttribute('data-linear', linear);
+  }
   el.parentNode?.replaceChild(novaMath, el);
 }
 

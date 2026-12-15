@@ -200,6 +200,22 @@ describe('ReaderApp full integration', () => {
     expect(back.classList.contains('is-shown')).toBe(false);
   });
 
+  it('renders inline formulas as MathML in the text', async () => {
+    const filler = '<p>Filler sentence to pass the minimum word thresholds for extraction here.</p>'.repeat(8);
+    const html = `<html><head><title>P</title></head><body><article><h1>P</h1>${filler}
+      <p>Penalize the distance <math alttext="s_{i}" display="inline"><semantics><msub><mi>s</mi><mi>i</mi></msub><annotation encoding="application/x-tex">s_{i}</annotation></semantics></math> here.</p>
+      ${filler}</article></body></html>`;
+    const mathDoc = assembleDocument(ingestHtml(html, { url: 'https://example.com/m', title: 'P', sourceType: 'webpage' }));
+    await engine.loadDocument(mathDoc, 0);
+    engine.setMode('prose');
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    const span = container.querySelector('.nova-math-inline');
+    expect(span).not.toBeNull();
+    expect(span!.querySelector('msub')).not.toBeNull();
+    expect(span!.closest('p')!.textContent).not.toContain('s_{i}');
+  });
+
   it('1-4 switch between RSVP, Guided, Split and Reader', async () => {
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     await flushUi();

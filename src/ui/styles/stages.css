@@ -1082,3 +1082,25 @@ a.nova-jump-flash {
   -webkit-mask-image: linear-gradient(to left, transparent, #000 22%);
   mask-image: linear-gradient(to left, transparent, #000 22%);
 }
+
+/* Formulas (MathML rendered natively) */
+.nova-math-inline math {
+  font-size: 1.04em;
+}
+
+.nova-math-display {
+  overflow-x: auto;
+  padding: 0.3em 0;
+}
+
+.nova-math-display math {
+  font-size: 1.08em;
+}
+
+.nova-rsvp-math {
+  color: var(--nova-text);
+}
+
+.nova-rsvp-math math {
+  font-size: 1em;
+}

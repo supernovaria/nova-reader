@@ -22,6 +22,7 @@ const FORMAT_BITS: readonly TokenFlagMask[] = [
   TokenFlag.Strike,
   TokenFlag.Sup,
   TokenFlag.Sub,
+  TokenFlag.Math,
 ];
 
 interface CharMeta {
@@ -270,7 +271,8 @@ function splitChunkIntoPieces(
     }
 
     const gLen = countGraphemes(part);
-    if (gLen > 14 && part.includes('-') && /\p{L}/u.test(part) && !URL_LIKE_RE.test(part)) {
+    const isMath = (partMeta.flags & TokenFlag.Math) !== 0;
+    if (!isMath && gLen > 14 && part.includes('-') && /\p{L}/u.test(part) && !URL_LIKE_RE.test(part)) {
       const splits = splitCompoundSegment(part, '-');
       if (splits.length > 1) {
         let sCursor = partStart;
@@ -293,7 +295,7 @@ function splitChunkIntoPieces(
       }
     }
 
-    if (gLen > 14 && part.includes('/') && /\p{L}/u.test(part) && !URL_LIKE_RE.test(part)) {
+    if (!isMath && gLen > 14 && part.includes('/') && /\p{L}/u.test(part) && !URL_LIKE_RE.test(part)) {
       const splits = splitCompoundSegment(part, '/');
       if (splits.length > 1) {
         let sCursor = partStart;

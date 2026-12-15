@@ -412,7 +412,7 @@ describe('ingestHtml', () => {
     expect(res.blocks[1]).toMatchObject({ type: 'list-item', ordered: true, index: 5, depth: 0 });
     expect(res.blocks[2]).toMatchObject({ type: 'list-item', ordered: true, index: 6, depth: 0 });
     expect(res.blocks[3].type === 'paragraph' && res.blocks[3].inlines.map((s) => s.text).join('')).toBe(
-      'Inline math a^2 + b^2 here.',
+      'Inline math a^2+b^2 here.',
     );
   });
 

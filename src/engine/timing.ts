@@ -108,10 +108,17 @@ export function getTokenDelayMs(
     multiplier = Math.max(multiplier, settings.headingDelayMultiplier);
   }
 
+  // Formulas take much longer to parse than words: 2x plus a quarter per symbol, max 6x
+  const isMath = (token.flags & TokenFlag.Math) !== 0;
+  if (isMath) {
+    const symbols = Array.from(word.replace(/[.,;:!?)\]]+$/, '').replace(/^[([]+/, '')).length;
+    multiplier = Math.max(multiplier, Math.min(6, 2 + 0.25 * symbols));
+  }
+
   // Extra ms for long words and long numbers
   const cleanLen = word.replace(/[^\p{L}\p{N}]/gu, '').length;
   let extra = 0;
-  if (cleanLen > settings.longWordThreshold) {
+  if (!isMath && cleanLen > settings.longWordThreshold) {
     extra += (cleanLen - settings.longWordThreshold) * settings.longWordExtraMs;
   }
 

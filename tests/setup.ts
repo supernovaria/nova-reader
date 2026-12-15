@@ -128,3 +128,11 @@ if (typeof (globalThis as { chrome?: unknown }).chrome === 'undefined') {
     },
   };
 }
+
+// jsdom has no element scrolling; give scrollTo a minimal, synchronous implementation
+if (typeof Element !== 'undefined' && !Element.prototype.scrollTo) {
+  Element.prototype.scrollTo = function scrollTo(this: Element, arg?: ScrollToOptions | number, y?: number) {
+    const top = typeof arg === 'object' ? arg?.top : y;
+    if (typeof top === 'number') (this as HTMLElement).scrollTop = top;
+  } as Element['scrollTo'];
+}

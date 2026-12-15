@@ -349,7 +349,9 @@ export function extractBlocksFromRoot(
     if (isInlineMathElement(el)) {
       const tex = (el.textContent || '').trim();
       if (tex) {
-        buf.append(tex, ctx.flags | TokenFlag.Code, ctx.linkUrl, ctx.footnoteId);
+        // One whitespace-free token; TeX spaces are not meaningful in the linear form
+        const unit = el.getAttribute('data-linear') || tex.replace(/\s+/g, '');
+        buf.append(unit, ctx.flags | TokenFlag.Math, ctx.linkUrl, ctx.footnoteId);
       }
       return;
     }
@@ -728,11 +730,21 @@ function findBestContentContainer(doc: Document): Element {
   return bestEl;
 }
 
-function encodeMathForExtractors(root: Element, ownerDoc: Document): void {
+function encodeMathForExtractors(
+  root: Element,
+  ownerDoc: Document,
+  mathTable: Record<string, string>,
+): void {
   const mathEls = Array.from(root.querySelectorAll('nova-math'));
   for (const el of mathEls) {
     const tex = (el.textContent || '').trim();
     const isBlock = el.getAttribute('data-display') === 'block';
+    const mathMl = el.getAttribute('data-mathml') || '';
+    const linear = el.getAttribute('data-linear') || '';
+    if (mathMl) {
+      if (isBlock) mathTable[`block:${tex}`] = mathMl;
+      else if (linear) mathTable[linear] = mathMl;
+    }
     if (isBlock) {
       const pre = ownerDoc.createElement('pre');
       pre.setAttribute('data-lang', 'nova-math-block');
@@ -741,7 +753,8 @@ function encodeMathForExtractors(root: Element, ownerDoc: Document): void {
     } else {
       const code = ownerDoc.createElement('code');
       code.setAttribute('data-lang', 'nova-math-inline');
-      code.textContent = tex;
+      // Inline formulas travel as their linear form (one token, no whitespace)
+      code.textContent = linear || tex;
       el.parentNode?.replaceChild(code, el);
     }
   }
@@ -868,6 +881,32 @@ function matchAnchorTargets(targets: AnchorTarget[], blocks: RawBlock[]): Record
   return anchors;
 }
 
+const BOLD_CLASS_RE = /(?:^|[\s_-])(?:font[_-]?)?bold(?:face)?(?:$|[\s_-])/i;
+const ITALIC_CLASS_RE = /(?:^|[\s_-])(?:font[_-]?)?(?:italic|emph)(?:$|[\s_-])/i;
+
+/**
+ * Many sites (arXiv/LaTeXML: `span.ltx_font_bold`, `span.ltx_font_italic`) mark emphasis
+ * with classes or inline styles instead of <strong>/<em>. Those classes don't survive
+ * extraction, so wrap such content in real <strong>/<em> elements first.
+ */
+function normalizeStyledEmphasis(root: Element, doc: Document): void {
+  for (const el of Array.from(root.querySelectorAll('span[class], span[style], div[class*="bold" i]'))) {
+    const cls = el.getAttribute('class') || '';
+    const style = (el.getAttribute('style') || '').toLowerCase();
+    const bold = BOLD_CLASS_RE.test(cls) || /font-weight\s*:\s*(?:bold|bolder|[6-9]00)/.test(style);
+    const italic = ITALIC_CLASS_RE.test(cls) || /font-style\s*:\s*(?:italic|oblique)/.test(style);
+    if (!bold && !italic) continue;
+    if (!el.textContent?.trim()) continue;
+    let inner: Element = el;
+    for (const tag of [bold ? 'strong' : '', italic ? 'em' : ''].filter(Boolean)) {
+      const wrapper = doc.createElement(tag);
+      while (inner.firstChild) wrapper.appendChild(inner.firstChild);
+      inner.appendChild(wrapper);
+      inner = wrapper;
+    }
+  }
+}
+
 export function ingestHtml(
   html: string,
   opts: {
@@ -891,8 +930,10 @@ export function ingestHtml(
     ...(opts.preExtractedFootnotes ?? {}),
   };
 
-  encodeMathForExtractors(rootEl, parsedDoc);
+  const mathTable: Record<string, string> = {};
+  encodeMathForExtractors(rootEl, parsedDoc, mathTable);
   protectInPageReferences(rootEl);
+  normalizeStyledEmphasis(rootEl, parsedDoc);
   const anchorTargets = collectAnchorTargets(rootEl, parsedDoc);
 
   let chosenRoot: Element = parsedDoc.body ?? rootEl;
@@ -995,5 +1036,6 @@ export function ingestHtml(
     blocks,
     footnotes,
     anchors: matchAnchorTargets(anchorTargets, blocks),
+    ...(Object.keys(mathTable).length > 0 ? { math: mathTable } : {}),
   };
 }
