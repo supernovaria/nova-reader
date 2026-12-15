@@ -1,0 +1,882 @@
+import { computed, effect, signal, type ReadonlySignal } from '@preact/signals';
+import { type NovaSettings } from '../shared/settings';
+import {
+  TokenFlag,
+  type ArticleHighlight,
+  type Block,
+  type IReaderEngine,
+  type MediaPolicy,
+  type NovaDocument,
+  type PhraseChunk,
+  type ReaderMode,
+} from '../shared/types';
+import { settingsSignal, updateSettings } from '../storage/settings-store';
+import { storageClient } from '../storage/storage-client';
+import { exportHighlightsToMarkdown } from './markdown-export';
+import {
+  attachAutoPauseListeners,
+  createPlaybackScheduler,
+  type PlaybackScheduler,
+} from './scheduler';
+import { buildPrefixMsArrays, getTokenDelayMs, logisticEase } from './timing';
+import { createTtsController, type TtsController } from './tts-controller';
+
+const SESSION_SAVE_DEBOUNCE_MS = 400;
+
+function findBlockById(doc: NovaDocument, blockId: number): Block | null {
+  const direct = doc.blocks[blockId];
+  if (direct && direct.id === blockId) return direct;
+  return doc.blocks.find((b) => b.id === blockId) ?? null;
+}
+
+function findBlockIndexById(doc: NovaDocument, blockId: number): number {
+  const direct = doc.blocks[blockId];
+  if (direct && direct.id === blockId) return blockId;
+  return doc.blocks.findIndex((b) => b.id === blockId);
+}
+
+function findChunkAt(chunks: PhraseChunk[], tokenIndex: number): PhraseChunk | null {
+  let lo = 0;
+  let hi = chunks.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const chunk = chunks[mid];
+    if (tokenIndex < chunk.startToken) {
+      hi = mid - 1;
+    } else if (tokenIndex >= chunk.endToken) {
+      lo = mid + 1;
+    } else {
+      return chunk;
+    }
+  }
+  return null;
+}
+
+function nextReadableIndex(
+  doc: NovaDocument,
+  fromIndex: number,
+  skipCitations: boolean,
+): number {
+  let idx = Math.max(0, fromIndex);
+  if (!skipCitations) return idx;
+  while (idx < doc.tokens.length && (doc.tokens[idx].flags & TokenFlag.Citation)) {
+    idx++;
+  }
+  return idx;
+}
+
+function prevReadableIndex(
+  doc: NovaDocument,
+  fromIndex: number,
+  skipCitations: boolean,
+): number {
+  let idx = Math.min(doc.tokens.length - 1, fromIndex);
+  if (!skipCitations) return Math.max(0, idx);
+  while (idx > 0 && (doc.tokens[idx].flags & TokenFlag.Citation)) {
+    idx--;
+  }
+  return Math.max(0, idx);
+}
+
+function getBlockFirstReadableToken(
+  doc: NovaDocument,
+  block: Block,
+  skipCitations: boolean,
+): number {
+  if (
+    block.type === 'figure' ||
+    block.type === 'code-block' ||
+    block.type === 'table' ||
+    block.type === 'math-block'
+  ) {
+    return block.tokenIndex;
+  }
+  if (block.startToken >= block.endToken) return -1;
+  for (let i = block.startToken; i < block.endToken && i < doc.tokens.length; i++) {
+    if (skipCitations && (doc.tokens[i].flags & TokenFlag.Citation)) {
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
+function getMediaPolicy(block: Block, settings: NovaSettings): MediaPolicy {
+  switch (block.type) {
+    case 'figure':
+      return settings.figurePolicy;
+    case 'code-block':
+    case 'math-block':
+      return settings.codePolicy;
+    case 'table':
+      return settings.tablePolicy;
+    default:
+      return 'skip';
+  }
+}
+
+function buildSyntheticChunk(
+  doc: NovaDocument,
+  index: number,
+  skipCitations: boolean,
+): PhraseChunk | null {
+  const tok = doc.tokens[index];
+  if (!tok) return null;
+  const useStripped = skipCitations && tok.strippedDisplay != null;
+  return {
+    chunkIndex: index,
+    startToken: index,
+    endToken: index + 1,
+    text: useStripped ? tok.strippedDisplay! : tok.display,
+    orpOffset: useStripped ? (tok.strippedOrpOffset ?? tok.orpOffset) : tok.orpOffset,
+    orpLength: useStripped ? (tok.strippedOrpLength ?? tok.orpLength) : tok.orpLength,
+  };
+}
+
+export class ReaderEngine implements IReaderEngine {
+  readonly doc = signal<NovaDocument | null>(null);
+  readonly settings: ReadonlySignal<NovaSettings> = settingsSignal;
+  readonly playing = signal<boolean>(false);
+  readonly mode = signal<ReaderMode>(settingsSignal.value.defaultMode);
+  readonly currentIndex = signal<number>(0);
+  readonly effectiveWpm = signal<number>(settingsSignal.value.wpm);
+  readonly targetRampActive = signal<boolean>(false);
+  readonly activeMediaBlock = signal<Block | null>(null);
+  readonly highlights = signal<ArticleHighlight[]>([]);
+
+  private readonly prefixMs = computed<Float32Array>(() => {
+    const d = this.doc.value;
+    const s = this.settings.value;
+    const wpm = this.effectiveWpm.value;
+    if (!d || d.tokens.length === 0) {
+      return new Float32Array(1);
+    }
+    return buildPrefixMsArrays(d, s, wpm);
+  });
+
+  readonly totalMs = computed<number>(() => {
+    const p = this.prefixMs.value;
+    return p[p.length - 1] ?? 0;
+  });
+
+  readonly remainingMs = computed<number>(() => {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return 0;
+    const p = this.prefixMs.value;
+    const idx = Math.max(0, Math.min(d.tokens.length, this.currentIndex.value));
+    const total = p[p.length - 1] ?? 0;
+    const elapsed = p[idx] ?? 0;
+    return Math.max(0, total - elapsed);
+  });
+
+  readonly progressRatio = computed<number>(() => {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return 0;
+    const total = this.totalMs.value;
+    if (total > 0) {
+      const p = this.prefixMs.value;
+      const idx = Math.max(0, Math.min(d.tokens.length, this.currentIndex.value));
+      return Math.max(0, Math.min(1, (p[idx] ?? 0) / total));
+    }
+    if (d.tokens.length <= 1) return 0;
+    return Math.max(0, Math.min(1, this.currentIndex.value / (d.tokens.length - 1)));
+  });
+
+  readonly activeBlock = computed<Block | null>(() => {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return null;
+    const idx = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
+    const tok = d.tokens[idx];
+    return tok ? findBlockById(d, tok.blockId) : null;
+  });
+
+  readonly activeHeadingIndex = computed<number>(() => {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return -1;
+    const idx = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
+    return d.tokens[idx]?.headingIndex ?? -1;
+  });
+
+  readonly activeChunk = computed<PhraseChunk | null>(() => {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return null;
+    const s = this.settings.value;
+    const idx = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
+    const tok = d.tokens[idx];
+    if (!tok) return null;
+
+    if (tok.flags & TokenFlag.InspectableMedia) {
+      return buildSyntheticChunk(d, idx, s.skipCitations);
+    }
+
+    if (s.chunkSize === 2 || s.chunkSize === 3) {
+      const pool = s.chunkSize === 2 ? d.chunks2 : d.chunks3;
+      const chunk = findChunkAt(pool, idx);
+      if (chunk) {
+        let hasBlockedToken = false;
+        for (let k = chunk.startToken; k < chunk.endToken && k < d.tokens.length; k++) {
+          const flags = d.tokens[k].flags;
+          if (
+            (flags & TokenFlag.InspectableMedia) ||
+            (s.skipCitations && (flags & TokenFlag.Citation))
+          ) {
+            hasBlockedToken = true;
+            break;
+          }
+        }
+        if (!hasBlockedToken) {
+          return chunk;
+        }
+      }
+    }
+
+    return buildSyntheticChunk(d, idx, s.skipCitations);
+  });
+
+  private readonly scheduler: PlaybackScheduler = createPlaybackScheduler();
+  private readonly tts: TtsController;
+  private readonly cleanupCallbacks: Array<() => void> = [];
+
+  private pausedAtTime = 0;
+  private rampWordsRemaining = 0;
+  private currentRampFraction = 1;
+  private firstTickPending = false;
+  private lastDismissedMediaToken: number | null = null;
+
+  private targetRampStartWpm = settingsSignal.value.wpm;
+  private targetRampWordsPlayed = 0;
+  private targetRampTotalWords = 1;
+
+  private sessionSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private sessionDirty = false;
+  private disposed = false;
+
+  constructor() {
+    this.tts = createTtsController({
+      onTokenAdvance: (tokenIndex) => {
+        if (this.disposed || !this.playing.value) return;
+        const d = this.doc.value;
+        if (!d || d.tokens.length === 0) return;
+        const clamped = Math.max(0, Math.min(d.tokens.length - 1, tokenIndex));
+        this.currentIndex.value = clamped;
+        this.scheduleSessionSave();
+      },
+      onEnd: () => {
+        if (this.disposed) return;
+        this.playing.value = false;
+        this.pausedAtTime = Date.now();
+        this.flushSessionSave();
+      },
+    });
+
+    const stopWpmEffect = effect(() => {
+      const configuredWpm = this.settings.value.wpm;
+      if (!this.targetRampActive.value) {
+        this.effectiveWpm.value = configuredWpm;
+      }
+    });
+    this.cleanupCallbacks.push(stopWpmEffect);
+
+    const detachBlur = attachAutoPauseListeners(() => {
+      if (this.settings.value.autoPauseOnBlur && this.playing.value) {
+        this.pause();
+      }
+    });
+    this.cleanupCallbacks.push(detachBlur);
+  }
+
+  async loadDocument(doc: NovaDocument, initialIndex?: number): Promise<void> {
+    this.pause();
+    this.activeMediaBlock.value = null;
+    this.lastDismissedMediaToken = null;
+    this.targetRampActive.value = false;
+    this.effectiveWpm.value = this.settings.value.wpm;
+    this.doc.value = doc;
+
+    let restoredIndex = 0;
+    let restoredMode: ReaderMode = this.settings.value.defaultMode;
+
+    if (initialIndex !== undefined) {
+      restoredIndex = initialIndex;
+    } else {
+      try {
+        const session = await storageClient.getSession(doc.id);
+        if (session) {
+          restoredIndex = session.tokenIndex;
+          restoredMode = session.mode;
+        }
+      } catch {
+        // Ignore storage errors and start at token 0
+      }
+    }
+
+    try {
+      this.highlights.value = await storageClient.getHighlights(doc.id);
+    } catch {
+      this.highlights.value = [];
+    }
+
+    this.mode.value = restoredMode;
+
+    if (doc.tokens.length === 0) {
+      this.currentIndex.value = 0;
+    } else {
+      const clamped = Math.max(0, Math.min(doc.tokens.length - 1, restoredIndex));
+      const readable = nextReadableIndex(doc, clamped, this.settings.value.skipCitations);
+      this.currentIndex.value =
+        readable < doc.tokens.length
+          ? readable
+          : prevReadableIndex(doc, clamped, this.settings.value.skipCitations);
+    }
+
+    this.pausedAtTime = 0;
+    this.rampWordsRemaining = 0;
+  }
+
+  play(): void {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0 || this.playing.value || this.disposed) return;
+
+    this.activeMediaBlock.value = null;
+
+    if (this.currentIndex.value >= d.tokens.length) {
+      this.currentIndex.value = 0;
+    }
+
+    const startIdx = nextReadableIndex(d, this.currentIndex.value, this.settings.value.skipCitations);
+    if (startIdx >= d.tokens.length) {
+      this.currentIndex.value = 0;
+    } else {
+      this.currentIndex.value = startIdx;
+    }
+
+    const s = this.settings.value;
+    const pauseMs = this.pausedAtTime > 0 ? Date.now() - this.pausedAtTime : Infinity;
+    if (pauseMs <= s.resumeQuickMs) {
+      this.currentRampFraction = s.resumeQuickFraction;
+    } else if (pauseMs <= s.resumeMediumMs) {
+      this.currentRampFraction = s.resumeMediumFraction;
+    } else {
+      this.currentRampFraction = s.rampUpStartFraction;
+    }
+    this.rampWordsRemaining = s.rampUpWords;
+    this.playing.value = true;
+
+    if (s.ttsEnabled) {
+      this.tts.start(d, this.currentIndex.value, s.ttsRate, s.ttsVoiceURI, s.skipCitations);
+    } else {
+      this.firstTickPending = true;
+      this.scheduler.start(() => this.onSchedulerTick());
+    }
+  }
+
+  pause(): void {
+    const wasPlaying = this.playing.value;
+    this.playing.value = false;
+    this.firstTickPending = false;
+    this.scheduler.stop();
+    if (this.tts.active) {
+      this.tts.stop();
+    }
+    if (wasPlaying) {
+      this.pausedAtTime = Date.now();
+      this.flushSessionSave();
+    }
+  }
+
+  togglePause(): void {
+    if (this.playing.value) {
+      this.pause();
+    } else {
+      this.play();
+    }
+  }
+
+  setMode(mode: ReaderMode): void {
+    this.mode.value = mode;
+    if (mode === 'prose' && this.playing.value) {
+      this.pause();
+    }
+    this.scheduleSessionSave();
+  }
+
+  seekToToken(index: number): void {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return;
+    this.activeMediaBlock.value = null;
+    this.lastDismissedMediaToken = null;
+
+    const clamped = Math.max(0, Math.min(d.tokens.length - 1, Math.round(index)));
+    let target = nextReadableIndex(d, clamped, this.settings.value.skipCitations);
+    if (target >= d.tokens.length) {
+      target = prevReadableIndex(d, clamped, this.settings.value.skipCitations);
+    }
+    this.currentIndex.value = target;
+    this.scheduleSessionSave();
+
+    if (this.playing.value) {
+      if (this.settings.value.ttsEnabled) {
+        this.tts.start(
+          d,
+          target,
+          this.settings.value.ttsRate,
+          this.settings.value.ttsVoiceURI,
+          this.settings.value.skipCitations,
+        );
+      } else {
+        this.firstTickPending = true;
+        this.scheduler.start(() => this.onSchedulerTick());
+      }
+    }
+  }
+
+  stepWord(delta: -1 | 1): void {
+    if (this.playing.value) this.pause();
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return;
+
+    this.activeMediaBlock.value = null;
+    this.lastDismissedMediaToken = null;
+    const s = this.settings.value;
+    const cur = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
+
+    let target: number;
+    if (delta === 1) {
+      const chunk = s.chunkSize > 1 ? this.activeChunk.value : null;
+      const baseNext = chunk ? chunk.endToken : cur + 1;
+      const next = nextReadableIndex(d, baseNext, s.skipCitations);
+      target = next < d.tokens.length ? next : prevReadableIndex(d, d.tokens.length - 1, s.skipCitations);
+    } else {
+      const chunk = s.chunkSize > 1 ? this.activeChunk.value : null;
+      const basePrev = chunk ? chunk.startToken - 1 : cur - 1;
+      const prev = prevReadableIndex(d, Math.max(0, basePrev), s.skipCitations);
+      if (s.chunkSize > 1) {
+        const pool = s.chunkSize === 2 ? d.chunks2 : d.chunks3;
+        const prevChunk = findChunkAt(pool, prev);
+        target = prevChunk ? prevChunk.startToken : prev;
+      } else {
+        target = prev;
+      }
+    }
+
+    this.currentIndex.value = Math.max(0, Math.min(d.tokens.length - 1, target));
+    this.scheduleSessionSave();
+  }
+
+  stepParagraph(delta: -1 | 1): void {
+    if (this.playing.value) this.pause();
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0 || d.blocks.length === 0) return;
+
+    this.activeMediaBlock.value = null;
+    this.lastDismissedMediaToken = null;
+    const s = this.settings.value;
+    const cur = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
+    const currentToken = d.tokens[cur];
+    const bIdx = Math.max(0, findBlockIndexById(d, currentToken.blockId));
+
+    if (delta === -1) {
+      const currBlockFirst = getBlockFirstReadableToken(d, d.blocks[bIdx], s.skipCitations);
+      if (currBlockFirst >= 0 && cur > currBlockFirst) {
+        this.currentIndex.value = currBlockFirst;
+      } else {
+        let found = -1;
+        for (let i = bIdx - 1; i >= 0; i--) {
+          const first = getBlockFirstReadableToken(d, d.blocks[i], s.skipCitations);
+          if (first >= 0) {
+            found = first;
+            break;
+          }
+        }
+        if (found >= 0) {
+          this.currentIndex.value = found;
+        } else if (currBlockFirst >= 0) {
+          this.currentIndex.value = currBlockFirst;
+        }
+      }
+    } else {
+      let found = -1;
+      for (let i = bIdx + 1; i < d.blocks.length; i++) {
+        const first = getBlockFirstReadableToken(d, d.blocks[i], s.skipCitations);
+        if (first >= 0) {
+          found = first;
+          break;
+        }
+      }
+      if (found >= 0) {
+        this.currentIndex.value = found;
+      } else {
+        this.currentIndex.value = prevReadableIndex(d, d.tokens.length - 1, s.skipCitations);
+      }
+    }
+
+    this.scheduleSessionSave();
+  }
+
+  rewindSentence(): void {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return;
+
+    this.activeMediaBlock.value = null;
+    this.lastDismissedMediaToken = null;
+
+    const s = this.settings.value;
+    const idx = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
+    const tok = d.tokens[idx];
+    const sentId = tok.sentenceId;
+    const sentStart = d.sentenceStarts[sentId] ?? 0;
+    const sentEnd =
+      sentId + 1 < d.sentenceStarts.length ? d.sentenceStarts[sentId + 1] : d.tokens.length;
+    const sentLen = sentEnd - sentStart;
+    const offsetInSentence = idx - sentStart;
+
+    let rawTarget: number;
+    if (offsetInSentence < 3 && sentId > 0) {
+      rawTarget = d.sentenceStarts[sentId - 1] ?? 0;
+    } else if (sentLen > 25 && offsetInSentence >= 3) {
+      rawTarget = Math.max(sentStart, idx - 12);
+    } else {
+      rawTarget = sentStart;
+    }
+
+    let target = nextReadableIndex(d, rawTarget, s.skipCitations);
+    if (target >= d.tokens.length) {
+      target = prevReadableIndex(d, rawTarget, s.skipCitations);
+    }
+
+    this.currentIndex.value = target;
+
+    // Reset gentle ramp-up for post-rewind resumption
+    this.currentRampFraction = s.resumeMediumFraction;
+    this.rampWordsRemaining = s.rampUpWords;
+    this.pausedAtTime = Date.now();
+    this.scheduleSessionSave();
+
+    if (this.playing.value) {
+      if (s.ttsEnabled) {
+        this.tts.start(d, target, s.ttsRate, s.ttsVoiceURI, s.skipCitations);
+      } else {
+        this.firstTickPending = true;
+        this.scheduler.start(() => this.onSchedulerTick());
+      }
+    }
+  }
+
+  adjustSpeed(deltaWpm: number): void {
+    const current = this.effectiveWpm.value;
+    const nextWpm = Math.max(50, Math.min(1500, Math.round(current + deltaWpm)));
+    this.effectiveWpm.value = nextWpm;
+
+    if (this.targetRampActive.value) {
+      if (this.settings.value.targetWpm > nextWpm) {
+        this.initTargetRamp();
+      }
+    } else {
+      updateSettings({ wpm: nextWpm });
+    }
+
+    if (this.playing.value && !this.settings.value.ttsEnabled && this.doc.value) {
+      const delay = this.computeCurrentUnitDelay(this.doc.value, this.currentIndex.value);
+      this.scheduler.reschedule(delay);
+    }
+  }
+
+  toggleTargetRamp(): void {
+    const target = this.settings.value.targetWpm;
+    if (!target || target <= 0) return;
+
+    const next = !this.targetRampActive.value;
+    this.targetRampActive.value = next;
+    if (next) {
+      this.initTargetRamp();
+    }
+  }
+
+  toggleSkipCitations(): void {
+    updateSettings({ skipCitations: !this.settings.value.skipCitations });
+  }
+
+  toggleTts(): void {
+    const next = !this.settings.value.ttsEnabled;
+    updateSettings({ ttsEnabled: next });
+
+    if (this.playing.value && this.doc.value) {
+      const s = this.settings.value;
+      if (next) {
+        this.scheduler.stop();
+        this.tts.start(this.doc.value, this.currentIndex.value, s.ttsRate, s.ttsVoiceURI, s.skipCitations);
+      } else {
+        this.tts.stop();
+        this.firstTickPending = true;
+        this.scheduler.start(() => this.onSchedulerTick());
+      }
+    }
+  }
+
+  getRangeDurationMs(startToken: number, endToken: number): number {
+    const p = this.prefixMs.value;
+    if (p.length <= 1) return 0;
+    const start = Math.max(0, Math.min(p.length - 1, startToken));
+    const end = Math.max(start, Math.min(p.length - 1, endToken));
+    return Math.max(0, p[end] - p[start]);
+  }
+
+  async bookmarkCurrentSentence(): Promise<ArticleHighlight | null> {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return null;
+    const idx = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
+    const sentId = d.tokens[idx].sentenceId;
+    const startToken = d.sentenceStarts[sentId] ?? 0;
+    const nextSentStart =
+      sentId + 1 < d.sentenceStarts.length ? d.sentenceStarts[sentId + 1] : d.tokens.length;
+    const endToken = Math.max(startToken, nextSentStart - 1);
+    return this.addHighlightRange(startToken, endToken);
+  }
+
+  async addHighlightRange(
+    startToken: number,
+    endToken: number,
+    note?: string,
+  ): Promise<ArticleHighlight | null> {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return null;
+
+    const start = Math.max(0, Math.min(d.tokens.length - 1, startToken));
+    const end = Math.max(start, Math.min(d.tokens.length - 1, endToken));
+
+    let text = '';
+    for (let i = start; i <= end; i++) {
+      const tok = d.tokens[i];
+      if (tok.flags & TokenFlag.InspectableMedia) continue;
+      if (text.length > 0) {
+        const prev = d.tokens[i - 1];
+        if (!prev || (prev.continuation !== '-' && prev.continuation !== '/')) {
+          text += ' ';
+        }
+      }
+      text += tok.display;
+    }
+
+    const headingIdx = d.tokens[start]?.headingIndex ?? -1;
+    const headingTitle =
+      headingIdx >= 0 && d.headings[headingIdx] ? d.headings[headingIdx].title : undefined;
+
+    const highlight: ArticleHighlight = {
+      id: `${d.id}:${start}:${end}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
+      docId: d.id,
+      startToken: start,
+      endToken: end,
+      text: text.trim(),
+      headingTitle,
+      note,
+      createdAt: Date.now(),
+    };
+
+    await storageClient.saveHighlight(highlight);
+    this.highlights.value = [...this.highlights.value, highlight].sort(
+      (a, b) => a.startToken - b.startToken || a.createdAt - b.createdAt,
+    );
+    return highlight;
+  }
+
+  async removeHighlight(id: string): Promise<void> {
+    await storageClient.deleteHighlight(id);
+    this.highlights.value = this.highlights.value.filter((h) => h.id !== id);
+  }
+
+  exportHighlightsMarkdown(): string {
+    const d = this.doc.value;
+    if (!d) return '';
+    return exportHighlightsToMarkdown(d, this.highlights.value);
+  }
+
+  dismissMediaCard(advance = false): void {
+    this.activeMediaBlock.value = null;
+    if (advance && this.doc.value) {
+      const d = this.doc.value;
+      const cur = this.currentIndex.value;
+      // If we are still sitting on the media token (e.g. trailing media at end of doc), avoid re-triggering it
+      if (cur < d.tokens.length && (d.tokens[cur].flags & TokenFlag.InspectableMedia)) {
+        if (cur + 1 >= d.tokens.length) {
+          return;
+        }
+        this.currentIndex.value = nextReadableIndex(d, cur + 1, this.settings.value.skipCitations);
+      }
+      this.play();
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.pause();
+    if (this.sessionSaveTimer !== null) {
+      clearTimeout(this.sessionSaveTimer);
+      this.sessionSaveTimer = null;
+    }
+    this.flushSessionSave();
+    while (this.cleanupCallbacks.length > 0) {
+      const fn = this.cleanupCallbacks.pop();
+      fn?.();
+    }
+  }
+
+  private initTargetRamp(): void {
+    this.targetRampStartWpm = this.effectiveWpm.value;
+    this.targetRampWordsPlayed = 0;
+    const target = this.settings.value.targetWpm;
+    const avgWpm = (this.targetRampStartWpm + target) / 2;
+    this.targetRampTotalWords = Math.max(1, avgWpm * this.settings.value.targetWpmRampMinutes);
+  }
+
+  private applyTargetRamp(wordsAdvanced: number): void {
+    if (!this.targetRampActive.value) return;
+    const target = this.settings.value.targetWpm;
+    if (!target || target <= 0) return;
+    if (this.effectiveWpm.value >= target) {
+      this.effectiveWpm.value = target;
+      return;
+    }
+    this.targetRampWordsPlayed += wordsAdvanced;
+    const t = Math.min(this.targetRampWordsPlayed / this.targetRampTotalWords, 1);
+    const eased = logisticEase(t);
+    const nextWpm = Math.round(
+      this.targetRampStartWpm + (target - this.targetRampStartWpm) * eased,
+    );
+    this.effectiveWpm.value = Math.min(nextWpm, target);
+  }
+
+  private computeCurrentUnitDelay(doc: NovaDocument, index: number): number {
+    const s = this.settings.value;
+    const wpm = this.effectiveWpm.value;
+    const tok = doc.tokens[index];
+    if (!tok) return 0;
+
+    if (tok.flags & TokenFlag.InspectableMedia) {
+      const block = findBlockById(doc, tok.blockId);
+      if (block && getMediaPolicy(block, s) === 'brief-prose') {
+        const base = 60000 / Math.max(10, wpm);
+        return base * s.paragraphDelayMultiplier * 2.5;
+      }
+    }
+
+    let delay = 0;
+    let wordsInUnit = 1;
+
+    if (s.chunkSize === 2 || s.chunkSize === 3) {
+      const pool = s.chunkSize === 2 ? doc.chunks2 : doc.chunks3;
+      const chunk = findChunkAt(pool, index);
+      if (chunk) {
+        const synergy = s.chunkSize === 2 ? 0.92 : 0.87;
+        for (let k = chunk.startToken; k < chunk.endToken && k < doc.tokens.length; k++) {
+          delay += getTokenDelayMs(doc, k, s, wpm) * synergy;
+        }
+        wordsInUnit = Math.max(1, chunk.endToken - chunk.startToken);
+      } else {
+        delay = getTokenDelayMs(doc, index, s, wpm);
+      }
+    } else {
+      delay = getTokenDelayMs(doc, index, s, wpm);
+    }
+
+    if (this.rampWordsRemaining > 0 && s.rampUpWords > 0) {
+      const progress = 1 - this.rampWordsRemaining / s.rampUpWords;
+      const speedFraction =
+        this.currentRampFraction + (1 - this.currentRampFraction) * progress;
+      delay = delay / Math.max(0.1, speedFraction);
+      this.rampWordsRemaining = Math.max(0, this.rampWordsRemaining - wordsInUnit);
+    }
+
+    return delay;
+  }
+
+  private onSchedulerTick(): number | null {
+    const d = this.doc.value;
+    const s = this.settings.value;
+    if (!d || d.tokens.length === 0 || !this.playing.value) {
+      return null;
+    }
+
+    let idx = this.currentIndex.value;
+
+    if (this.firstTickPending) {
+      this.firstTickPending = false;
+      idx = nextReadableIndex(d, idx, s.skipCitations);
+    } else {
+      const prevChunk = s.chunkSize > 1 ? this.activeChunk.value : null;
+      const stepEnd = prevChunk && prevChunk.startToken <= idx && idx < prevChunk.endToken
+        ? prevChunk.endToken
+        : idx + 1;
+      idx = nextReadableIndex(d, stepEnd, s.skipCitations);
+    }
+
+    // Handle media tokens during RSVP / Split playback
+    const checkMedia = this.mode.value === 'rsvp' || this.mode.value === 'split';
+    while (idx < d.tokens.length) {
+      const tok = d.tokens[idx];
+      if (checkMedia && (tok.flags & TokenFlag.InspectableMedia)) {
+        const block = findBlockById(d, tok.blockId);
+        const policy = block ? getMediaPolicy(block, s) : 'skip';
+        if (policy === 'skip') {
+          idx = nextReadableIndex(d, idx + 1, s.skipCitations);
+          continue;
+        }
+        if (policy === 'pause-card' && block && this.lastDismissedMediaToken !== idx) {
+          this.lastDismissedMediaToken = idx;
+          this.activeMediaBlock.value = block;
+          const afterMedia = nextReadableIndex(d, idx + 1, s.skipCitations);
+          this.currentIndex.value =
+            afterMedia < d.tokens.length ? afterMedia : idx;
+          this.pause();
+          return null;
+        }
+      }
+      break;
+    }
+
+    if (idx >= d.tokens.length) {
+      this.currentIndex.value = prevReadableIndex(d, d.tokens.length - 1, s.skipCitations);
+      this.pause();
+      return null;
+    }
+
+    this.lastDismissedMediaToken = null;
+    this.currentIndex.value = idx;
+    this.scheduleSessionSave();
+
+    const delay = this.computeCurrentUnitDelay(d, idx);
+    const activeChunk = this.activeChunk.value;
+    const wordsCount = activeChunk ? activeChunk.endToken - activeChunk.startToken : 1;
+    this.applyTargetRamp(wordsCount);
+
+    return delay;
+  }
+
+  private scheduleSessionSave(): void {
+    this.sessionDirty = true;
+    if (this.sessionSaveTimer !== null) {
+      clearTimeout(this.sessionSaveTimer);
+    }
+    this.sessionSaveTimer = setTimeout(() => {
+      this.sessionSaveTimer = null;
+      this.flushSessionSave();
+    }, SESSION_SAVE_DEBOUNCE_MS);
+  }
+
+  private flushSessionSave(): void {
+    if (!this.sessionDirty) return;
+    const d = this.doc.value;
+    if (!d) return;
+    this.sessionDirty = false;
+    void storageClient
+      .saveSession({
+        docId: d.id,
+        url: d.meta.url,
+        title: d.meta.title,
+        tokenIndex: this.currentIndex.value,
+        totalTokens: d.tokens.length,
+        mode: this.mode.value,
+        updatedAt: Date.now(),
+      })
+      .catch(() => undefined);
+  }
+}

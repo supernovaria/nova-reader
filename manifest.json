@@ -1,28 +1,41 @@
 {
   "manifest_version": 3,
   "name": "Nova Reader",
-  "version": "1.0.0",
-  "description": "Speed read any page or pasted text using RSVP (Rapid Serial Visual Presentation) with ORP highlighting.",
-  "permissions": ["activeTab", "storage", "clipboardRead", "scripting", "contextMenus"],
+  "version": "2.0.0",
+  "description": "High-craft RSVP, Guided Context, and Editorial Reader with ORP alignment, adaptive pacing, and spatial outline navigation.",
+  "permissions": ["activeTab", "storage", "clipboardRead", "scripting", "contextMenus", "sidePanel"],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "dist/background.js",
+    "type": "module"
   },
   "action": {
-    "default_popup": "popup.html",
-    "default_icon": {
-      "48": "icons/icon48.png",
-      "128": "icons/icon128.png"
-    }
+    "default_popup": "dist/popup.html",
+    "default_icon": { "48": "icons/icon48.png", "128": "icons/icon128.png" }
   },
-  "icons": {
-    "48": "icons/icon48.png",
-    "128": "icons/icon128.png"
+  "side_panel": {
+    "default_path": "dist/sidepanel.html"
+  },
+  "icons": { "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "commands": {
+    "launch-nova-reader": {
+      "suggested_key": { "default": "Alt+R", "mac": "Alt+R" },
+      "description": "Read selection or active page in Nova Reader"
+    }
   },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "js": ["dist/content.js"],
       "run_at": "document_idle"
     }
-  ]
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["dist/fonts/*.woff2"],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; img-src 'self' https: http: data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self';"
+  }
 }

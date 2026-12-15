@@ -1,0 +1,315 @@
+import { assembleDocument } from '../ingestion/assemble';
+import { ingestMarkdown } from '../ingestion/markdown-ingestor';
+import { DEFAULT_SETTINGS, migrateV1Settings, type NovaSettings } from '../shared/settings';
+import type { ReaderSurface, RuntimeMessage } from '../shared/types';
+import { saveDocument } from '../storage/idb-store';
+import { handleDbRpc } from '../storage/storage-client';
+
+const MENU_READ_SELECTION = 'nova-read-selection';
+const MENU_READ_PAGE = 'nova-read-page';
+const MENU_OPEN_SIDEPANEL = 'nova-open-sidepanel';
+
+interface ExtractResult {
+  ok: boolean;
+  docId?: string;
+  url?: string;
+  error?: string;
+}
+
+let cachedSettings: NovaSettings = { ...DEFAULT_SETTINGS };
+let settingsLoaded = false;
+
+async function refreshCachedSettings(): Promise<NovaSettings> {
+  try {
+    const stored = await chrome.storage.sync.get(['novaSettings', 'rsvpSettings']);
+    const raw = (stored.novaSettings ?? stored.rsvpSettings) as Record<string, unknown> | undefined;
+    cachedSettings = raw && typeof raw === 'object' ? migrateV1Settings(raw) : { ...DEFAULT_SETTINGS };
+  } catch {
+    cachedSettings = { ...DEFAULT_SETTINGS };
+  }
+  settingsLoaded = true;
+  return cachedSettings;
+}
+
+void refreshCachedSettings();
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'sync') return;
+  const change = changes.novaSettings ?? changes.rsvpSettings;
+  if (change?.newValue && typeof change.newValue === 'object') {
+    cachedSettings = migrateV1Settings(change.newValue as Record<string, unknown>);
+    settingsLoaded = true;
+  }
+});
+
+function createContextMenus(): void {
+  if (!chrome.contextMenus) return;
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: MENU_READ_SELECTION,
+      title: 'Read Selection in Nova Reader',
+      contexts: ['selection'],
+    });
+    chrome.contextMenus.create({
+      id: MENU_READ_PAGE,
+      title: 'Read Page in Nova Reader',
+      contexts: ['page'],
+    });
+    chrome.contextMenus.create({
+      id: MENU_OPEN_SIDEPANEL,
+      title: 'Open in Nova Side Panel',
+      contexts: ['page', 'selection'],
+    });
+  });
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  createContextMenus();
+  void refreshCachedSettings();
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  void refreshCachedSettings();
+});
+
+function openSidePanelSync(windowId: number | undefined): void {
+  if (windowId !== undefined && chrome.sidePanel?.open) {
+    void chrome.sidePanel.open({ windowId }).catch(() => undefined);
+  }
+  void chrome.storage.local.set({
+    novaSidePanelState: { status: 'loading', updatedAt: Date.now() },
+  });
+}
+
+function setSidePanelReady(docId: string): void {
+  void chrome.storage.local.set({
+    novaSidePanelState: { status: 'ready', docId, updatedAt: Date.now() },
+  });
+}
+
+function setSidePanelError(error: string): void {
+  void chrome.storage.local.set({
+    novaSidePanelState: { status: 'error', error, updatedAt: Date.now() },
+  });
+}
+
+async function extractFromTab(tabId: number, onlySelection: boolean): Promise<ExtractResult> {
+  const msg: RuntimeMessage = { type: 'NOVA_EXTRACT_PAGE', onlySelection };
+  try {
+    const res = (await chrome.tabs.sendMessage(tabId, msg)) as ExtractResult | undefined;
+    return res ?? { ok: false };
+  } catch {
+    // Content script wasn't loaded (e.g. tab existed before extension reload/install); inject and retry
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['dist/content.js'],
+    });
+    const res = (await chrome.tabs.sendMessage(tabId, msg)) as ExtractResult | undefined;
+    return res ?? { ok: false };
+  }
+}
+
+async function openReaderWindowOrTab(
+  docId: string,
+  mode: 'window' | 'tab',
+  settings: NovaSettings,
+): Promise<void> {
+  const url = chrome.runtime.getURL(
+    `dist/reader.html?doc=${encodeURIComponent(docId)}&surface=${mode}`,
+  );
+  if (mode === 'window') {
+    await chrome.windows.create({
+      url,
+      type: 'popup',
+      width: settings.windowWidth,
+      height: settings.windowHeight,
+    });
+  } else {
+    await chrome.tabs.create({ url });
+  }
+}
+
+async function launchDoc(
+  docId: string,
+  surface: ReaderSurface,
+  tab?: { id?: number; windowId?: number },
+  sidePanelAlreadyOpened = false,
+): Promise<void> {
+  const settings = settingsLoaded ? cachedSettings : await refreshCachedSettings();
+
+  if (surface === 'sidepanel') {
+    if (!sidePanelAlreadyOpened && tab?.windowId !== undefined && chrome.sidePanel?.open) {
+      await chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => undefined);
+    }
+    setSidePanelReady(docId);
+    return;
+  }
+
+  if (surface === 'overlay') {
+    let targetTabId = tab?.id;
+    if (targetTabId === undefined) {
+      const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+      targetTabId = active?.id;
+    }
+
+    if (targetTabId !== undefined) {
+      const openMsg: RuntimeMessage = { type: 'NOVA_OPEN_OVERLAY', docId };
+      try {
+        const res = (await chrome.tabs.sendMessage(targetTabId, openMsg)) as { ok?: boolean } | undefined;
+        if (res?.ok) return;
+      } catch {
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: targetTabId },
+            files: ['dist/content.js'],
+          });
+          const res = (await chrome.tabs.sendMessage(targetTabId, openMsg)) as { ok?: boolean } | undefined;
+          if (res?.ok) return;
+        } catch {
+          // Fall through to window fallback on restricted pages
+        }
+      }
+    }
+
+    await openReaderWindowOrTab(docId, 'window', settings);
+    return;
+  }
+
+  await openReaderWindowOrTab(docId, surface === 'window' ? 'window' : 'tab', settings);
+}
+
+async function handleSelectionFallback(
+  selectionText: string,
+  surface: ReaderSurface,
+  tab?: { id?: number; windowId?: number; title?: string; url?: string },
+  sidePanelAlreadyOpened = false,
+): Promise<void> {
+  const raw = ingestMarkdown(selectionText, {
+    title: tab?.title?.trim() || 'Selection',
+    sourceType: 'selection',
+    url: tab?.url,
+  });
+  const doc = assembleDocument(raw);
+  await saveDocument(doc);
+  const effectiveSurface: ReaderSurface = surface === 'overlay' ? 'window' : surface;
+  await launchDoc(doc.id, effectiveSurface, tab, sidePanelAlreadyOpened);
+}
+
+async function handleCommandLaunch(tab?: chrome.tabs.Tab): Promise<void> {
+  const targetSurface = cachedSettings.preferredSurface;
+  const sidePanelSync = targetSurface === 'sidepanel';
+  if (sidePanelSync) {
+    openSidePanelSync(tab?.windowId);
+  }
+
+  const settings = settingsLoaded ? cachedSettings : await refreshCachedSettings();
+  const effectiveSurface = settings.preferredSurface;
+
+  let targetTab = tab;
+  if (!targetTab?.id) {
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    targetTab = active;
+  }
+  if (!targetTab?.id) {
+    if (sidePanelSync) setSidePanelError('No active tab available.');
+    return;
+  }
+
+  try {
+    let extracted = await extractFromTab(targetTab.id, true);
+    if (!extracted.ok || !extracted.docId) {
+      extracted = await extractFromTab(targetTab.id, false);
+    }
+    if (!extracted.ok || !extracted.docId) {
+      if (effectiveSurface === 'sidepanel' || sidePanelSync) {
+        setSidePanelError('Could not extract readable text from this page.');
+      }
+      return;
+    }
+
+    await launchDoc(extracted.docId, effectiveSurface, targetTab, sidePanelSync);
+  } catch (err) {
+    if (effectiveSurface === 'sidepanel' || sidePanelSync) {
+      setSidePanelError(err instanceof Error ? err.message : String(err));
+    }
+  }
+}
+
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command !== 'launch-nova-reader') return;
+  void handleCommandLaunch(tab);
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const isSidePanelMenu = info.menuItemId === MENU_OPEN_SIDEPANEL;
+  const targetSurface: ReaderSurface = isSidePanelMenu
+    ? 'sidepanel'
+    : cachedSettings.preferredSurface;
+  const sidePanelSync = targetSurface === 'sidepanel';
+
+  // Synchronous sidePanel.open BEFORE any await to preserve transient user gesture
+  if (sidePanelSync) {
+    openSidePanelSync(tab?.windowId);
+  }
+
+  const onlySelection =
+    info.menuItemId === MENU_READ_SELECTION ||
+    (isSidePanelMenu && Boolean(info.selectionText?.trim()));
+
+  void (async () => {
+    const settings = settingsLoaded ? cachedSettings : await refreshCachedSettings();
+    const resolvedSurface: ReaderSurface = isSidePanelMenu ? 'sidepanel' : settings.preferredSurface;
+
+    if (!tab?.id) {
+      if (info.selectionText?.trim()) {
+        await handleSelectionFallback(info.selectionText, resolvedSurface, tab, sidePanelSync);
+      } else if (sidePanelSync) {
+        setSidePanelError('No active tab available.');
+      }
+      return;
+    }
+
+    try {
+      const extracted = await extractFromTab(tab.id, onlySelection);
+      if (extracted.ok && extracted.docId) {
+        await launchDoc(extracted.docId, resolvedSurface, tab, sidePanelSync);
+        return;
+      }
+      if (onlySelection && info.selectionText?.trim()) {
+        await handleSelectionFallback(info.selectionText, resolvedSurface, tab, sidePanelSync);
+        return;
+      }
+      if (resolvedSurface === 'sidepanel' || sidePanelSync) {
+        setSidePanelError('No readable content found.');
+      }
+    } catch {
+      if (info.selectionText?.trim()) {
+        await handleSelectionFallback(info.selectionText, resolvedSurface, tab, sidePanelSync);
+      } else if (resolvedSurface === 'sidepanel' || sidePanelSync) {
+        setSidePanelError('Cannot read restricted page.');
+      }
+    }
+  })();
+});
+
+chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+  if (message.type === 'NOVA_DB_RPC') {
+    handleDbRpc(message.call)
+      .then((result) => sendResponse({ ok: true, result }))
+      .catch((err: unknown) =>
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+      );
+    return true;
+  }
+
+  if (message.type === 'NOVA_LAUNCH_DOC') {
+    void launchDoc(message.docId, message.surface, sender.tab, message.surface === 'sidepanel')
+      .then(() => sendResponse({ ok: true }))
+      .catch((err: unknown) =>
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+      );
+    return true;
+  }
+
+  return false;
+});

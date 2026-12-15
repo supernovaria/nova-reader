@@ -1,0 +1,173 @@
+import type { NovaSettings } from '../shared/settings';
+import { TokenFlag, type NovaDocument } from '../shared/types';
+
+const TERMINAL_PUNCTUATION = '.!?;,:';
+
+/**
+ * Logistic S-curve easing on [0, 1] -> [0, 1]:
+ * slow start, brisk middle, gentle approach to target.
+ */
+export function logisticEase(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  const k = 10;
+  const mid = 0.5;
+  const raw = 1 / (1 + Math.exp(-k * (clamped - mid)));
+  const low = 1 / (1 + Math.exp(-k * (0 - mid)));
+  const high = 1 / (1 + Math.exp(-k * (1 - mid)));
+  return (raw - low) / (high - low);
+}
+
+/**
+ * Pure, zero-mutation per-token delay calculation in milliseconds.
+ */
+export function getTokenDelayMs(
+  doc: NovaDocument,
+  index: number,
+  settings: NovaSettings,
+  effectiveWpm: number,
+): number {
+  const tokens = doc.tokens;
+  if (index < 0 || index >= tokens.length) return 0;
+
+  const token = tokens[index];
+  if (settings.skipCitations && (token.flags & TokenFlag.Citation)) {
+    return 0;
+  }
+
+  const baseDelay = 60000 / Math.max(10, effectiveWpm);
+  const word =
+    settings.skipCitations && token.strippedDisplay != null
+      ? token.strippedDisplay
+      : token.display;
+
+  if (!word) return 0;
+
+  // Inherit terminal punctuation & BlockEnd from an immediately following skipped citation run
+  let effectiveEndIdx = index;
+  let effectiveLastChar = word[word.length - 1] ?? '';
+  let effectiveFlags = token.flags;
+
+  if (settings.skipCitations) {
+    let k = index + 1;
+    while (k < tokens.length && (tokens[k].flags & TokenFlag.Citation)) {
+      effectiveEndIdx = k;
+      effectiveFlags |= tokens[k].flags & TokenFlag.BlockEnd;
+      k++;
+    }
+    if (effectiveEndIdx > index) {
+      const lastSkipped = tokens[effectiveEndIdx].display;
+      const skippedTail = lastSkipped[lastSkipped.length - 1] ?? '';
+      if (
+        skippedTail &&
+        TERMINAL_PUNCTUATION.includes(skippedTail) &&
+        !(effectiveLastChar && TERMINAL_PUNCTUATION.includes(effectiveLastChar))
+      ) {
+        effectiveLastChar = skippedTail;
+      }
+    }
+  }
+
+  let multiplier = 1;
+  if (effectiveLastChar === '.' || effectiveLastChar === '!' || effectiveLastChar === '?') {
+    multiplier = settings.periodDelayMultiplier;
+  } else if (effectiveLastChar === ';') {
+    multiplier = settings.semicolonDelayMultiplier;
+  } else if (effectiveLastChar === ',') {
+    const nextToken = tokens[effectiveEndIdx + 1];
+    if (nextToken && /^\d/.test(nextToken.display)) {
+      multiplier = 1;
+    } else {
+      multiplier = settings.commaDelayMultiplier;
+    }
+  } else if (effectiveLastChar === ':') {
+    multiplier = settings.colonDelayMultiplier;
+  } else if (word === '\u2014') {
+    multiplier = settings.commaDelayMultiplier;
+  }
+
+  if (effectiveFlags & TokenFlag.BlockEnd) {
+    multiplier = Math.max(multiplier, settings.paragraphDelayMultiplier);
+  }
+
+  // Compound words with slashes or en/em dashes inside the token
+  if (word !== '\u2014') {
+    const slashes = (word.match(/\//g) || []).length;
+    const enDashes = (word.match(/\u2013/g) || []).length;
+    const emDashes = (word.match(/\u2014/g) || []).length;
+    const compoundExtra = slashes * 0.8 + enDashes * 0.8 + emDashes * 0.53;
+    if (compoundExtra > 0) {
+      multiplier = Math.max(multiplier, 1 + compoundExtra);
+    }
+  }
+
+  if (token.flags & (TokenFlag.Bold | TokenFlag.Italic)) {
+    multiplier = Math.max(multiplier, settings.emphasisDelayMultiplier);
+  }
+
+  if (token.flags & TokenFlag.HeadingWord) {
+    multiplier = Math.max(multiplier, settings.headingDelayMultiplier);
+  }
+
+  // Extra ms for long words and long numbers
+  const cleanLen = word.replace(/[^\p{L}\p{N}]/gu, '').length;
+  let extra = 0;
+  if (cleanLen > settings.longWordThreshold) {
+    extra += (cleanLen - settings.longWordThreshold) * settings.longWordExtraMs;
+  }
+
+  const digitCount = (word.match(/\d/g) || []).length;
+  if (digitCount > 4) {
+    extra += (digitCount - 4) * 30;
+  }
+
+  let delay = baseDelay * multiplier + extra;
+
+  // Pre-heading and post-heading pauses
+  const nextIdx = effectiveEndIdx + 1;
+  if ((effectiveFlags & TokenFlag.BlockEnd) && nextIdx < tokens.length) {
+    const nextToken = tokens[nextIdx];
+    if (nextToken.flags & TokenFlag.HeadingWord) {
+      delay += settings.headingPauseMs;
+    }
+    if (token.flags & TokenFlag.HeadingWord) {
+      delay += settings.headingPauseMs;
+    }
+  }
+
+  // Adaptive complexity pacing
+  if (settings.adaptivePacing) {
+    const complexityFactor = Number.isFinite(token.complexityFactor)
+      ? token.complexityFactor
+      : 1;
+    const pacingMultiplier = Math.max(
+      0.7,
+      1 + (complexityFactor - 1) * settings.adaptivePacingStrength,
+    );
+    delay *= pacingMultiplier;
+  }
+
+  return delay;
+}
+
+/**
+ * Builds a Float32Array prefix-sum array of length `doc.tokens.length + 1`
+ * for O(1) exact remaining time and range duration lookups.
+ */
+export function buildPrefixMsArrays(
+  doc: NovaDocument,
+  settings: NovaSettings,
+  effectiveWpm: number,
+): Float32Array {
+  const n = doc.tokens.length;
+  const prefix = new Float32Array(n + 1);
+  prefix[0] = 0;
+  const chunkSynergy =
+    settings.chunkSize === 2 ? 0.92 : settings.chunkSize === 3 ? 0.87 : 1;
+
+  for (let i = 0; i < n; i++) {
+    const ms = getTokenDelayMs(doc, i, settings, effectiveWpm) * chunkSynergy;
+    prefix[i + 1] = prefix[i] + ms;
+  }
+
+  return prefix;
+}

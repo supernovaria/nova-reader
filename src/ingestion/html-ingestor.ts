@@ -1,0 +1,870 @@
+import DefuddleModule from 'defuddle';
+import { Readability } from '@mozilla/readability';
+import {
+  TokenFlag,
+  type FootnoteDef,
+  type InlineSpan,
+  type RawBlock,
+  type RawIngestResult,
+  type SourceType,
+  type TokenFlagMask,
+} from '../shared/types';
+import {
+  deduplicateMathElements,
+  extractFootnotes,
+  normalizeAndCleanImages,
+  promoteNoscriptImages,
+  resolveUrl,
+} from './dom-capture';
+
+type DefuddleConstructor = new (
+  doc: Document,
+  options?: { url?: string },
+) => { parse(): { content?: string; title?: string; author?: string; site?: string } };
+
+const DefuddleCtor: DefuddleConstructor =
+  (DefuddleModule as unknown as { default?: DefuddleConstructor; Defuddle?: DefuddleConstructor })
+    .default ??
+  (DefuddleModule as unknown as { Defuddle?: DefuddleConstructor }).Defuddle ??
+  (DefuddleModule as unknown as DefuddleConstructor);
+
+const MIN_ARTICLE_WORDS = 40;
+const SKIP_TAGS = new Set(['script', 'style', 'noscript', 'iframe', 'template', 'head', 'svg']);
+const BLOCK_CONTAINER_TAGS = new Set([
+  'div',
+  'section',
+  'article',
+  'main',
+  'header',
+  'footer',
+  'dl',
+  'dd',
+  'dt',
+  'address',
+  'details',
+  'summary',
+  'fieldset',
+  'form',
+]);
+
+function normalizeWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function countWords(el: Element | null | undefined): number {
+  const text = el?.textContent?.trim();
+  if (!text) return 0;
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+function makeSpan(
+  text: string,
+  flags: TokenFlagMask,
+  linkUrl?: string,
+  footnoteId?: string,
+): InlineSpan {
+  const span: InlineSpan = { text, flags };
+  if (linkUrl) span.linkUrl = linkUrl;
+  if (footnoteId) span.footnoteId = footnoteId;
+  return span;
+}
+
+class InlineBuffer {
+  private spans: InlineSpan[] = [];
+
+  append(text: string, flags: TokenFlagMask, linkUrl?: string, footnoteId?: string): void {
+    const normalized = text.replace(/\s+/g, ' ');
+    if (!normalized) return;
+
+    if (this.spans.length === 0) {
+      const trimmedStart = normalized.replace(/^ +/, '');
+      if (!trimmedStart) return;
+      this.spans.push(makeSpan(trimmedStart, flags, linkUrl, footnoteId));
+      return;
+    }
+
+    const last = this.spans[this.spans.length - 1];
+    let toAdd = normalized;
+    if (last.text.endsWith(' ') && toAdd.startsWith(' ')) {
+      toAdd = toAdd.slice(1);
+    }
+    if (!toAdd) return;
+
+    if (last.flags === flags && last.linkUrl === linkUrl && last.footnoteId === footnoteId) {
+      last.text += toAdd;
+    } else {
+      this.spans.push(makeSpan(toAdd, flags, linkUrl, footnoteId));
+    }
+  }
+
+  appendBreak(flags: TokenFlagMask, linkUrl?: string, footnoteId?: string): void {
+    if (this.spans.length === 0) return;
+    const last = this.spans[this.spans.length - 1];
+    if (!last.text.endsWith(' ')) {
+      this.append(' ', flags, linkUrl, footnoteId);
+    }
+  }
+
+  hasContent(): boolean {
+    return this.spans.some((s) => s.text.trim().length > 0);
+  }
+
+  finalize(): InlineSpan[] {
+    while (this.spans.length > 0) {
+      const last = this.spans[this.spans.length - 1];
+      last.text = last.text.replace(/ +$/, '');
+      if (last.text.length === 0) {
+        this.spans.pop();
+      } else {
+        break;
+      }
+    }
+    const result = this.spans;
+    this.spans = [];
+    return result;
+  }
+}
+
+function isCalloutElement(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'aside') return true;
+  if (el.hasAttribute('data-callout') || el.hasAttribute('data-callout-type')) return true;
+  return el.classList.contains('callout');
+}
+
+function extractCalloutKind(el: Element): string | undefined {
+  const attr =
+    el.getAttribute('data-callout')?.trim() || el.getAttribute('data-callout-type')?.trim();
+  if (attr) return attr.toLowerCase();
+
+  for (const cls of Array.from(el.classList)) {
+    const match = /^callout-(.+)$/i.exec(cls);
+    if (match) return match[1].toLowerCase();
+  }
+  return undefined;
+}
+
+function isMathBlockElement(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'nova-math') {
+    return el.getAttribute('data-display') === 'block';
+  }
+  if (el.getAttribute('data-nova-math') === 'block' || el.getAttribute('data-lang') === 'nova-math-block') {
+    return true;
+  }
+  if (tag === 'pre') {
+    const code = el.querySelector('code');
+    if (
+      code &&
+      (code.getAttribute('data-nova-math') === 'block' ||
+        code.getAttribute('data-lang') === 'nova-math-block' ||
+        code.classList.contains('language-nova-math-block'))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isInlineMathElement(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'nova-math') {
+    return el.getAttribute('data-display') !== 'block';
+  }
+  return (
+    el.getAttribute('data-nova-math') === 'inline' ||
+    el.getAttribute('data-lang') === 'nova-math-inline' ||
+    el.classList.contains('language-nova-math-inline')
+  );
+}
+
+function extractCodeLanguage(pre: Element): string {
+  const codeEl = pre.querySelector('code');
+  const candidates = [codeEl, pre];
+
+  for (const el of candidates) {
+    if (!el) continue;
+    const dataLang = el.getAttribute('data-lang') || el.getAttribute('data-language');
+    if (dataLang && dataLang !== 'nova-math-block' && dataLang !== 'nova-math-inline') {
+      return dataLang.trim().toLowerCase();
+    }
+    const cls = el.getAttribute('class') || '';
+    const match = /(?:^|\s)(?:language|lang)-([a-z0-9_+#.-]+)/i.exec(cls);
+    if (match && match[1].toLowerCase() !== 'nova-math-block') {
+      return match[1].toLowerCase();
+    }
+  }
+
+  return '';
+}
+
+function extractTableBlock(tableEl: Element): RawBlock | null {
+  const headers: string[] = [];
+  const rows: string[][] = [];
+
+  const ownRows = Array.from(tableEl.querySelectorAll('tr')).filter(
+    (tr) => tr.closest('table') === tableEl,
+  );
+  if (ownRows.length === 0) return null;
+
+  const thead = tableEl.querySelector(':scope > thead');
+  let bodyRows = ownRows;
+
+  if (thead) {
+    const headRows = Array.from(thead.querySelectorAll('tr')).filter(
+      (tr) => tr.closest('table') === tableEl,
+    );
+    if (headRows.length > 0) {
+      const headerCells = Array.from(headRows[0].querySelectorAll(':scope > th, :scope > td'));
+      for (const cell of headerCells) {
+        headers.push(normalizeWhitespace(cell.textContent || ''));
+      }
+      const headSet = new Set(headRows);
+      bodyRows = ownRows.filter((tr) => !headSet.has(tr));
+    }
+  } else if (ownRows[0].querySelectorAll(':scope > th').length > 0) {
+    const headerCells = Array.from(ownRows[0].querySelectorAll(':scope > th, :scope > td'));
+    for (const cell of headerCells) {
+      headers.push(normalizeWhitespace(cell.textContent || ''));
+    }
+    bodyRows = ownRows.slice(1);
+  }
+
+  for (const tr of bodyRows) {
+    const cells = Array.from(tr.querySelectorAll(':scope > td, :scope > th')).map((c) =>
+      normalizeWhitespace(c.textContent || ''),
+    );
+    if (cells.some((c) => c.length > 0)) {
+      rows.push(cells);
+    }
+  }
+
+  if (headers.length === 0 && rows.length === 0) return null;
+  return { type: 'table', headers, rows };
+}
+
+function isBlockTag(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (
+    /^h[1-6]$/.test(tag) ||
+    tag === 'p' ||
+    tag === 'blockquote' ||
+    tag === 'ul' ||
+    tag === 'ol' ||
+    tag === 'figure' ||
+    tag === 'pre' ||
+    tag === 'table' ||
+    tag === 'hr' ||
+    isCalloutElement(el) ||
+    isMathBlockElement(el)
+  ) {
+    return true;
+  }
+  return BLOCK_CONTAINER_TAGS.has(tag);
+}
+
+interface InlineContext {
+  flags: TokenFlagMask;
+  linkUrl?: string;
+  footnoteId?: string;
+}
+
+/**
+ * Walk a DOM subtree into structured `RawBlock[]`.
+ * Used directly by `ingestHtml` (after Defuddle/Readability) and `ingestEpub`.
+ */
+export function extractBlocksFromRoot(
+  root: Element,
+  opts: { baseUrl?: string; footnotes: Record<string, FootnoteDef> },
+): RawBlock[] {
+  const blocks: RawBlock[] = [];
+
+  function resolveLink(rawHref: string | null): { linkUrl?: string; footnoteId?: string } {
+    if (!rawHref) return {};
+    const trimmed = rawHref.trim();
+    if (!trimmed || trimmed.toLowerCase().startsWith('javascript:')) return {};
+
+    const hashIdx = trimmed.indexOf('#');
+    let footnoteId: string | undefined;
+    if (hashIdx !== -1) {
+      const frag = trimmed.slice(hashIdx + 1).trim();
+      if (frag && opts.footnotes[frag]) {
+        footnoteId = frag;
+      }
+    }
+
+    const resolved = resolveUrl(trimmed, opts.baseUrl);
+    return { linkUrl: resolved || undefined, footnoteId };
+  }
+
+  function emitStandaloneImage(img: Element): void {
+    const rawSrc = img.getAttribute('src')?.trim() || '';
+    const src = resolveUrl(rawSrc, opts.baseUrl);
+    if (!src) return;
+    blocks.push({
+      type: 'figure',
+      src,
+      alt: img.getAttribute('alt') || '',
+    });
+  }
+
+  function collectInlineNode(
+    node: Node,
+    buf: InlineBuffer,
+    ctx: InlineContext,
+    onBlockFlush?: () => void,
+  ): void {
+    if (node.nodeType === 3 /* TEXT_NODE */) {
+      buf.append(node.textContent || '', ctx.flags, ctx.linkUrl, ctx.footnoteId);
+      return;
+    }
+    if (node.nodeType !== 1 /* ELEMENT_NODE */) return;
+
+    const el = node as Element;
+    const tag = el.tagName.toLowerCase();
+    if (SKIP_TAGS.has(tag)) return;
+
+    if (tag === 'br') {
+      buf.appendBreak(ctx.flags, ctx.linkUrl, ctx.footnoteId);
+      return;
+    }
+
+    if (tag === 'img') {
+      onBlockFlush?.();
+      emitStandaloneImage(el);
+      return;
+    }
+
+    if (isMathBlockElement(el)) {
+      onBlockFlush?.();
+      const tex = (el.textContent || '').trim();
+      if (tex) blocks.push({ type: 'math-block', tex });
+      return;
+    }
+
+    if (isInlineMathElement(el)) {
+      const tex = (el.textContent || '').trim();
+      if (tex) {
+        buf.append(tex, ctx.flags | TokenFlag.Code, ctx.linkUrl, ctx.footnoteId);
+      }
+      return;
+    }
+
+    let nextFlags = ctx.flags;
+    let nextLinkUrl = ctx.linkUrl;
+    let nextFootnoteId = ctx.footnoteId;
+
+    if (tag === 'b' || tag === 'strong') {
+      nextFlags |= TokenFlag.Bold;
+    } else if (tag === 'i' || tag === 'em') {
+      nextFlags |= TokenFlag.Italic;
+    } else if (tag === 'code' || tag === 'kbd' || tag === 'samp' || tag === 'tt') {
+      nextFlags |= TokenFlag.Code;
+    } else if (tag === 's' || tag === 'del' || tag === 'strike') {
+      nextFlags |= TokenFlag.Strike;
+    } else if (tag === 'sup') {
+      nextFlags |= TokenFlag.Sup;
+    } else if (tag === 'sub') {
+      nextFlags |= TokenFlag.Sub;
+    } else if (tag === 'a') {
+      const explicitFnId = el.getAttribute('data-nova-footnote')?.trim();
+      const linkInfo = resolveLink(el.getAttribute('href'));
+      if (linkInfo.linkUrl) nextLinkUrl = linkInfo.linkUrl;
+      const fnId = explicitFnId || linkInfo.footnoteId;
+      if (fnId) nextFootnoteId = fnId;
+    }
+
+    const nextCtx: InlineContext = {
+      flags: nextFlags,
+      linkUrl: nextLinkUrl,
+      footnoteId: nextFootnoteId,
+    };
+
+    for (const child of Array.from(el.childNodes)) {
+      if (child.nodeType === 1 && isBlockTag(child as Element)) {
+        onBlockFlush?.();
+        walkElement(child as Element);
+      } else {
+        collectInlineNode(child, buf, nextCtx, onBlockFlush);
+      }
+    }
+  }
+
+  function walkSimpleTextBlock(
+    el: Element,
+    emit: (inlines: InlineSpan[]) => void,
+  ): void {
+    const buf = new InlineBuffer();
+    const flush = () => {
+      if (buf.hasContent()) {
+        emit(buf.finalize());
+      } else {
+        buf.finalize();
+      }
+    };
+
+    for (const child of Array.from(el.childNodes)) {
+      if (child.nodeType === 1 && isBlockTag(child as Element)) {
+        flush();
+        walkElement(child as Element);
+      } else {
+        collectInlineNode(child, buf, { flags: TokenFlag.None }, flush);
+      }
+    }
+    flush();
+  }
+
+  function walkQuoteOrCallout(
+    el: Element,
+    kind: 'blockquote' | 'callout',
+    calloutKind?: string,
+  ): void {
+    const buf = new InlineBuffer();
+    const flush = () => {
+      if (buf.hasContent()) {
+        const inlines = buf.finalize();
+        if (kind === 'callout') {
+          blocks.push({ type: 'callout', ...(calloutKind ? { calloutKind } : {}), inlines });
+        } else {
+          blocks.push({ type: 'blockquote', inlines });
+        }
+      } else {
+        buf.finalize();
+      }
+    };
+
+    for (const child of Array.from(el.childNodes)) {
+      if (child.nodeType === 1) {
+        const childEl = child as Element;
+        const tag = childEl.tagName.toLowerCase();
+        if (SKIP_TAGS.has(tag)) continue;
+
+        if (tag === 'p' || tag === 'div' || tag === 'section') {
+          flush();
+          walkQuoteOrCallout(childEl, kind, calloutKind);
+          continue;
+        }
+        if (isBlockTag(childEl)) {
+          flush();
+          walkElement(childEl);
+          continue;
+        }
+      }
+      collectInlineNode(child, buf, { flags: TokenFlag.None }, flush);
+    }
+    flush();
+  }
+
+  function walkListItem(li: Element, ordered: boolean, index: number, depth: number): void {
+    const buf = new InlineBuffer();
+    const flush = () => {
+      if (buf.hasContent()) {
+        blocks.push({
+          type: 'list-item',
+          ordered,
+          index,
+          depth,
+          inlines: buf.finalize(),
+        });
+      } else {
+        buf.finalize();
+      }
+    };
+
+    for (const child of Array.from(li.childNodes)) {
+      if (child.nodeType === 1) {
+        const childEl = child as Element;
+        const tag = childEl.tagName.toLowerCase();
+        if (SKIP_TAGS.has(tag)) continue;
+
+        if (tag === 'ul' || tag === 'ol') {
+          flush();
+          walkList(childEl, tag === 'ol', depth + 1);
+          continue;
+        }
+        if (tag === 'p' || tag === 'div') {
+          // Check if the inner <p>/<div> contains nested lists
+          if (childEl.querySelector('ul, ol')) {
+            for (const grand of Array.from(childEl.childNodes)) {
+              if (grand.nodeType === 1) {
+                const gTag = (grand as Element).tagName.toLowerCase();
+                if (gTag === 'ul' || gTag === 'ol') {
+                  flush();
+                  walkList(grand as Element, gTag === 'ol', depth + 1);
+                  continue;
+                }
+              }
+              collectInlineNode(grand, buf, { flags: TokenFlag.None }, flush);
+            }
+            flush();
+            continue;
+          }
+          for (const grand of Array.from(childEl.childNodes)) {
+            collectInlineNode(grand, buf, { flags: TokenFlag.None }, flush);
+          }
+          flush();
+          continue;
+        }
+        if (isBlockTag(childEl)) {
+          flush();
+          walkElement(childEl);
+          continue;
+        }
+      }
+      collectInlineNode(child, buf, { flags: TokenFlag.None }, flush);
+    }
+    flush();
+  }
+
+  function walkList(listEl: Element, ordered: boolean, depth: number): void {
+    let nextIndex = 1;
+    if (ordered) {
+      const startAttr = listEl.getAttribute('start');
+      if (startAttr) {
+        const parsed = parseInt(startAttr, 10);
+        if (Number.isFinite(parsed)) nextIndex = parsed;
+      }
+    }
+
+    for (const child of Array.from(listEl.children)) {
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'ul' || tag === 'ol') {
+        walkList(child, tag === 'ol', depth + 1);
+        continue;
+      }
+      if (tag !== 'li') continue;
+
+      if (ordered) {
+        const valAttr = child.getAttribute('value');
+        if (valAttr) {
+          const parsed = parseInt(valAttr, 10);
+          if (Number.isFinite(parsed)) nextIndex = parsed;
+        }
+      }
+
+      const itemIndex = nextIndex++;
+      walkListItem(child, ordered, itemIndex, depth);
+    }
+  }
+
+  function walkContainer(container: Element): void {
+    const buf = new InlineBuffer();
+    const flush = () => {
+      if (buf.hasContent()) {
+        blocks.push({ type: 'paragraph', inlines: buf.finalize() });
+      } else {
+        buf.finalize();
+      }
+    };
+
+    for (const child of Array.from(container.childNodes)) {
+      if (child.nodeType === 1) {
+        const el = child as Element;
+        if (SKIP_TAGS.has(el.tagName.toLowerCase())) continue;
+        if (isBlockTag(el)) {
+          flush();
+          walkElement(el);
+          continue;
+        }
+      }
+      collectInlineNode(child, buf, { flags: TokenFlag.None }, flush);
+    }
+    flush();
+  }
+
+  function walkElement(el: Element): void {
+    const tag = el.tagName.toLowerCase();
+    if (SKIP_TAGS.has(tag)) return;
+
+    if (isMathBlockElement(el)) {
+      const tex = (el.textContent || '').trim();
+      if (tex) blocks.push({ type: 'math-block', tex });
+      return;
+    }
+
+    if (/^h[1-6]$/.test(tag)) {
+      const level = Number(tag[1]) as 1 | 2 | 3 | 4 | 5 | 6;
+      walkSimpleTextBlock(el, (inlines) => {
+        blocks.push({ type: 'heading', level, inlines });
+      });
+      return;
+    }
+
+    if (tag === 'p') {
+      walkSimpleTextBlock(el, (inlines) => {
+        blocks.push({ type: 'paragraph', inlines });
+      });
+      return;
+    }
+
+    if (tag === 'blockquote') {
+      walkQuoteOrCallout(el, 'blockquote');
+      return;
+    }
+
+    if (isCalloutElement(el)) {
+      walkQuoteOrCallout(el, 'callout', extractCalloutKind(el));
+      return;
+    }
+
+    if (tag === 'ul' || tag === 'ol') {
+      walkList(el, tag === 'ol', 0);
+      return;
+    }
+
+    if (tag === 'figure') {
+      const img = el.querySelector('img');
+      if (img) {
+        const rawSrc = img.getAttribute('src')?.trim() || '';
+        const src = resolveUrl(rawSrc, opts.baseUrl);
+        if (src) {
+          const figcaption = el.querySelector('figcaption');
+          const captionText = figcaption ? normalizeWhitespace(figcaption.textContent || '') : '';
+          blocks.push({
+            type: 'figure',
+            src,
+            alt: img.getAttribute('alt') || '',
+            ...(captionText ? { captionText } : {}),
+          });
+        }
+        return;
+      }
+      // Figure without <img> (e.g. wrapping a <pre> or <table>)
+      walkContainer(el);
+      return;
+    }
+
+    if (tag === 'img') {
+      emitStandaloneImage(el);
+      return;
+    }
+
+    if (tag === 'pre') {
+      const codeEl = el.querySelector('code');
+      const rawCode = (codeEl ?? el).textContent ?? '';
+      const code = rawCode.replace(/^\n+|\n+$/g, '');
+      if (code.trim().length > 0) {
+        blocks.push({
+          type: 'code-block',
+          language: extractCodeLanguage(el),
+          code,
+        });
+      }
+      return;
+    }
+
+    if (tag === 'table') {
+      const tableBlock = extractTableBlock(el);
+      if (tableBlock) blocks.push(tableBlock);
+      return;
+    }
+
+    if (tag === 'hr') {
+      blocks.push({ type: 'hr' });
+      return;
+    }
+
+    walkContainer(el);
+  }
+
+  walkContainer(root);
+  return blocks;
+}
+
+/**
+ * Fallback heuristic for short or non-standard articles (< 40 words from Defuddle & Readability).
+ * Scores candidate containers by prose density so a tiny teaser `<article>` never shadows `<main>`.
+ */
+function findBestContentContainer(doc: Document): Element {
+  const cloneBody = doc.body.cloneNode(true) as Element;
+  for (const noise of Array.from(cloneBody.querySelectorAll('script, style, noscript, iframe, template, nav'))) {
+    noise.remove();
+  }
+
+  const candidates = Array.from(
+    cloneBody.querySelectorAll(
+      'main, [role="main"], article, [role="article"], .post-content, .article-content, .entry-content, .markdown-body, section, div',
+    ),
+  );
+  candidates.push(cloneBody);
+
+  let bestEl: Element = cloneBody;
+  let bestScore = -1;
+
+  for (const cand of candidates) {
+    const totalWords = countWords(cand);
+    if (totalWords === 0) continue;
+
+    const proseEls = Array.from(cand.querySelectorAll('p, li, blockquote, pre, h1, h2, h3, h4, h5, h6'));
+    let proseWords = 0;
+    for (const p of proseEls) {
+      proseWords += countWords(p);
+    }
+
+    let linkWords = 0;
+    for (const a of Array.from(cand.querySelectorAll('a'))) {
+      linkWords += countWords(a);
+    }
+
+    const linkDensity = totalWords > 0 ? linkWords / totalWords : 0;
+    // Penalize pure navigation/link-heavy containers
+    const densityPenalty = linkDensity > 0.65 ? 0.3 : 1;
+    const baseScore = (proseWords > 0 ? proseWords * 1.5 : totalWords) * densityPenalty;
+    // Slight preference for specific semantic containers over generic <body> on ties
+    const specificityBonus = cand !== cloneBody ? 0.5 : 0;
+    const score = baseScore + specificityBonus;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestEl = cand;
+    }
+  }
+
+  return bestEl;
+}
+
+function encodeMathForExtractors(root: Element, ownerDoc: Document): void {
+  const mathEls = Array.from(root.querySelectorAll('nova-math'));
+  for (const el of mathEls) {
+    const tex = (el.textContent || '').trim();
+    const isBlock = el.getAttribute('data-display') === 'block';
+    if (isBlock) {
+      const pre = ownerDoc.createElement('pre');
+      pre.setAttribute('data-lang', 'nova-math-block');
+      pre.textContent = tex;
+      el.parentNode?.replaceChild(pre, el);
+    } else {
+      const code = ownerDoc.createElement('code');
+      code.setAttribute('data-lang', 'nova-math-inline');
+      code.textContent = tex;
+      el.parentNode?.replaceChild(code, el);
+    }
+  }
+}
+
+export function ingestHtml(
+  html: string,
+  opts: {
+    url?: string;
+    title?: string;
+    sourceType?: SourceType;
+    preExtractedFootnotes?: Record<string, FootnoteDef>;
+  },
+): RawIngestResult {
+  const parser = new DOMParser();
+  const parsedDoc = parser.parseFromString(html, 'text/html');
+  const rootEl = parsedDoc.body ?? parsedDoc.documentElement;
+
+  deduplicateMathElements(rootEl, parsedDoc);
+  promoteNoscriptImages(rootEl, parsedDoc);
+  normalizeAndCleanImages(rootEl, opts.url);
+
+  const discoveredFootnotes = extractFootnotes(rootEl, parsedDoc, rootEl);
+  const footnotes: Record<string, FootnoteDef> = {
+    ...discoveredFootnotes,
+    ...(opts.preExtractedFootnotes ?? {}),
+  };
+
+  encodeMathForExtractors(rootEl, parsedDoc);
+
+  let chosenRoot: Element = parsedDoc.body ?? rootEl;
+  let extractedTitle: string | undefined;
+  let extractedAuthor: string | undefined;
+  let extractedSiteName: string | undefined;
+
+  if (opts.sourceType !== 'selection') {
+    let defuddleBody: Element | null = null;
+    let defuddleWords = 0;
+
+    try {
+      const defuddleDoc = parsedDoc.cloneNode(true) as Document;
+      const defuddleRes = new DefuddleCtor(defuddleDoc, { url: opts.url }).parse();
+      extractedTitle = defuddleRes.title?.trim() || undefined;
+      extractedAuthor = defuddleRes.author?.trim() || undefined;
+      extractedSiteName = defuddleRes.site?.trim() || undefined;
+      if (defuddleRes.content) {
+        const parsedContent = parser.parseFromString(defuddleRes.content, 'text/html');
+        defuddleBody = parsedContent.body;
+        defuddleWords = countWords(defuddleBody);
+      }
+    } catch {
+      // Fallback to Readability / heuristic below
+    }
+
+    if (defuddleWords >= MIN_ARTICLE_WORDS && defuddleBody) {
+      chosenRoot = defuddleBody;
+    } else {
+      let readabilityBody: Element | null = null;
+      let readabilityWords = 0;
+
+      try {
+        const readDoc = parsedDoc.cloneNode(true) as Document;
+        const readRes = new Readability(readDoc).parse();
+        if (readRes) {
+          extractedTitle = extractedTitle || readRes.title?.trim() || undefined;
+          extractedAuthor = extractedAuthor || readRes.byline?.trim() || undefined;
+          extractedSiteName = extractedSiteName || readRes.siteName?.trim() || undefined;
+          if (readRes.content) {
+            const parsedContent = parser.parseFromString(readRes.content, 'text/html');
+            readabilityBody = parsedContent.body;
+            readabilityWords = countWords(readabilityBody);
+          }
+        }
+      } catch {
+        // Fallback to heuristic container below
+      }
+
+      if (readabilityWords >= MIN_ARTICLE_WORDS && readabilityBody) {
+        chosenRoot = readabilityBody;
+      } else {
+        const bestContainer = findBestContentContainer(parsedDoc);
+        const fallbackWords = countWords(bestContainer);
+
+        if (fallbackWords >= readabilityWords && fallbackWords >= defuddleWords) {
+          chosenRoot = bestContainer;
+        } else if (readabilityWords >= defuddleWords && readabilityBody) {
+          chosenRoot = readabilityBody;
+        } else if (defuddleBody) {
+          chosenRoot = defuddleBody;
+        } else {
+          chosenRoot = bestContainer;
+        }
+      }
+    }
+  }
+
+  const metaAuthor =
+    parsedDoc.querySelector('meta[name="author"]')?.getAttribute('content')?.trim() || undefined;
+  const metaSite =
+    parsedDoc.querySelector('meta[property="og:site_name"]')?.getAttribute('content')?.trim() ||
+    undefined;
+  const docTitle = parsedDoc.title?.trim() || parsedDoc.querySelector('h1')?.textContent?.trim();
+
+  const explicitTitle =
+    opts.title && opts.title !== 'Untitled Article' && opts.title !== 'Selected Passage'
+      ? opts.title
+      : undefined;
+  const title =
+    explicitTitle ||
+    extractedTitle ||
+    docTitle ||
+    opts.title ||
+    (opts.sourceType === 'selection' ? 'Selected Passage' : 'Untitled Article');
+
+  const blocks = extractBlocksFromRoot(chosenRoot, {
+    baseUrl: opts.url,
+    footnotes,
+  });
+
+  return {
+    meta: {
+      sourceType: opts.sourceType ?? 'webpage',
+      ...(opts.url ? { url: opts.url } : {}),
+      title,
+      ...(extractedAuthor || metaAuthor ? { author: extractedAuthor || metaAuthor } : {}),
+      ...(extractedSiteName || metaSite ? { siteName: extractedSiteName || metaSite } : {}),
+    },
+    blocks,
+    footnotes,
+  };
+}

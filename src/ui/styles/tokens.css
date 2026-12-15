@@ -1,0 +1,90 @@
+:root,
+:host,
+[data-nova-theme="light"] {
+  /* Surfaces */
+  --nova-bg: #faf9f6;
+  --nova-bg-elevated: #ffffff;
+  --nova-bg-subtle: #f1efe9;
+  --nova-bg-backdrop: rgba(18, 18, 20, 0.56);
+  --nova-border: rgba(24, 24, 27, 0.11);
+
+  /* Text */
+  --nova-text: #1c1b19;
+  --nova-text-muted: #5c5953;
+  --nova-text-faint: #8e8a82;
+
+  /* Accents & Highlights */
+  --nova-orp: #d9383a;
+  --nova-focus-line: rgba(217, 56, 58, 0.72);
+  --nova-hl-word-bg: rgba(217, 56, 58, 0.16);
+  --nova-hl-word-fg: #9c1f21;
+  --nova-hl-sentence-bg: rgba(217, 56, 58, 0.06);
+  --nova-hl-saved-bg: rgba(245, 196, 67, 0.34);
+
+  /* Dynamic Typography */
+  --nova-font-active: 'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif;
+  --nova-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --nova-rsvp-size: 48px;
+  --nova-prose-size: 19px;
+  --nova-prose-measure: 65ch;
+  --nova-prose-lh: 1.68;
+  --nova-focus-w: 2px;
+  --nova-focus-h: 18px;
+}
+
+[data-nova-theme="sepia"] {
+  --nova-bg: #f4ecd8;
+  --nova-bg-elevated: #fbf5e6;
+  --nova-bg-subtle: #e9dec4;
+  --nova-bg-backdrop: rgba(34, 26, 16, 0.58);
+  --nova-border: rgba(67, 52, 34, 0.14);
+
+  --nova-text: #2e2418;
+  --nova-text-muted: #675742;
+  --nova-text-faint: #92816a;
+
+  --nova-orp: #b83227;
+  --nova-focus-line: rgba(184, 50, 39, 0.72);
+  --nova-hl-word-bg: rgba(184, 50, 39, 0.16);
+  --nova-hl-word-fg: #841e16;
+  --nova-hl-sentence-bg: rgba(184, 50, 39, 0.07);
+  --nova-hl-saved-bg: rgba(218, 165, 32, 0.30);
+}
+
+[data-nova-theme="dark"] {
+  --nova-bg: #18181b;
+  --nova-bg-elevated: #222226;
+  --nova-bg-subtle: #2a2a30;
+  --nova-bg-backdrop: rgba(6, 6, 8, 0.72);
+  --nova-border: rgba(244, 244, 245, 0.12);
+
+  --nova-text: #ebe9e4;
+  --nova-text-muted: #a8a49c;
+  --nova-text-faint: #73706a;
+
+  --nova-orp: #ff6b6b;
+  --nova-focus-line: rgba(255, 107, 107, 0.78);
+  --nova-hl-word-bg: rgba(255, 107, 107, 0.22);
+  --nova-hl-word-fg: #ffd5d5;
+  --nova-hl-sentence-bg: rgba(255, 107, 107, 0.08);
+  --nova-hl-saved-bg: rgba(234, 179, 8, 0.26);
+}
+
+[data-nova-theme="oled"] {
+  --nova-bg: #000000;
+  --nova-bg-elevated: #0d0d0f;
+  --nova-bg-subtle: #16161a;
+  --nova-bg-backdrop: rgba(0, 0, 0, 0.84);
+  --nova-border: rgba(255, 255, 255, 0.14);
+
+  --nova-text: #f0eee9;
+  --nova-text-muted: #9e9b93;
+  --nova-text-faint: #66635c;
+
+  --nova-orp: #ff6b6b;
+  --nova-focus-line: rgba(255, 107, 107, 0.82);
+  --nova-hl-word-bg: rgba(255, 107, 107, 0.24);
+  --nova-hl-word-fg: #ffe0e0;
+  --nova-hl-sentence-bg: rgba(255, 107, 107, 0.09);
+  --nova-hl-saved-bg: rgba(234, 179, 8, 0.28);
+}
