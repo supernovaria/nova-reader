@@ -5,6 +5,14 @@ with RSVP, Guided, Split and Reader modes. Preact + signals, esbuild, Vitest (js
 the owner's preferences and the project traps learned while building v2; keep it current when a
 round of work teaches something new.
 
+## Repository layout
+
+This extension lives on the **`extension` branch** of `github.com/supernovaria/nova-reader`.
+That repo's **`main` branch is the separate web reader (PWA)** and is published to GitHub Pages
+(supernovaria.github.io/nova-reader) — push extension work to `extension`, and leave `main` alone
+unless the owner asks. Planned: rebuild the web reader from this codebase (one codebase, extension +
+web builds), after which `extension` becomes the new `main`.
+
 ## Commands
 
 ```bash
