@@ -49,6 +49,24 @@ describe('Reader mode: focus line vs passive reading position', () => {
     expect(engine.displayIndex.value).toBe(10);
   });
 
+  it('resume-in-place holds the current word only briefly before advancing', async () => {
+    engine.setMode('rsvp');
+    engine.seekToToken(10);
+    engine.play({ resumeHoldMs: 40 });
+    await new Promise((r) => setTimeout(r, 120));
+    const advancedWithHold = engine.currentIndex.value > 10;
+    engine.pause();
+
+    engine.seekToToken(10);
+    engine.play(); // normal resume: full (ramped) word duration first
+    await new Promise((r) => setTimeout(r, 120));
+    const advancedNormally = engine.currentIndex.value > 10;
+    engine.pause();
+
+    expect(advancedWithHold).toBe(true);
+    expect(advancedNormally).toBe(false);
+  });
+
   it('play from Reader starts at the most recent position', () => {
     engine.seekToToken(10);
     engine.setReadingPosition(60);

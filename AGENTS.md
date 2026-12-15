@@ -75,7 +75,7 @@ Space play/pause (RSVP pause shows the full text) · `.` play/pause in place (RS
 with faint context either side) · `,`/`s` slower · `/`/`d` faster · `-`/`=` (and `[`/`]`) reading text size
 only · ←/→ word · ↑/↓ paragraph (Reader: line; Shift: paragraph) · `j`/`k` hold-to-glide scroll ·
 Ctrl+d / Ctrl+u half page · `gg`/`G` top/bottom · `'` back to your line · Backspace go back after a
-link jump · `r` rewind sentence · `m` mode · `b` bookmark · `v` TTS · `c` citations · Ctrl/⌘+K palette.
+link jump · `r` rewind sentence · `m` cycle mode · `1`–`4` RSVP / Guided / Split / Reader · `b` bookmark · `v` TTS · `c` citations · Ctrl/⌘+K palette.
 Leave keys the user has rebound in settings to that binding (check the `key*` settings before
 handling a key).
 

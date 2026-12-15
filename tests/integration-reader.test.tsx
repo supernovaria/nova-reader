@@ -200,6 +200,23 @@ describe('ReaderApp full integration', () => {
     expect(back.classList.contains('is-shown')).toBe(false);
   });
 
+  it('1-4 switch between RSVP, Guided, Split and Reader', async () => {
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    const press = async (key: string) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      await flushUi();
+    };
+    await press('2');
+    expect(engine.mode.value).toBe('guided');
+    await press('3');
+    expect(engine.mode.value).toBe('split');
+    await press('4');
+    expect(engine.mode.value).toBe('prose');
+    await press('1');
+    expect(engine.mode.value).toBe('rsvp');
+  });
+
   it("'.' pauses RSVP in place with faint context; Space still switches to the full text", async () => {
     engine.setMode('rsvp');
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);

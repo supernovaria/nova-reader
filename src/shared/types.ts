@@ -182,7 +182,7 @@ export interface IReaderEngine {
   readonly bodyEndToken: ReadonlySignal<number>;
 
   loadDocument(doc: NovaDocument, initialIndex?: number): Promise<void>;
-  play(): void;
+  play(opts?: { resumeHoldMs?: number }): void;
   pause(): void;
   togglePause(): void;
   setMode(mode: ReaderMode): void;

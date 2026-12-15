@@ -384,6 +384,14 @@ export function ReaderApp(props: ReaderAppProps) {
         return;
       }
 
+      // 1-4 switch mode, in bottom-bar order: RSVP, Guided, Split, Reader
+      const modeByDigit: Record<string, ReaderMode> = { '1': 'rsvp', '2': 'guided', '3': 'split', '4': 'prose' };
+      if (modeByDigit[e.key]) {
+        stopEvent(e);
+        engine.setMode(modeByDigit[e.key]);
+        return;
+      }
+
       // Alternate keys: ',' slower, '.' play / pause, '/' faster
       if (e.key === ',' || e.key === '/') {
         stopEvent(e);
@@ -400,7 +408,9 @@ export function ReaderApp(props: ReaderAppProps) {
           setPausedInPlace(true);
           engine.pause();
         } else {
-          engine.play();
+          // The word is already on screen: a short beat (just past the 140 ms context
+          // fade-out), counted from this keypress, then continue.
+          engine.play(pausedInPlace ? { resumeHoldMs: 220 } : undefined);
         }
         return;
       }

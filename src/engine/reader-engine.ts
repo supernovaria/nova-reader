@@ -274,6 +274,8 @@ export class ReaderEngine implements IReaderEngine {
   private rampWordsRemaining = 0;
   private currentRampFraction = 1;
   private firstTickPending = false;
+  /** Cap on how long the first word is held after resuming (resume-in-place), or null */
+  private firstTickHoldMs: number | null = null;
   private lastDismissedMediaToken: number | null = null;
 
   private targetRampStartWpm = settingsSignal.value.wpm;
@@ -367,9 +369,15 @@ export class ReaderEngine implements IReaderEngine {
     this.rampWordsRemaining = 0;
   }
 
-  play(): void {
+  /**
+   * @param opts.resumeHoldMs Hold the current word at most this long before advancing
+   *   (counted from the call), instead of its full ramped duration. Used when resuming a
+   *   pause-in-place, where the word was already on screen.
+   */
+  play(opts?: { resumeHoldMs?: number }): void {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0 || this.playing.value || this.disposed) return;
+    this.firstTickHoldMs = opts?.resumeHoldMs ?? null;
 
     this.activeMediaBlock.value = null;
 
@@ -897,7 +905,11 @@ export class ReaderEngine implements IReaderEngine {
     this.currentIndex.value = idx;
     this.scheduleSessionSave();
 
-    const delay = this.computeCurrentUnitDelay(d, idx);
+    let delay = this.computeCurrentUnitDelay(d, idx);
+    if (this.firstTickHoldMs !== null) {
+      delay = Math.min(delay, this.firstTickHoldMs);
+      this.firstTickHoldMs = null;
+    }
     const activeChunk = this.activeChunk.value;
     const wordsCount = activeChunk ? activeChunk.endToken - activeChunk.startToken : 1;
     this.applyTargetRamp(wordsCount);
