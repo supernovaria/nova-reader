@@ -99,6 +99,15 @@ export function ReaderApp(props: ReaderAppProps) {
   const [dropError, setDropError] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ProseContextMenuRequest | null>(null);
   const [lineNav, setLineNav] = useState<LineNav | null>(null);
+  /** RSVP paused with '.': stay on the word (with faint context) instead of the full text */
+  const [pausedInPlace, setPausedInPlace] = useState(false);
+
+  useEffect(() => {
+    if (playing) setPausedInPlace(false);
+  }, [playing]);
+  useEffect(() => {
+    setPausedInPlace(false);
+  }, [mode, doc?.id]);
   const [pointerIdle, setPointerIdle] = useState(false);
   const [nearChrome, setNearChrome] = useState(false);
 
@@ -381,12 +390,17 @@ export function ReaderApp(props: ReaderAppProps) {
         engine.adjustSpeed(e.key === '/' ? s.wpmStep : -s.wpmStep);
         return;
       }
+      // '.' pauses in place: RSVP keeps showing the current word (with faint context)
+      // instead of switching to the full text like Space does.
       if (e.key === '.') {
         stopEvent(e);
         if (engine.activeMediaBlock.value) {
           engine.dismissMediaCard(true);
+        } else if (engine.playing.value) {
+          setPausedInPlace(true);
+          engine.pause();
         } else {
-          engine.togglePause();
+          engine.play();
         }
         return;
       }
@@ -475,7 +489,7 @@ export function ReaderApp(props: ReaderAppProps) {
       />
     );
   } else if (mode === 'rsvp') {
-    const showPauseProse = !playing && settings.showProseOnPause;
+    const showPauseProse = !playing && settings.showProseOnPause && !pausedInPlace;
     stageContent = showPauseProse ? (
       <ProseStage
         engine={engine}

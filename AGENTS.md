@@ -28,7 +28,7 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
 
 - **Bump the version every round** of shipped changes, in both `manifest.json` and `package.json`
   (minor for feature rounds, patch for small fixes). The popup reads it from the manifest. The owner
-  uses it to tell builds apart.
+  uses it to tell builds apart. Minor changes or fixes are x.x.y changes, adding features or larger changes are x.y. changes and major upgrades or reworks are y. changes.
 - **Verify in a real browser as well as jsdom.** Layout, scrolling, Defuddle extraction and CSS
   Highlights behave differently in jsdom. Use a throwaway harness in the scratchpad that bundles
   `src/` with esbuild and renders `ReaderApp` with an in-memory document (the extension pages need
@@ -71,7 +71,8 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
 
 ## Keyboard map (no modifiers unless noted)
 
-Space or `.` play/pause · `,`/`s` slower · `/`/`d` faster · `-`/`=` (and `[`/`]`) reading text size
+Space play/pause (RSVP pause shows the full text) · `.` play/pause in place (RSVP stays on the word
+with faint context either side) · `,`/`s` slower · `/`/`d` faster · `-`/`=` (and `[`/`]`) reading text size
 only · ←/→ word · ↑/↓ paragraph (Reader: line; Shift: paragraph) · `j`/`k` hold-to-glide scroll ·
 Ctrl+d / Ctrl+u half page · `gg`/`G` top/bottom · `'` back to your line · Backspace go back after a
 link jump · `r` rewind sentence · `m` mode · `b` bookmark · `v` TTS · `c` citations · Ctrl/⌘+K palette.

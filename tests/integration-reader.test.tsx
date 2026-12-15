@@ -200,6 +200,37 @@ describe('ReaderApp full integration', () => {
     expect(back.classList.contains('is-shown')).toBe(false);
   });
 
+  it("'.' pauses RSVP in place with faint context; Space still switches to the full text", async () => {
+    engine.setMode('rsvp');
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    engine.seekToToken(5);
+    engine.play();
+    await flushUi();
+    expect(container.querySelector('.nova-rsvp-stage')).not.toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }));
+    await flushUi();
+    expect(engine.playing.value).toBe(false);
+    const stage = container.querySelector('.nova-rsvp-stage');
+    expect(stage).not.toBeNull();
+    expect(stage!.classList.contains('is-paused')).toBe(true);
+    expect(container.querySelector('.nova-prose-stage')).toBeNull();
+    const ctx = Array.from(container.querySelectorAll('.nova-rsvp-context')).map((el) => el.textContent);
+    expect(ctx.join(' ').trim().length).toBeGreaterThan(0);
+
+    // '.' again resumes
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '.', bubbles: true, cancelable: true }));
+    await flushUi();
+    expect(engine.playing.value).toBe(true);
+
+    // Space pauses the usual way: full text view
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+    await flushUi();
+    expect(engine.playing.value).toBe(false);
+    expect(container.querySelector('.nova-prose-stage')).not.toBeNull();
+  });
+
   it('transitions cleanly across rsvp (paused prose & active rsvp), guided, split, and prose modes', async () => {
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     await flushUi();

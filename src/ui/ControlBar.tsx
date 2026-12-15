@@ -126,7 +126,7 @@ export function ControlBar(props: ControlBarProps) {
           disabled={!hasDoc}
           onClick={() => engine.togglePause()}
           aria-label={playing ? 'Pause' : 'Play'}
-          title={playing ? 'Pause (Space or .)' : 'Play (Space or .)'}
+          title={playing ? 'Pause (Space; . pauses in place)' : 'Play (Space or .)'}
         >
           {playing ? (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

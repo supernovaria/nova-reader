@@ -73,6 +73,31 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
   const continuationCue = primaryToken?.continuation ?? null;
   const wordStyle = getTokenTextStyle(primaryToken);
 
+  // Paused: a few faint words either side of the current word, from the same block
+  const paused = !engine.playing.value;
+  const skipCitations = engine.settings.value.skipCitations;
+  const CONTEXT_WORDS = 4;
+  let contextBefore = '';
+  let contextAfter = '';
+  if (doc && chunk && block && 'startToken' in block) {
+    const wordOf = (t: Token): string | null => {
+      if (skipCitations && t.flags & TokenFlag.Citation) return null;
+      return skipCitations && t.strippedDisplay ? t.strippedDisplay : t.display;
+    };
+    const before: string[] = [];
+    for (let i = chunk.startToken - 1; i >= block.startToken && before.length < CONTEXT_WORDS; i--) {
+      const w = wordOf(doc.tokens[i]);
+      if (w) before.unshift(w);
+    }
+    const after: string[] = [];
+    for (let i = chunk.endToken; i < block.endToken && after.length < CONTEXT_WORDS; i++) {
+      const w = wordOf(doc.tokens[i]);
+      if (w) after.push(w);
+    }
+    contextBefore = before.join(' ');
+    contextAfter = after.join(' ');
+  }
+
   const handleWheel = (e: WheelEvent) => {
     if (e.ctrlKey) return;
     if (e.deltaY < -20) {
@@ -87,13 +112,24 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
 
   return (
     <div
-      class={compact ? 'nova-rsvp-stage nova-rsvp-stage--compact' : 'nova-rsvp-stage'}
+      class={[
+        'nova-rsvp-stage',
+        compact ? 'nova-rsvp-stage--compact' : '',
+        paused ? 'is-paused' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       onWheel={handleWheel}
     >
       <div class="nova-rsvp-focal-frame">
         <div class="nova-focus-line-top" aria-hidden="true" />
         <div class="nova-word-grid" aria-live="off">
           <div class="nova-word-before-cell">
+            {contextBefore && (
+              <span class="nova-rsvp-context nova-rsvp-context--before" aria-hidden="true">
+                {contextBefore}
+              </span>
+            )}
             {headingBadge && (
               <span class="nova-rsvp-cue nova-rsvp-heading-badge" aria-hidden="true">
                 {headingBadge}
@@ -116,8 +152,13 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
           <span class="nova-word-orp" style={wordStyle}>
             {orpText}
           </span>
-          <span class="nova-word-after" style={wordStyle}>
-            {afterText}
+          <span class="nova-word-after">
+            <span style={wordStyle}>{afterText}</span>
+            {contextAfter && (
+              <span class="nova-rsvp-context nova-rsvp-context--after" aria-hidden="true">
+                {contextAfter}
+              </span>
+            )}
           </span>
         </div>
         <div class="nova-focus-line-bottom" aria-hidden="true" />

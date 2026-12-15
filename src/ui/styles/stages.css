@@ -111,6 +111,30 @@
   text-overflow: clip;
 }
 
+/* Paused RSVP: faint surrounding words fade in/out quickly around the current word */
+.nova-rsvp-context {
+  flex-shrink: 0;
+  white-space: pre;
+  color: var(--nova-text);
+  font-weight: 400;
+  font-style: normal;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  pointer-events: none;
+}
+
+.nova-rsvp-context--before {
+  margin-right: 0.3em;
+}
+
+.nova-rsvp-context--after {
+  margin-left: 0.3em;
+}
+
+.nova-rsvp-stage.is-paused .nova-rsvp-context {
+  opacity: 0.3;
+}
+
 .nova-rsvp-cue {
   flex-shrink: 0;
   font-size: 0.48em;
@@ -1046,4 +1070,15 @@
 
 a.nova-jump-flash {
   border-radius: 3px;
+}
+
+/* Soften where paused context runs into the screen edges */
+.nova-rsvp-stage.is-paused .nova-word-before-cell {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22%);
+  mask-image: linear-gradient(to right, transparent, #000 22%);
+}
+
+.nova-rsvp-stage.is-paused .nova-word-after {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 22%);
+  mask-image: linear-gradient(to left, transparent, #000 22%);
 }
