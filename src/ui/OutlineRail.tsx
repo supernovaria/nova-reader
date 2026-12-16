@@ -152,7 +152,7 @@ export function OutlineRail(props: OutlineRailProps) {
               key={h.headingIndex}
               type="button"
               class={`nova-outline-tick ${levelClass}${isActive ? ' is-active' : ''}${isPast ? ' is-past' : ''}`}
-              onClick={() => engine.seekToToken(h.startToken)}
+              onClick={() => engine.navigate(h.startToken, 'outline')}
               aria-label={`Jump to ${h.title}`}
               title={h.title}
             />
@@ -189,7 +189,7 @@ export function OutlineRail(props: OutlineRailProps) {
                   type="button"
                   class={`nova-outline-item${isActive ? ' is-active' : ''}${isPast ? ' is-past' : ''}`}
                   style={{ paddingLeft: `${indentPx}px` }}
-                  onClick={() => engine.seekToToken(h.startToken)}
+                  onClick={() => engine.navigate(h.startToken, 'outline')}
                 >
                   <span class="nova-outline-item-title">{h.title}</span>
                   <span class="nova-outline-item-eta">

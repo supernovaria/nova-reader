@@ -1,5 +1,9 @@
+import type { ActionId } from '../shared/actions';
 import type { IReaderEngine, LineNav, ReaderMode } from '../shared/types';
-import { updateSettings } from '../storage/settings-store';
+import { keymapSignal, updateSettings } from '../storage/settings-store';
+import { BACK_LABELS } from './feedback/back-labels';
+import { keyFlashSeq } from './feedback/key-flash';
+import { hintsVisible, KeyCaps, useKeyHintsHold, withKeys } from './feedback/key-hints';
 
 export interface ControlBarProps {
   engine: IReaderEngine;
@@ -8,11 +12,17 @@ export interface ControlBarProps {
   lineNav?: LineNav | null;
 }
 
-const MODE_OPTIONS: ReadonlyArray<{ id: ReaderMode; label: string; title: string }> = [
-  { id: 'rsvp', label: 'RSVP', title: 'Focus RSVP mode (1)' },
-  { id: 'guided', label: 'Guided', title: 'Guided Context speed-reader (2)' },
-  { id: 'split', label: 'Split', title: 'Split RSVP + live prose strip (3)' },
-  { id: 'prose', label: 'Reader', title: 'Self-paced reading with a line focus: click a line or use Up/Down (Shift for paragraphs). Play resumes the paced mode you used last (Guided by default). (4)' },
+const MODE_OPTIONS: ReadonlyArray<{ id: ReaderMode; action: ActionId; label: string; title: string }> = [
+  { id: 'rsvp', action: 'mode.rsvp', label: 'RSVP', title: 'RSVP: one word at a time' },
+  { id: 'guided', action: 'mode.guided', label: 'Guided', title: 'Guided: a paced cursor through the text' },
+  { id: 'split', action: 'mode.split', label: 'Split', title: 'Split: RSVP with the text beside it' },
+  {
+    id: 'prose',
+    action: 'mode.reader',
+    label: 'Reader',
+    title:
+      'Reader: self-paced, with a line focus (click a line or use the arrow keys). Play resumes the paced mode you used last',
+  },
 ];
 
 export function ControlBar(props: ControlBarProps) {
@@ -23,8 +33,18 @@ export function ControlBar(props: ControlBarProps) {
   const mode = engine.mode.value;
   const effectiveWpm = engine.effectiveWpm.value;
   const targetRampActive = engine.targetRampActive.value;
+  // Subscribe to keymap changes so titles and caps follow rebinding
+  void keymapSignal.value;
+
+  useKeyHintsHold();
+  const showHints = hintsVisible(settings.showKeyHints);
+  const modeFlash = keyFlashSeq(engine, 'mode');
+  const wpmFlash = keyFlashSeq(engine, 'wpm');
 
   const hasDoc = Boolean(doc && doc.tokens.length > 0);
+  const backStack = engine.backStack.value;
+  const topBack = backStack.length > 0 ? backStack[backStack.length - 1] : null;
+  const backLabel = topBack ? BACK_LABELS[topBack.reason] : 'Go back to where you were';
 
   const cycleChunkSize = () => {
     const next: 1 | 2 | 3 =
@@ -32,22 +52,28 @@ export function ControlBar(props: ControlBarProps) {
     updateSettings({ chunkSize: next });
   };
 
+  const paragraphBack: ActionId = mode === 'prose' ? 'reader.paragraphBack' : 'nav.paragraphBack';
+  const paragraphForward: ActionId = mode === 'prose' ? 'reader.paragraphForward' : 'nav.paragraphForward';
+
   return (
-    <footer class="nova-control-bar">
+    <footer class={`nova-control-bar${showHints ? ' is-hints' : ''}`}>
       <div class="nova-bar-left">
         <div class="nova-mode-switcher" role="group" aria-label="Reading mode">
           {MODE_OPTIONS.map((opt) => {
             const active = mode === opt.id;
+            const flashed = active && modeFlash !== null;
             return (
               <button
-                key={opt.id}
+                // A new key remounts the active pill so its one-shot flash restarts
+                key={flashed ? `${opt.id}-${modeFlash}` : opt.id}
                 type="button"
-                class={`nova-mode-btn${active ? ' is-active' : ''}`}
+                class={`nova-mode-btn nova-hintable${active ? ' is-active' : ''}${flashed ? ' is-key-flash' : ''}`}
                 aria-pressed={active}
-                title={opt.title}
+                title={withKeys(opt.title, opt.action)}
                 onClick={() => engine.setMode(opt.id)}
               >
                 {opt.label}
+                <KeyCaps id={opt.action} max={1} />
               </button>
             );
           })}
@@ -61,9 +87,10 @@ export function ControlBar(props: ControlBarProps) {
             onClick={() => props.lineNav?.goBack()}
             disabled={!props.lineNav?.canGoBack}
             tabIndex={props.lineNav?.canGoBack ? 0 : -1}
-            title="Go back to where you followed the link (Backspace)"
+            title={withKeys(backLabel, 'nav.goBack')}
+            aria-label={backLabel}
           >
-            {'\u21A9'} Go back
+            {'↩'} Go back
           </button>
           <button
             type="button"
@@ -71,9 +98,9 @@ export function ControlBar(props: ControlBarProps) {
             onClick={() => props.lineNav?.jump()}
             disabled={!props.lineNav?.dir}
             tabIndex={props.lineNav?.dir ? 0 : -1}
-            title="Back to your line (')"
+            title={withKeys('Back to your line', 'reader.jumpToLine')}
           >
-            {props.lineNav?.dir === 'below' ? '\u2193' : '\u2191'} Your line
+            {props.lineNav?.dir === 'below' ? '↓' : '↑'} Your line
           </button>
         </div>
       </div>
@@ -81,52 +108,59 @@ export function ControlBar(props: ControlBarProps) {
       <div class="nova-transport" role="group" aria-label="Playback transport">
         <button
           type="button"
-          class="nova-ctrl-btn"
+          class="nova-ctrl-btn nova-hintable"
           disabled={!hasDoc}
           onClick={() => engine.stepParagraph(-1)}
           aria-label="Previous paragraph"
-          title="Previous paragraph (Up)"
+          title={withKeys('Previous paragraph', paragraphBack)}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M19 20 9 12l10-8v16Z" />
             <path d="M5 19V5" />
           </svg>
+          <KeyCaps id={paragraphBack} max={1} />
         </button>
 
         <button
           type="button"
-          class="nova-ctrl-btn"
+          class="nova-ctrl-btn nova-hintable"
           disabled={!hasDoc}
           onClick={() => engine.stepWord(-1)}
           aria-label="Previous word"
-          title="Previous word (Left)"
+          title={withKeys('Previous word', 'nav.wordBack')}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6" />
           </svg>
+          <KeyCaps id="nav.wordBack" max={1} />
         </button>
 
         <button
           type="button"
-          class="nova-ctrl-btn"
+          class="nova-ctrl-btn nova-hintable"
           disabled={!hasDoc}
           onClick={() => engine.rewindSentence()}
           aria-label="Rewind sentence"
-          title="Rewind sentence (R)"
+          title={withKeys('Rewind sentence', 'nav.rewindSentence')}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
             <path d="M3 3v5h5" />
           </svg>
+          <KeyCaps id="nav.rewindSentence" max={1} />
         </button>
 
         <button
           type="button"
-          class={`nova-play-btn${playing ? ' is-playing' : ''}`}
+          class={`nova-play-btn nova-hintable${playing ? ' is-playing' : ''}`}
           disabled={!hasDoc}
           onClick={() => engine.togglePause()}
           aria-label={playing ? 'Pause' : 'Play'}
-          title={playing ? 'Pause (Space; . pauses in place)' : 'Play (Space or .)'}
+          title={
+            playing
+              ? withKeys('Pause', 'playback.toggle', 'playback.toggleInPlace')
+              : withKeys('Play', 'playback.toggle', 'playback.toggleInPlace')
+          }
         >
           {playing ? (
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -138,33 +172,36 @@ export function ControlBar(props: ControlBarProps) {
               <path d="M7 4.5v15l12-7.5-12-7.5Z" />
             </svg>
           )}
+          <KeyCaps id="playback.toggle" max={1} />
         </button>
 
         <button
           type="button"
-          class="nova-ctrl-btn"
+          class="nova-ctrl-btn nova-hintable"
           disabled={!hasDoc}
           onClick={() => engine.stepWord(1)}
           aria-label="Next word"
-          title="Next word (Right)"
+          title={withKeys('Next word', 'nav.wordForward')}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m9 18 6-6-6-6" />
           </svg>
+          <KeyCaps id="nav.wordForward" max={1} />
         </button>
 
         <button
           type="button"
-          class="nova-ctrl-btn"
+          class="nova-ctrl-btn nova-hintable"
           disabled={!hasDoc}
           onClick={() => engine.stepParagraph(1)}
           aria-label="Next paragraph"
-          title="Next paragraph (Down)"
+          title={withKeys('Next paragraph', paragraphForward)}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m5 4 10 8-10 8V4Z" />
             <path d="M19 5v14" />
           </svg>
+          <KeyCaps id={paragraphForward} max={1} />
         </button>
       </div>
 
@@ -172,18 +209,22 @@ export function ControlBar(props: ControlBarProps) {
         <div class="nova-speed-stepper" role="group" aria-label="Reading speed">
           <button
             type="button"
-            class="nova-ctrl-btn nova-step-btn"
+            class="nova-ctrl-btn nova-step-btn nova-hintable"
             onClick={() => engine.adjustSpeed(-settings.wpmStep)}
             aria-label="Decrease speed"
-            title={`Slower -${settings.wpmStep} WPM (S or ,)`}
+            title={withKeys(`Slower, −${settings.wpmStep} WPM`, 'speed.slower')}
           >
             −
+            <KeyCaps id="speed.slower" />
           </button>
           <span
-            class={`nova-wpm-readout${targetRampActive && settings.targetWpm > 0 ? ' is-ramping' : ''}`}
+            key={wpmFlash !== null ? `wpm-${wpmFlash}` : 'wpm'}
+            class={`nova-wpm-readout${targetRampActive && settings.targetWpm > 0 ? ' is-ramping' : ''}${
+              wpmFlash !== null ? ' is-key-flash' : ''
+            }`}
             title={
               targetRampActive && settings.targetWpm > 0
-                ? `Ramping toward ${settings.targetWpm} WPM`
+                ? withKeys(`Ramping toward ${settings.targetWpm} WPM`, 'speed.toggleRamp')
                 : 'Words per minute'
             }
           >
@@ -192,12 +233,13 @@ export function ControlBar(props: ControlBarProps) {
           </span>
           <button
             type="button"
-            class="nova-ctrl-btn nova-step-btn"
+            class="nova-ctrl-btn nova-step-btn nova-hintable"
             onClick={() => engine.adjustSpeed(settings.wpmStep)}
             aria-label="Increase speed"
-            title={`Faster +${settings.wpmStep} WPM (D or /)`}
+            title={withKeys(`Faster, +${settings.wpmStep} WPM`, 'speed.faster')}
           >
             +
+            <KeyCaps id="speed.faster" />
           </button>
         </div>
 
@@ -206,29 +248,30 @@ export function ControlBar(props: ControlBarProps) {
           class={`nova-pill-btn${settings.chunkSize > 1 ? ' is-active' : ''}`}
           onClick={cycleChunkSize}
           aria-label={`Phrase chunk size: ${settings.chunkSize} word${settings.chunkSize > 1 ? 's' : ''}`}
-          title="Cycle words per tick (1w / 2w / 3w)"
+          title="Words per step: 1, 2 or 3"
         >
           {settings.chunkSize}w
         </button>
 
         <button
           type="button"
-          class={`nova-pill-btn${settings.skipCitations ? ' is-active' : ''}`}
+          class={`nova-pill-btn nova-hintable${settings.skipCitations ? ' is-active' : ''}`}
           aria-pressed={settings.skipCitations}
           onClick={() => engine.toggleSkipCitations()}
-          aria-label="Toggle skip citations"
-          title="Skip academic citations (C)"
+          aria-label="Hide citations"
+          title={withKeys('Hide citations', 'toggle.citations')}
         >
           [1]
+          <KeyCaps id="toggle.citations" max={1} />
         </button>
 
         <button
           type="button"
-          class={`nova-pill-btn${settings.ttsEnabled ? ' is-active' : ''}`}
+          class={`nova-pill-btn nova-hintable${settings.ttsEnabled ? ' is-active' : ''}`}
           aria-pressed={settings.ttsEnabled}
           onClick={() => engine.toggleTts()}
-          aria-label="Toggle read aloud TTS audio"
-          title="Dual-Channel TTS Audio (V)"
+          aria-label="Read aloud"
+          title={withKeys('Read aloud', 'toggle.tts')}
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
@@ -241,6 +284,7 @@ export function ControlBar(props: ControlBarProps) {
               <path d="m22 9-6 6M16 9l6 6" />
             )}
           </svg>
+          <KeyCaps id="toggle.tts" max={1} />
         </button>
       </div>
     </footer>
