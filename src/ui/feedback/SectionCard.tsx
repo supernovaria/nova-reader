@@ -67,7 +67,7 @@ export function SectionCard(props: SectionCardProps) {
             >
               <span class="nova-section-title">{s.title}</span>
               <span class="nova-section-meta">
-                {s.words.toLocaleString()} {UNIT[s.kind]} · {readingMinutes(engine, s)} min
+                {s.words.toLocaleString()} {s.words === 1 ? 'word' : UNIT[s.kind]} · {readingMinutes(engine, s)} min
               </span>
             </button>
           ))}

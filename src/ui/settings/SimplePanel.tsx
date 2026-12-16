@@ -148,16 +148,16 @@ export function SimplePanel(props: SimplePanelProps) {
             onChange={(v) => onChange({ defaultMode: v as ReaderMode })}
           />
         </div>
+        <div class="nova-simple-inline">
+          <span>Dim asides</span>
+          <Switch checked={s.dimAsides} label="Dim asides" onChange={(v) => onChange({ dimAsides: v })} />
+        </div>
       </div>
 
       <div class="nova-simple-block">
         <div class="nova-simple-inline">
           <span>Hide citations</span>
           <Switch checked={s.skipCitations} label="Hide citations" onChange={(v) => onChange({ skipCitations: v })} />
-        </div>
-        <div class="nova-simple-inline">
-          <span>Dim asides</span>
-          <Switch checked={s.dimAsides} label="Dim asides" onChange={(v) => onChange({ dimAsides: v })} />
         </div>
         <div class="nova-simple-inline">
           <span>Hide references, appendix, comments</span>

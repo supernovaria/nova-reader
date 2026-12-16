@@ -82,8 +82,7 @@ describe('back-matter sections', () => {
     expect(secs.map((s) => [s.kind, s.title])).toEqual([
       ['appendix', 'Acknowledgements'],
       ['references', 'References'],
-      ['appendix', 'Appendix A Proofs'],
-      ['appendix', 'B Setup details'],
+      ['appendix', 'Appendices (A–B)'],
       ['comments', '12 Comments'],
     ]);
     const appA = secs[2];
@@ -108,7 +107,7 @@ describe('back-matter sections', () => {
     ].join('\n\n');
     const doc = makeDoc(md);
     const secs = findBackSections(doc);
-    expect(secs.map((s) => s.title)).toEqual(['6 Acknowledgements', 'References', 'Appendix A Results by task type', 'Appendix H Prompt Templates']);
+    expect(secs.map((s) => s.title)).toEqual(['6 Acknowledgements', 'References', 'Appendices (A–H)']);
     expect(secs[0].startToken / doc.tokens.length).toBeLessThan(0.33);
     expect(findBackMatterStart(doc)).toBe(secs[0].startToken);
   });
@@ -178,7 +177,7 @@ describe('engine v3', () => {
     await engine.loadDocument(makeDoc(), 0);
     engine.setMode('guided');
     const hidden = engine.hiddenSections.value;
-    expect(hidden.length).toBe(5);
+    expect(hidden.length).toBe(4);
     for (let i = 0; i < 400; i++) {
       engine.stepWord(1);
       const idx = engine.currentIndex.value;
@@ -202,7 +201,7 @@ describe('engine v3', () => {
 
   it('seeking into a collapsed section opens it', async () => {
     await engine.loadDocument(makeDoc(), 0);
-    const appA = engine.backSections.value.find((s) => s.title.startsWith('Appendix A'))!;
+    const appA = engine.backSections.value.find((s) => s.title.startsWith('Appendices'))!;
     engine.seekToToken(appA.startToken + 3);
     expect(engine.currentIndex.value).toBe(appA.startToken + 3);
     expect(engine.hiddenSections.value.some((s) => s.id === appA.id)).toBe(false);
@@ -234,12 +233,12 @@ describe('engine v3', () => {
     engine.play();
     runToStop(engine);
     const first = engine.sectionPrompt.value!;
-    expect(first.sections.length).toBe(5);
+    expect(first.sections.length).toBe(4);
     const refs = first.sections.find((s) => s.kind === 'references')!;
     engine.playSection(refs.id);
     runToStop(engine);
     const again = engine.sectionPrompt.value!;
-    expect(again.sections.length).toBe(4);
+    expect(again.sections.length).toBe(3);
     expect(again.sections[again.selected].startToken).toBeGreaterThanOrEqual(refs.endToken);
     engine.dismissSectionPrompt();
     expect(engine.sectionPrompt.value).toBeNull();
@@ -265,14 +264,14 @@ describe('engine v3', () => {
       expect(engine.sectionPromptPending.value).toBe(true);
       engine.completionShown();
       expect(engine.sectionPromptPending.value).toBe(false);
-      expect(engine.sectionPrompt.value?.sections.length).toBe(5);
+      expect(engine.sectionPrompt.value?.sections.length).toBe(4);
       // Reading a collapsed section to its end offers the rest at once, without a second finish
       const seq = engine.completion.value!.seq;
       engine.playSection(engine.sectionPrompt.value!.sections[0].id);
       runToStop(engine);
       expect(engine.completion.value?.seq).toBe(seq);
       expect(engine.sectionPromptPending.value).toBe(false);
-      expect(engine.sectionPrompt.value?.sections.length).toBe(4);
+      expect(engine.sectionPrompt.value?.sections.length).toBe(3);
       vi.useRealTimers();
     });
   }
@@ -325,7 +324,7 @@ describe('engine v3', () => {
     const seq = engine.completion.value!.seq;
     expect(engine.sectionPromptPending.value).toBe(true);
     engine.completionShown();
-    expect(engine.sectionPrompt.value?.sections.length).toBe(5);
+    expect(engine.sectionPrompt.value?.sections.length).toBe(4);
     engine.dismissSectionPrompt();
     expect(engine.mode.value).toBe('prose');
     // Coming back to the marker: no second finish, no second chooser

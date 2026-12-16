@@ -115,7 +115,50 @@ export function findBackSections(doc: NovaDocument): DocSection[] {
       words: countWords(doc, h.startToken, end),
     });
   }
-  return sections;
+  return mergeAdjacentAppendices(sections);
+}
+
+/** "Appendix C Error bars" or "C Error bars" -> "C" */
+const APPENDIX_LETTER_RE = /^(?:[Aa]ppendix\s+)?([A-Z])(?:[.\s]|$)/
+
+/**
+ * Back-to-back appendix sections ("Appendices", "Appendix A", "Appendix B", ...) become one
+ * entry, so the end-of-text chooser and the collapsed stubs stay short. Acknowledgements
+ * and similar only merge when they directly follow another appendix section.
+ */
+function mergeAdjacentAppendices(sections: DocSection[]): DocSection[] {
+  const out: DocSection[] = [];
+  let run: DocSection[] = [];
+  const flush = () => {
+    if (run.length === 1) out.push(run[0]);
+    else if (run.length > 1) {
+      const letters = run
+        .map((s) => APPENDIX_LETTER_RE.exec(s.title)?.[1])
+        .filter((l): l is string => !!l);
+      const range = letters.length >= 2 ? ` (${letters[0]}–${letters[letters.length - 1]})` : '';
+      out.push({
+        id: run[0].id,
+        kind: 'appendix',
+        title: range ? `Appendices${range}` : `${run[0].title} and ${run.length - 1} more`,
+        startToken: run[0].startToken,
+        endToken: run[run.length - 1].endToken,
+        words: run.reduce((n, s) => n + s.words, 0),
+      });
+    }
+    run = [];
+  };
+  for (const sec of sections) {
+    const prev = run[run.length - 1];
+    if (sec.kind === 'appendix' && (!prev || prev.endToken === sec.startToken)) {
+      run.push(sec);
+      continue;
+    }
+    flush();
+    if (sec.kind === 'appendix') run.push(sec);
+    else out.push(sec);
+  }
+  flush();
+  return out;
 }
 
 export function sectionAt(sections: readonly DocSection[], index: number): DocSection | null {
