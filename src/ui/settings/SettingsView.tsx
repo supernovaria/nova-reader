@@ -63,8 +63,14 @@ export function SettingsView(props: SettingsViewProps) {
   const shownSettings = groups.reduce((n, g) => n + g.items.length, 0);
   const closed = new Set(props.closedGroups);
 
-  const scrollToGroup = (id: string) => {
-    if (closed.has(id)) props.onClosedGroupsChange(props.closedGroups.filter((g) => g !== id));
+  const scrollToGroup = (id: string, collapseOthers = false) => {
+    if (collapseOthers) {
+      // Choosing a group from the sidebar shows that group alone; the rest fold away
+      const others = [...SETTING_GROUPS.map((g) => g.id), KEYBOARD_GROUP].filter((g) => g !== id);
+      props.onClosedGroupsChange(others);
+    } else if (closed.has(id)) {
+      props.onClosedGroupsChange(props.closedGroups.filter((g) => g !== id));
+    }
     setActiveNav(id);
     requestAnimationFrame(() => {
       const body = bodyRef.current;
@@ -138,7 +144,7 @@ export function SettingsView(props: SettingsViewProps) {
               type="button"
               class={activeNav === g.id ? 'is-active' : ''}
               disabled={g.items.length === 0}
-              onClick={() => scrollToGroup(g.id)}
+              onClick={() => scrollToGroup(g.id, !q)}
             >
               {g.label}
               <span>{q ? g.items.length : ''}</span>
@@ -148,7 +154,7 @@ export function SettingsView(props: SettingsViewProps) {
             type="button"
             class={activeNav === KEYBOARD_GROUP ? 'is-active' : ''}
             disabled={keyMatches === 0}
-            onClick={() => scrollToGroup(KEYBOARD_GROUP)}
+            onClick={() => scrollToGroup(KEYBOARD_GROUP, !q)}
           >
             Keyboard
             <span>{q ? keyMatches : ''}</span>

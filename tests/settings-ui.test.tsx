@@ -70,6 +70,24 @@ describe('All settings view', () => {
     container.remove();
   });
 
+  it('choosing a group in the sidebar shows it alone and folds the others', async () => {
+    render(<Harness />, container);
+    await flush();
+    const navButton = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>('.nova-allset-nav button')].find((b) => b.textContent?.startsWith(label))!;
+    const expanded = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('.nova-set-group-head')].filter((b) => b.getAttribute('aria-expanded') === 'true');
+    expect(expanded().length).toBeGreaterThan(1);
+    navButton('Reader').click();
+    await flush();
+    expect(expanded().map((b) => b.textContent)).toHaveLength(1);
+    expect(expanded()[0].textContent).toContain('Reader');
+    navButton('Keyboard').click();
+    await flush();
+    expect(expanded()).toHaveLength(1);
+    expect(expanded()[0].textContent).toContain('Keyboard');
+  });
+
   it('renders a row for every visible setting, straight from the descriptors', async () => {
     render(<Harness />, container);
     await flush();
