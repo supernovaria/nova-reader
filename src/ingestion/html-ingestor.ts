@@ -375,9 +375,11 @@ export function extractBlocksFromRoot(
     } else if (tag === 'a') {
       const explicitFnId = el.getAttribute('data-nova-footnote')?.trim();
       const linkInfo = resolveLink(el.getAttribute('href'));
-      if (linkInfo.linkUrl) nextLinkUrl = linkInfo.linkUrl;
       const fnId = explicitFnId || linkInfo.footnoteId;
+      // A footnote mark opens its note; as a link it would turn the word it hangs on
+      // into a link to the original page
       if (fnId) nextFootnoteId = fnId;
+      else if (linkInfo.linkUrl) nextLinkUrl = linkInfo.linkUrl;
     }
 
     const nextCtx: InlineContext = {
@@ -790,6 +792,51 @@ function protectInPageReferences(root: Element): void {
   }
 }
 
+/**
+ * arXiv / LaTeXML footnotes sit inline, right where they are referenced, with no link:
+ * `span.ltx_note.ltx_role_footnote > sup.ltx_note_mark + … .ltx_note_content`. Left
+ * alone, the note text is read as part of the sentence. Register each note and leave
+ * only a superscript marker linking to it, which the ordinary footnote path picks up.
+ * The marker is a class-less `#nova-note-N` link on purpose: Defuddle deletes by class
+ * and rewrites links that look like footnotes (`#fn…`, `#footnote…`) or carry data
+ * attributes it doesn't know.
+ */
+export function extractInlineNotes(root: Element, footnotes: Record<string, FootnoteDef>): void {
+  const doc = root.ownerDocument;
+  let n = 0;
+  for (const note of Array.from(root.querySelectorAll('span.ltx_note.ltx_role_footnote'))) {
+    const content = note.querySelector('.ltx_note_content');
+    if (!content) continue;
+    const label = note.querySelector('.ltx_note_mark')?.textContent?.trim() ?? '';
+    const body = content.cloneNode(true) as Element;
+    for (const el of Array.from(body.querySelectorAll('.ltx_note_mark, .ltx_tag_note, .ltx_note_type'))) {
+      el.remove();
+    }
+    const text = (body.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+
+    let id = `nova-note-${++n}`;
+    while (footnotes[id]) id = `nova-note-${++n}`;
+    footnotes[id] = { id, label: label || String(n), text };
+
+    const sup = doc.createElement('sup');
+    const a = doc.createElement('a');
+    a.setAttribute('href', `#${id}`);
+    a.setAttribute('data-nova-footnote', id);
+    a.textContent = label || String(n);
+    sup.appendChild(a);
+    note.replaceWith(sup);
+
+    // "environment¹." -> "environment.¹": the reader draws a mark that ends its word
+    const next = sup.nextSibling;
+    const punct = next?.nodeType === 3 ? /^[.,;:!?]+/.exec(next.textContent ?? '')?.[0] : undefined;
+    if (next && punct) {
+      next.textContent = (next.textContent ?? '').slice(punct.length);
+      sup.before(doc.createTextNode(punct));
+    }
+  }
+}
+
 interface AnchorTarget {
   id: string;
   kind: 'figure' | 'heading' | 'other';
@@ -932,6 +979,7 @@ export function ingestHtml(
 
   const mathTable: Record<string, string> = {};
   encodeMathForExtractors(rootEl, parsedDoc, mathTable);
+  extractInlineNotes(rootEl, footnotes);
   protectInPageReferences(rootEl);
   normalizeStyledEmphasis(rootEl, parsedDoc);
   const anchorTargets = collectAnchorTargets(rootEl, parsedDoc);

@@ -381,14 +381,16 @@ export class ReaderEngine implements IReaderEngine {
 
     this.activeMediaBlock.value = null;
 
-    // Reader mode is self-paced; starting playback hands over to Guided.
+    // Reader mode is self-paced; starting playback hands over to the paced mode used
+    // last (Guided unless another one was used since).
     if (this.mode.value === 'prose') {
       // Start from wherever the reader was most recently: scrolling sets a reading
       // position, while moving the focus line clears it.
       const rp = this.readingPosition.value;
       if (rp !== null) this.currentIndex.value = rp;
       this.readingPosition.value = null;
-      this.mode.value = 'guided';
+      const paced = this.settings.value.lastPacedMode;
+      this.mode.value = paced === 'rsvp' || paced === 'split' ? paced : 'guided';
     }
 
     if (this.currentIndex.value >= d.tokens.length) {
@@ -454,6 +456,13 @@ export class ReaderEngine implements IReaderEngine {
   }
 
   setMode(mode: ReaderMode): void {
+    // Remember the paced mode in use (also the one being left for Reader, which may
+    // have come from the default or a restored session rather than from here).
+    const previous = this.mode.value;
+    const paced = mode !== 'prose' ? mode : previous !== 'prose' ? previous : null;
+    if (paced && paced !== this.settings.value.lastPacedMode) {
+      updateSettings({ lastPacedMode: paced });
+    }
     this.mode.value = mode;
     if (mode === 'prose' && this.playing.value) {
       this.pause();

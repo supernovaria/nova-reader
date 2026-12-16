@@ -103,6 +103,17 @@ function isClauseEndText(display: string): boolean {
   return /[,;:]["'”’)\]]*$/.test(display);
 }
 
+/**
+ * Whether a bare superscript number after `before` reads as a reference mark rather
+ * than an exponent: after punctuation or a word, but not after a digit (10⁶), a single
+ * or two-letter symbol (x², m², cm²) or a unit (kHz²).
+ */
+export function supFollowsProse(before: string): boolean {
+  if (/[.,;:!?"”’)\]]$/.test(before)) return true;
+  const word = before.match(/\p{L}+$/u)?.[0] ?? '';
+  return word.length >= 3 && !SHORT_UNITS.has(word);
+}
+
 function summarizeMeta(metas: CharMeta[], start: number, end: number): CharMeta {
   const total = Math.max(1, end - start);
   let flags: TokenFlagMask = TokenFlag.None;
@@ -149,11 +160,9 @@ function extractAttachedSupStripped(
   const flushSup = () => {
     if (!supRun) return;
     const trimmed = supRun.trim();
-    const prevChar = stripped.length > 0 ? stripped[stripped.length - 1] : '';
     const isBracketed = /^\[.+\]$/.test(trimmed);
     const isNumericSup = SUP_CITATION_RE.test(trimmed);
-    const followsWordOrPunct = /[\p{L}\p{N}.,;:!?"”’)\]]/u.test(prevChar);
-    if (isNumericSup && (supHasFootnote || isBracketed || followsWordOrPunct)) {
+    if (isNumericSup && (supHasFootnote || isBracketed || supFollowsProse(stripped))) {
       sawValidSupCitation = true;
     } else {
       stripped += supRun;

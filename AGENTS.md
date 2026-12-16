@@ -66,8 +66,9 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
 - **Reader (`prose`):** self-paced. A *line focus* band (a line, not a sentence) moves only on
   click, ↑/↓ (Shift = paragraph), or `'`, and stays put while you scroll. A separate passive *reading position*
   follows scrolling and drives progress / ETA / section / session restore; the line shows as a red
-  tick on the progress bar and a "Your line" button when off screen. Play from Reader switches to
-  Guided starting at whichever position moved most recently.
+  tick on the progress bar and a "Your line" button when off screen. Play from Reader resumes the
+  paced mode used last (`lastPacedMode` setting; Guided until another one is used), starting at
+  whichever position moved most recently.
 
 ## Keyboard map (no modifiers unless noted)
 
@@ -87,6 +88,9 @@ handling a key).
   differently (it errors and falls back), so confirm extraction in a real browser.
 - arXiv citations (`#bib…` links) are unwrapped to plain text so our citation detector can collapse
   them; letting Defuddle keep them as links turns them into bare footnote numbers.
+- arXiv footnotes are inline `span.ltx_note.ltx_role_footnote` with no link. `extractInlineNotes`
+  registers them and leaves a class-less `<sup><a href="#nova-note-N">` (Defuddle rewrites
+  `#fn…`/`#footnote…` links and strips unknown data attributes).
 - In-page link targets are matched to blocks by heading/caption text (`doc.anchors`), because
   extractors strip ids. Prefer a figure's direct `:scope > figcaption` over sub-figure captions.
 

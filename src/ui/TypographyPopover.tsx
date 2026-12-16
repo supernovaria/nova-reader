@@ -280,6 +280,35 @@ export function TypographyPopover(props: TypographyPopoverProps) {
               />
             </label>
 
+            {settings.bionicMode && (
+              <div class="nova-sub-control">
+                <div class="nova-studio-row-head">
+                  <label class="nova-studio-sublabel" for="nova-bionic-strength">
+                    Bold Share of Each Word
+                  </label>
+                  <span class="nova-studio-value">{Math.round(settings.bionicStrength)}%</span>
+                </div>
+                <input
+                  id="nova-bionic-strength"
+                  type="range"
+                  class="nova-range-input"
+                  min={20}
+                  max={70}
+                  step={5}
+                  value={settings.bionicStrength}
+                  onInput={(e) =>
+                    updateSettings({
+                      bionicStrength: clamp(
+                        Number((e.currentTarget as HTMLInputElement).value),
+                        20,
+                        70,
+                      ),
+                    })
+                  }
+                />
+              </div>
+            )}
+
             <label class="nova-switch-row">
               <span>Spotlight Active Paragraph</span>
               <input

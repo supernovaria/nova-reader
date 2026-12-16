@@ -278,14 +278,15 @@ function buildWrapperElement(tok: Token, skipCitations: boolean): HTMLElement | 
   return root;
 }
 
-function splitBionicParts(text: string): { head: string; tail: string } | null {
+/** @param strength Share of the word set in bold, in percent */
+function splitBionicParts(text: string, strength: number): { head: string; tail: string } | null {
   if (!HAS_ALNUM_RE.test(text)) return null;
   const segments: Array<{ segment: string; index: number }> = [];
   for (const item of graphemeSegmenter.segment(text)) {
     segments.push({ segment: item.segment, index: item.index });
   }
   if (segments.length === 0) return null;
-  const boldCount = Math.ceil(segments.length * 0.4);
+  const boldCount = Math.ceil((segments.length * strength) / 100);
   const splitOffset = boldCount < segments.length ? segments[boldCount].index : text.length;
   return {
     head: text.slice(0, splitOffset),
@@ -400,6 +401,7 @@ function renderTokenBlockDom(
     { type: 'heading' | 'paragraph' | 'blockquote' | 'callout' | 'list-item' }
   >,
   bionicMode: boolean,
+  bionicStrength: number,
   skipCitations: boolean,
   citationMarker: CitationMarkerStyle,
   tokenAnchors: Array<TokenDomAnchor | null>,
@@ -562,8 +564,17 @@ function renderTokenBlockDom(
     }
 
     const sig = getWrapperSignature(tok, skipCitations);
+    const rawText = tok.raw;
+    const hasAttachedFootnote =
+      Boolean(tok.footnoteId) &&
+      tok.strippedDisplay !== null &&
+      rawText.length > tok.strippedDisplay.length &&
+      rawText.startsWith(tok.strippedDisplay);
 
-    if (sig !== activeSignature) {
+    if (hasAttachedFootnote) {
+      // Builds its own wrappers below (word, then the mark); a wrapper made here would
+      // be left behind as an empty, focusable footnote mark
+    } else if (sig !== activeSignature) {
       flushActiveText();
       // Place separating space outside wrappers so styling doesn't bleed into whitespace
       if (needsSpace) {
@@ -582,13 +593,6 @@ function renderTokenBlockDom(
     } else if (needsSpace) {
       appendTextToCurrent(' ', null);
     }
-
-    const rawText = tok.raw;
-    const hasAttachedFootnote =
-      Boolean(tok.footnoteId) &&
-      tok.strippedDisplay !== null &&
-      rawText.length > tok.strippedDisplay.length &&
-      rawText.startsWith(tok.strippedDisplay);
 
     if (hasAttachedFootnote && tok.strippedDisplay && tok.footnoteId) {
       flushActiveText();
@@ -621,7 +625,7 @@ function renderTokenBlockDom(
       let firstOffset = 0;
 
       const applyBionic = bionicMode && (tok.flags & TokenFlag.Code) === 0;
-      const bionicParts = applyBionic ? splitBionicParts(baseText) : null;
+      const bionicParts = applyBionic ? splitBionicParts(baseText, bionicStrength) : null;
       if (bionicParts && bionicParts.head.length > 0) {
         const b = document.createElement('b');
         b.className = 'nova-bionic';
@@ -674,7 +678,7 @@ function renderTokenBlockDom(
     }
 
     const applyBionic = bionicMode && (tok.flags & TokenFlag.Code) === 0;
-    const bionicParts = applyBionic ? splitBionicParts(rawText) : null;
+    const bionicParts = applyBionic ? splitBionicParts(rawText, bionicStrength) : null;
 
     if (bionicParts && bionicParts.head.length > 0) {
       flushActiveText();
@@ -723,6 +727,7 @@ interface TextBlockProps {
   >;
   isActiveBlock: boolean;
   bionicMode: boolean;
+  bionicStrength: number;
   skipCitations: boolean;
   citationMarker: CitationMarkerStyle;
   tokenAnchorsRef: { current: Array<TokenDomAnchor | null> };
@@ -735,6 +740,7 @@ function ProseTextBlock({
   block,
   isActiveBlock,
   bionicMode,
+  bionicStrength,
   skipCitations,
   citationMarker,
   tokenAnchorsRef,
@@ -751,13 +757,14 @@ function ProseTextBlock({
       doc,
       block,
       bionicMode,
+      bionicStrength,
       skipCitations,
       citationMarker,
       tokenAnchorsRef.current,
       textNodeMapRef.current,
     );
     onBlockBuilt();
-  }, [doc, block, bionicMode, skipCitations, citationMarker]);
+  }, [doc, block, bionicMode, bionicStrength, skipCitations, citationMarker]);
 
   const activeAttr = isActiveBlock ? 'true' : undefined;
 
@@ -1098,7 +1105,17 @@ export function ProseStage({
   // the reflow happens in THIS component's commit: measure the anchor line during
   // render (old layout), then restore its screen position in a layout effect.
   const reflowAnchorRef = useRef<{ token: number; y: number } | null>(null);
-  const typoSignature = `${settings.proseFontSize}|${settings.proseLineHeight}|${settings.fontFamily}|${settings.proseMeasureCh}|${settings.bionicMode}`;
+  // Everything that reflows the text, including what rebuilds the blocks (bionic, citations)
+  const typoSignature = [
+    settings.proseFontSize,
+    settings.proseLineHeight,
+    settings.fontFamily,
+    settings.proseMeasureCh,
+    settings.bionicMode,
+    settings.bionicMode ? settings.bionicStrength : 0,
+    settings.skipCitations,
+    settings.skipCitations ? settings.citationMarker : '',
+  ].join('|');
   const typoSigRef = useRef(typoSignature);
   useLayoutEffect(() => {
     const a = reflowAnchorRef.current;
@@ -1300,22 +1317,24 @@ export function ProseStage({
     scrollToActiveBand(true);
   }, [doc?.id, compactStrip]);
 
-  // Calm reading-band auto-scroll
+  // Calm reading-band auto-scroll: only while the text is being paced (or in the Split strip)
   useEffect(() => {
     if (!doc || autoScrollDetached) return;
-    if (playing || compactStrip || mode === 'guided') {
+    if (playing || compactStrip) {
       scrollToActiveBand(false);
     }
   }, [currentIndex, doc?.id, playing, compactStrip, mode, autoScrollDetached, domVersion]);
 
-  // Without auto-scroll (Reader mode, paused prose), jumps made elsewhere (outline,
-  // progress bar, palette, paragraph buttons) still need to bring the target into view.
-  // Moves made here (clicks, arrows) and plain scrolling never trigger this.
+  // Without auto-scroll (Reader mode, any paused prose incl. Guided), jumps made elsewhere
+  // (outline, progress bar, palette, paragraph keys) still need to bring the target into
+  // view when it is off screen. Moves made here (clicks, line arrows) and plain scrolling
+  // never trigger this.
   useEffect(() => {
     const selfTarget = selfSeekTargetRef.current;
     selfSeekTargetRef.current = null;
-    if (!doc || playing || compactStrip || mode === 'guided') return;
-    if (selfTarget !== null && Math.abs(selfTarget - currentIndex) <= 3) return;
+    if (!doc || playing || compactStrip) return;
+    // selfTarget is the index the engine actually landed on (it skips hidden citations)
+    if (selfTarget === currentIndex) return;
     const scroller = scrollerRef.current;
     const range = buildRangeFromTokens(tokenAnchorsRef.current, currentIndex, currentIndex);
     let r: DOMRect | undefined = range
@@ -1332,8 +1351,10 @@ export function ProseStage({
     const sRect = scroller.getBoundingClientRect();
     const margin = sRect.height * 0.1;
     if (r.top >= sRect.top + margin && r.bottom <= sRect.bottom - margin) return;
+    // Guided lands where its reading band is, so pressing Play doesn't shift the page again
+    const offset = sRect.height * (mode === 'guided' ? 0.42 : 0.3);
     scroller.scrollTo({
-      top: Math.max(0, scroller.scrollTop + (r.top - sRect.top) - sRect.height * 0.3),
+      top: Math.max(0, scroller.scrollTop + (r.top - sRect.top) - offset),
       behavior: 'smooth',
     });
   }, [currentIndex]);
@@ -1429,8 +1450,8 @@ export function ProseStage({
      */
     const moveFocusTo = (scroller: HTMLElement, target: number | null): boolean => {
       if (target === null) return false;
-      selfSeekTargetRef.current = target;
       engine.seekToToken(target);
+      selfSeekTargetRef.current = engine.currentIndex.value;
       const r = firstRectOf(engine.currentIndex.value);
       if (!r) return true;
       const sRect = scroller.getBoundingClientRect();
@@ -1926,8 +1947,10 @@ export function ProseStage({
 
     const tokenIdx = lookupTokenInEntries(entries, caret.offset);
     if (tokenIdx !== null) {
-      selfSeekTargetRef.current = tokenIdx;
+      // A click on a visible word never scrolls: remember where the engine landed
+      // (past a hidden citation run this is not the clicked token).
       engine.seekToToken(tokenIdx);
+      selfSeekTargetRef.current = engine.currentIndex.value;
     }
   };
 
@@ -2300,6 +2323,7 @@ export function ProseStage({
                   block={block}
                   isActiveBlock={isActiveBlock}
                   bionicMode={settings.bionicMode}
+                  bionicStrength={settings.bionicStrength}
                   skipCitations={settings.skipCitations}
                   citationMarker={settings.citationMarker}
                   tokenAnchorsRef={tokenAnchorsRef}

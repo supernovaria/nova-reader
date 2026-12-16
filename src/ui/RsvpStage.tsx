@@ -7,7 +7,8 @@ export interface RsvpStageProps extends StageProps {
   compact?: boolean;
 }
 
-function getTokenTextStyle(token: Token | null): JSX.CSSProperties {
+/** @param dim Fade words inside parentheses; off for the pivot letter, which stays full colour */
+function getTokenTextStyle(token: Token | null, dim = true): JSX.CSSProperties {
   if (!token) return {};
 
   const style: JSX.CSSProperties = {};
@@ -38,7 +39,7 @@ function getTokenTextStyle(token: Token | null): JSX.CSSProperties {
     style.textDecorationColor = 'var(--nova-text-faint)';
   }
 
-  if (parenDepth > 0) {
+  if (dim && parenDepth > 0) {
     style.opacity = parenDepth === 1 ? 0.72 : parenDepth === 2 ? 0.58 : 0.5;
   }
 
@@ -82,6 +83,7 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
       : null;
   const continuationCue = primaryToken?.continuation ?? null;
   const wordStyle = getTokenTextStyle(primaryToken);
+  const orpStyle = getTokenTextStyle(primaryToken, false);
 
   // Paused: a few faint words either side of the current word, from the same block
   const paused = !engine.playing.value;
@@ -135,27 +137,29 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
         <div class="nova-focus-line-top" aria-hidden="true" />
         <div class="nova-word-grid" aria-live="off">
           <div class="nova-word-before-cell">
-            {contextBefore && (
-              <span class="nova-rsvp-context nova-rsvp-context--before" aria-hidden="true">
+            {/* Keyed, and null when absent: an unkeyed '' child let Preact reuse the previous
+                word's node as the context span, which then faded out showing the old word. */}
+            {contextBefore ? (
+              <span key="context" class="nova-rsvp-context nova-rsvp-context--before" aria-hidden="true">
                 {contextBefore}
               </span>
-            )}
-            {headingBadge && (
-              <span class="nova-rsvp-cue nova-rsvp-heading-badge" aria-hidden="true">
+            ) : null}
+            {headingBadge ? (
+              <span key="heading" class="nova-rsvp-cue nova-rsvp-heading-badge" aria-hidden="true">
                 {headingBadge}
               </span>
-            )}
-            {parenCues && (
-              <span class="nova-rsvp-cue nova-rsvp-paren-cue" aria-hidden="true">
+            ) : null}
+            {parenCues ? (
+              <span key="paren" class="nova-rsvp-cue nova-rsvp-paren-cue" aria-hidden="true">
                 {parenCues}
               </span>
-            )}
-            {continuationCue && (
-              <span class="nova-rsvp-cue nova-rsvp-cont-cue" aria-hidden="true">
+            ) : null}
+            {continuationCue ? (
+              <span key="cont" class="nova-rsvp-cue nova-rsvp-cont-cue" aria-hidden="true">
                 {continuationCue}
               </span>
-            )}
-            <span class="nova-word-before" style={wordStyle}>
+            ) : null}
+            <span key="word" class="nova-word-before" style={wordStyle}>
               {mathParts ? mathParts.prefix : beforeText}
             </span>
           </div>
@@ -166,17 +170,19 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
               dangerouslySetInnerHTML={{ __html: mathParts.mathMl }}
             />
           ) : (
-            <span class="nova-word-orp" style={wordStyle}>
+            <span class="nova-word-orp" style={orpStyle}>
               {orpText}
             </span>
           )}
           <span class="nova-word-after">
-            <span style={wordStyle}>{mathParts ? mathParts.suffix : afterText}</span>
-            {contextAfter && (
-              <span class="nova-rsvp-context nova-rsvp-context--after" aria-hidden="true">
+            <span key="word" style={wordStyle}>
+              {mathParts ? mathParts.suffix : afterText}
+            </span>
+            {contextAfter ? (
+              <span key="context" class="nova-rsvp-context nova-rsvp-context--after" aria-hidden="true">
                 {contextAfter}
               </span>
-            )}
+            ) : null}
           </span>
         </div>
         <div class="nova-focus-line-bottom" aria-hidden="true" />

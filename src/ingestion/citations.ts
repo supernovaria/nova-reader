@@ -1,6 +1,6 @@
 import { AUTHOR_PARTICLES, NON_AUTHOR_WORDS } from '../shared/constants';
 import { TokenFlag, type Token } from '../shared/types';
-import { computeOrp } from './tokenizer';
+import { computeOrp, supFollowsProse } from './tokenizer';
 
 const SIGNAL_PREFIX_RE =
   /^(?:(?:for\s+(?:a\s+)?(?:review|overview|example|discussion|instance|details|more),?\s*)?(?:see\s+also|see|cf\.|e\.g\.?,?|i\.e\.?,?|compare|following|adapted\s+from|cited\s+in|reviewed\s+in|discussed\s+in|as\s+in|esp\.|notably|inter\s+alia|but\s+see|contra|after)\s+)+/i;
@@ -11,7 +11,28 @@ const YEAR_PART_RE =
 const SUP_CITATION_RE =
   /^(?:\[(?:\d{1,4}(?:\s*[-–—,;/]\s*\d{1,4})*|[A-Za-z][A-Za-z+]{1,18}(?:(?:19|20)\d{2}|\d{2})[a-z]?)\]|\d{1,3}(?:\s*[-–—,]\s*\d{1,3})+|\d{1,3})[.,;:!?]*$/;
 
-const MATH_OP_TAIL_RE = /[=+\-*/×÷^<>]$/;
+const MATH_OP_TAIL_RE = /[=+\-*/×÷^<>∈≤≥≈]$/;
+
+/**
+ * Numbered references ([1], [1, 2], [1–4]) count up from 1. A zero, a repeat or a
+ * backwards range ([0, 1], [64, 64]) is an interval, a shape or an index instead.
+ */
+function isReferenceNumberList(inner: string): boolean {
+  if (!/^\d{1,4}(?:\s*[-–—,;]\s*\d{1,4})*$/.test(inner)) return false;
+  const numbers = inner.split(/[^\d]+/).map(Number);
+  if (numbers.includes(0) || new Set(numbers).size !== numbers.length) return false;
+  const ranges = inner.match(/\d+\s*[-–—]\s*\d+/g) ?? [];
+  return ranges.every((range) => {
+    const [from, to] = range.split(/[^\d]+/).map(Number);
+    return from < to;
+  });
+}
+
+/** `word[12]` is a reference; `x[3]`, `arr2[1]`, `myList[2]` are indexing */
+function isPlainWord(prefix: string): boolean {
+  const core = prefix.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '');
+  return /^\p{L}[\p{L}'’-]+$/u.test(core) && !/\p{Ll}\p{Lu}/u.test(core);
+}
 
 function isAuthorList(str: string): boolean {
   const trimmed = str.replace(/,\s*$/, '').trim();
@@ -44,7 +65,7 @@ function isAuthorList(str: string): boolean {
   return hasCapAuthor;
 }
 
-function isAuthorYearSegment(seg: string): boolean {
+function isAuthorYearSegment(seg: string, inList: boolean): boolean {
   const s = seg.trim().replace(SIGNAL_PREFIX_RE, '').trim();
   if (!s) return false;
   const m = s.match(
@@ -54,20 +75,10 @@ function isAuthorYearSegment(seg: string): boolean {
   const authorPart = m[1].trim();
   const yearPart = m[2].trim();
   if (!YEAR_PART_RE.test(yearPart)) return false;
-  return isAuthorList(authorPart);
-}
-
-function isMlaAuthorPageSegment(seg: string): boolean {
-  const s = seg.trim().replace(SIGNAL_PREFIX_RE, '').trim();
-  if (!s) return false;
-  const m = s.match(/^(.*?)\s+(\d{1,4}(?:\s*[-–—]\s*\d{1,4})?)$/);
-  if (!m) return false;
-  const authorPart = m[1].trim();
-  const pageNum = parseInt(m[2], 10);
-  if (pageNum >= 1500 && pageNum <= 2099) return false;
-  const firstBare = authorPart.split(/\s+/)[0].replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-  if (NON_AUTHOR_WORDS.has(firstBare)) return false;
-  return isAuthorList(authorPart);
+  if (!isAuthorList(authorPart)) return false;
+  // A bare "Name 2020" could as well be (Windows 2000) or (New York 2020): it needs a
+  // comma before the year, an "et al." / "and", or company (other segments in the span).
+  return inList || /,\s*$/.test(s.slice(0, s.length - yearPart.length)) || /\b(?:et\s+al|and)\b|&/i.test(authorPart);
 }
 
 function isPrevTokenAuthor(prevToken: string | null): boolean {
@@ -81,13 +92,18 @@ function isPrevTokenAuthor(prevToken: string | null): boolean {
   return true;
 }
 
-function isCitationSpan(openChar: '(' | '[', innerText: string, prevToken: string | null): boolean {
+function isCitationSpan(
+  openChar: '(' | '[',
+  innerText: string,
+  prevToken: string | null,
+  mathContext: boolean,
+): boolean {
   const inner = innerText.trim();
   if (!inner || inner.length > 260) return false;
 
   if (openChar === '[') {
     // IEEE / Vancouver / Wikipedia numeric: [1], [1, 2], [1–4]
-    if (/^\d{1,4}(?:\s*[-–—,;/]\s*\d{1,4})*$/.test(inner)) return true;
+    if (/^\d/.test(inner)) return !mathContext && isReferenceNumberList(inner);
     // BibTeX / alpha keys: [Chr24], [VSP+17, BMR+20]
     if (
       /^[A-Za-z][A-Za-z+]{1,18}(?:(?:19|20)\d{2}|\d{2})[a-z]?(?:\s*[,;]\s*[A-Za-z][A-Za-z+]{1,18}(?:(?:19|20)\d{2}|\d{2})[a-z]?)*$/.test(
@@ -98,21 +114,17 @@ function isCitationSpan(openChar: '(' | '[', innerText: string, prevToken: strin
     }
     // Author-year inside brackets: [Christiano, 2024; Wu et al., 2021]
     const segs = inner.split(/\s*;\s*/).filter(Boolean);
-    if (segs.length > 0 && segs.every((seg) => isAuthorYearSegment(seg))) return true;
-    return false;
+    return segs.length > 0 && segs.every((seg) => isAuthorYearSegment(seg, segs.length > 1));
   }
 
-  // openChar === '('
-  // Multi-number / range parenthetical numeric (Vancouver): (1, 2), (1–4)
-  if (/^\d{1,3}(?:\s*[-–—,]\s*\d{1,3})+$/.test(inner)) return true;
+  // openChar === '('. Bare numbers in parentheses, (1, 2) or (3-5), are left alone:
+  // they are far more often tuples, intervals or equation numbers than references.
   // Narrative year-only citation after an author: Author (2024), Wu et al. (2021)
   if (YEAR_PART_RE.test(inner) && isPrevTokenAuthor(prevToken)) return true;
-  // Author-year or MLA author-page (single or semicolon-separated)
+  // Author-year (single or semicolon-separated). MLA author-page, (Smith 42), is left
+  // alone too: it reads the same as (Claude 3) or (Windows 11).
   const segs = inner.split(/\s*;\s*/).filter(Boolean);
-  if (segs.length > 0 && segs.every((seg) => isAuthorYearSegment(seg) || isMlaAuthorPageSegment(seg))) {
-    return true;
-  }
-  return false;
+  return segs.length > 0 && segs.every((seg) => isAuthorYearSegment(seg, segs.length > 1));
 }
 
 function joinSpanTokens(tokens: Token[], start: number, end: number): string {
@@ -151,9 +163,12 @@ export function markCitations(tokens: Token[]): void {
     if ((tok.flags & TokenFlag.Sup) !== 0 && (tok.flags & TokenFlag.InspectableMedia) === 0) {
       const trimmed = tok.display.trim();
       const prevDisplay = k > 0 && tokens[k - 1].blockId === tok.blockId ? tokens[k - 1].display : '';
+      // A bare number is an exponent after a digit, a symbol or a unit (10 ⁶, m ²)
+      const looksLikeReference =
+        trimmed.startsWith('[') || prevDisplay === '' || supFollowsProse(prevDisplay);
       if (
         (tok.footnoteId !== null && trimmed.length <= 16) ||
-        (SUP_CITATION_RE.test(trimmed) && !MATH_OP_TAIL_RE.test(prevDisplay))
+        (SUP_CITATION_RE.test(trimmed) && !MATH_OP_TAIL_RE.test(prevDisplay) && looksLikeReference)
       ) {
         tok.flags |= TokenFlag.Citation;
       }
@@ -182,8 +197,12 @@ export function markCitations(tokens: Token[]): void {
     const closeChar = openChar === '(' ? ')' : ']';
     const hasWordPrefix = /[\p{L}\p{N}]/u.test(prefix);
 
-    // Attached '(' to a word (e.g. fn(1)) is not a citation; allow leading quote like "(Smith 42)"
-    if (hasWordPrefix && openChar !== '[') {
+    // Attached '(' to a word (e.g. fn(1)) is not a citation, nor is an index on an
+    // identifier (x[3], arr2[0]) or anything inside code
+    if (
+      hasWordPrefix &&
+      (openChar !== '[' || !isPlainWord(prefix) || (tokI.flags & (TokenFlag.Code | TokenFlag.Math)) !== 0)
+    ) {
       i++;
       continue;
     }
@@ -229,13 +248,15 @@ export function markCitations(tokens: Token[]): void {
       inner = parts.join(' ').replace(/\s*([\u2013\u2014])\s*/g, '$1');
     }
 
-    const prevTok = hasWordPrefix
-      ? prefix
-      : i > 0 && tokens[i - 1].blockId === tokI.blockId
-        ? tokens[i - 1].display
-        : null;
+    const before = i > 0 && tokens[i - 1].blockId === tokI.blockId ? tokens[i - 1] : null;
+    const prevTok = hasWordPrefix ? prefix : before ? before.display : null;
+    // Right after a formula, code or an operator ("x ∈ [1, 5]", "= [2, 3]") it is maths
+    const mathContext =
+      !hasWordPrefix &&
+      before !== null &&
+      ((before.flags & (TokenFlag.Math | TokenFlag.Code)) !== 0 || MATH_OP_TAIL_RE.test(before.display));
 
-    if (isCitationSpan(openChar, inner, prevTok)) {
+    if (isCitationSpan(openChar, inner, prevTok, mathContext)) {
       const isAttachedToWord = prefix.length > 0 && (hasWordPrefix || openChar === '[');
       if (isAttachedToWord) {
         const lastRaw = tokens[closeTokIdx].strippedDisplay ?? tokens[closeTokIdx].display;

@@ -10,6 +10,8 @@ import { resetDbConnectionForTest } from '../src/storage/idb-store';
 import { disposeSettingsStore, updateSettings } from '../src/storage/settings-store';
 import { tokensToText } from '../src/ui/ContextMenu';
 import { ReaderApp } from '../src/ui/ReaderApp';
+import { RsvpStage } from '../src/ui/RsvpStage';
+import { TypographyPopover } from '../src/ui/TypographyPopover';
 
 function buildArticleDocument(): NovaDocument {
   const html = `
@@ -262,6 +264,95 @@ describe('ReaderApp full integration', () => {
     await flushUi();
     expect(engine.playing.value).toBe(false);
     expect(container.querySelector('.nova-prose-stage')).not.toBeNull();
+  });
+
+  it('RSVP: the second word of a block does not reuse the first word\'s node as faint context', async () => {
+    const para = doc.blocks.find((b) => b.type === 'paragraph');
+    if (!para || !('startToken' in para)) throw new Error('fixture has no paragraph');
+    engine.seekToToken(para.startToken);
+    render(<RsvpStage engine={engine} rootNode={document} />, container);
+    await flushUi();
+    const firstWordNode = container.querySelector('.nova-word-before');
+    expect(firstWordNode).not.toBeNull();
+    expect(container.querySelector('.nova-rsvp-context--before')).toBeNull();
+
+    engine.seekToToken(para.startToken + 1);
+    await flushUi();
+    const context = container.querySelector('.nova-rsvp-context--before');
+    expect(context).not.toBeNull();
+    expect(context!.textContent).toBe(doc.tokens[para.startToken].display);
+    // A reused node would fade out from full opacity, flashing the previous word
+    expect(context).not.toBe(firstWordNode);
+    expect(container.querySelector('.nova-word-before')).toBe(firstWordNode);
+  });
+
+  it('RSVP: words inside parentheses are dimmed, but the pivot letter keeps full colour', async () => {
+    const para = doc.blocks.find((b) => b.type === 'paragraph');
+    if (!para || !('startToken' in para)) throw new Error('fixture has no paragraph');
+    const token = doc.tokens[para.startToken + 1];
+    token.parenDepth = 1;
+    engine.seekToToken(token.index);
+    render(<RsvpStage engine={engine} rootNode={document} />, container);
+    await flushUi();
+    expect(container.querySelector<HTMLElement>('.nova-word-before')!.style.opacity).toBe('0.72');
+    expect(container.querySelector<HTMLElement>('.nova-word-after > span')!.style.opacity).toBe('0.72');
+    expect(container.querySelector<HTMLElement>('.nova-word-orp')!.style.opacity).toBe('');
+  });
+
+  it('bionic strength sets how much of each word is bold; its slider shows only with bionic on', async () => {
+    engine.setMode('prose');
+    updateSettings({ bionicMode: true, bionicStrength: 20 });
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    const boldOf = (word: string): string | undefined =>
+      Array.from(container.querySelectorAll('.nova-prose-p .nova-bionic'))
+        .find((b) => ((b.textContent ?? '') + (b.nextSibling?.textContent ?? '')).trim() === word)
+        ?.textContent ?? undefined;
+    expect(boldOf('durable')).toBe('du'); // ceil(7 * 0.2)
+    updateSettings({ bionicStrength: 70 });
+    await flushUi();
+    expect(boldOf('durable')).toBe('durab'); // ceil(7 * 0.7)
+
+    render(<TypographyPopover engine={engine} open onClose={() => {}} />, container);
+    await flushUi();
+    const slider = container.querySelector<HTMLInputElement>('#nova-bionic-strength');
+    expect(slider).not.toBeNull();
+    expect([slider!.min, slider!.max, slider!.value]).toEqual(['20', '70', '70']);
+    updateSettings({ bionicMode: false });
+    await flushUi();
+    expect(container.querySelector('#nova-bionic-strength')).toBeNull();
+  });
+
+  it('Play in Reader resumes the paced mode used last, from the reading position', async () => {
+    // Guided was in use
+    engine.setMode('guided');
+    engine.setMode('prose');
+    engine.play();
+    expect(engine.mode.value).toBe('guided');
+    engine.pause();
+
+    // RSVP was the mode in use (here: the session default, never passed to setMode)
+    updateSettings({ lastPacedMode: 'guided' });
+    engine.setMode('rsvp');
+    engine.setMode('prose');
+    expect(engine.settings.value.lastPacedMode).toBe('rsvp');
+    engine.seekToToken(4);
+    engine.setReadingPosition(12);
+    engine.play();
+    expect(engine.mode.value).toBe('rsvp');
+    expect(engine.currentIndex.value).toBe(12);
+    expect(engine.readingPosition.value).toBeNull();
+    engine.pause();
+
+    // Moving the line last wins over an older scroll position
+    engine.setMode('split');
+    engine.setMode('prose');
+    engine.setReadingPosition(20);
+    engine.seekToToken(6);
+    engine.play();
+    expect(engine.mode.value).toBe('split');
+    expect(engine.currentIndex.value).toBe(6);
+    engine.pause();
   });
 
   it('transitions cleanly across rsvp (paused prose & active rsvp), guided, split, and prose modes', async () => {

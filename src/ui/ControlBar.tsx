@@ -12,7 +12,7 @@ const MODE_OPTIONS: ReadonlyArray<{ id: ReaderMode; label: string; title: string
   { id: 'rsvp', label: 'RSVP', title: 'Focus RSVP mode (1)' },
   { id: 'guided', label: 'Guided', title: 'Guided Context speed-reader (2)' },
   { id: 'split', label: 'Split', title: 'Split RSVP + live prose strip (3)' },
-  { id: 'prose', label: 'Reader', title: 'Self-paced reading with a line focus: click a line or use Up/Down (Shift for paragraphs). Play hands over to Guided. (4)' },
+  { id: 'prose', label: 'Reader', title: 'Self-paced reading with a line focus: click a line or use Up/Down (Shift for paragraphs). Play resumes the paced mode you used last (Guided by default). (4)' },
 ];
 
 export function ControlBar(props: ControlBarProps) {

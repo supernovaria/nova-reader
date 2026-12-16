@@ -1,7 +1,19 @@
 import type { NovaSettings } from '../shared/settings';
+import { endsSentence } from '../ingestion/tokenizer';
 import { TokenFlag, type NovaDocument } from '../shared/types';
 
-const TERMINAL_PUNCTUATION = '.!?;,:';
+/** Closing quotes / brackets that may follow the punctuation: `environment.”`, `…),` */
+const CLAUSE_PUNCT_RE = /([,;:])["'”’)\]]*$/;
+
+/**
+ * Pause-worthy punctuation at the end of a word as shown: '.' for a real sentence end
+ * (the tokenizer's rule, so `e.g.`, `al.`, `Fig.` don't count), else ',', ';' or ':'.
+ */
+function terminalPunct(word: string): '.' | ',' | ';' | ':' | '' {
+  if (endsSentence(word)) return '.';
+  const m = CLAUSE_PUNCT_RE.exec(word);
+  return m ? (m[1] as ',' | ';' | ':') : '';
+}
 
 /**
  * Logistic S-curve easing on [0, 1] -> [0, 1]:
@@ -44,7 +56,7 @@ export function getTokenDelayMs(
 
   // Inherit terminal punctuation & BlockEnd from an immediately following skipped citation run
   let effectiveEndIdx = index;
-  let effectiveLastChar = word[word.length - 1] ?? '';
+  let punct = terminalPunct(word);
   let effectiveFlags = token.flags;
 
   if (settings.skipCitations) {
@@ -54,32 +66,24 @@ export function getTokenDelayMs(
       effectiveFlags |= tokens[k].flags & TokenFlag.BlockEnd;
       k++;
     }
-    if (effectiveEndIdx > index) {
-      const lastSkipped = tokens[effectiveEndIdx].display;
-      const skippedTail = lastSkipped[lastSkipped.length - 1] ?? '';
-      if (
-        skippedTail &&
-        TERMINAL_PUNCTUATION.includes(skippedTail) &&
-        !(effectiveLastChar && TERMINAL_PUNCTUATION.includes(effectiveLastChar))
-      ) {
-        effectiveLastChar = skippedTail;
-      }
+    if (effectiveEndIdx > index && !punct) {
+      punct = terminalPunct(tokens[effectiveEndIdx].display);
     }
   }
 
   let multiplier = 1;
-  if (effectiveLastChar === '.' || effectiveLastChar === '!' || effectiveLastChar === '?') {
+  if (punct === '.') {
     multiplier = settings.periodDelayMultiplier;
-  } else if (effectiveLastChar === ';') {
+  } else if (punct === ';') {
     multiplier = settings.semicolonDelayMultiplier;
-  } else if (effectiveLastChar === ',') {
+  } else if (punct === ',') {
     const nextToken = tokens[effectiveEndIdx + 1];
     if (nextToken && /^\d/.test(nextToken.display)) {
       multiplier = 1;
     } else {
       multiplier = settings.commaDelayMultiplier;
     }
-  } else if (effectiveLastChar === ':') {
+  } else if (punct === ':') {
     multiplier = settings.colonDelayMultiplier;
   } else if (word === '\u2014') {
     multiplier = settings.commaDelayMultiplier;
@@ -151,6 +155,16 @@ export function getTokenDelayMs(
       1 + (complexityFactor - 1) * settings.adaptivePacingStrength,
     );
     delay *= pacingMultiplier;
+  }
+
+  // Long words read a touch slower: a share of the base interval per letter past the
+  // threshold, capped. Added after adaptive pacing so the two don't compound.
+  if (!isMath && cleanLen > settings.longWordThreshold && settings.longWordLetterPct > 0) {
+    const pct = Math.min(
+      settings.longWordMaxPct,
+      (cleanLen - settings.longWordThreshold) * settings.longWordLetterPct,
+    );
+    delay += (baseDelay * pct) / 100;
   }
 
   return delay;

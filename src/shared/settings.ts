@@ -20,7 +20,35 @@ export const CITATION_MARKER_GLYPHS: Record<CitationMarkerStyle, readonly [strin
   dot: ['\u2022', '\u2022\u2022'],
 };
 
+/** Modes that advance on their own (everything except Reader) */
+export type PacedMode = Exclude<ReaderMode, 'prose'>;
+
+/**
+ * Version of the stored settings shape. Stored settings without one count as 0.
+ * Bump it when adding a step to SETTINGS_STEPS.
+ */
+export const SETTINGS_VERSION = 1;
+
+/**
+ * One-time change of a default for existing installs: applied once, when the stored
+ * settings are older than `version`, and only if the value still equals the old default
+ * (so a value the user chose is left alone).
+ */
+export interface SettingsStep {
+  version: number;
+  key: keyof NovaSettings;
+  from: unknown;
+  to: unknown;
+}
+
+export const SETTINGS_STEPS: readonly SettingsStep[] = [];
+
+/** v1 keys that migrate into a current key; dropped once read so they can't re-apply */
+const LEGACY_KEYS = ['darkMode', 'fontSize', 'orpColor', 'openInWindow'] as const;
+
 export interface NovaSettings {
+  settingsVersion: number;
+
   // Speed & Target Ramp
   wpm: number;
   wpmStep: number;
@@ -38,6 +66,10 @@ export interface NovaSettings {
   headingPauseMs: number;
   longWordExtraMs: number;
   longWordThreshold: number;
+  /** Long words: extra % of the base interval per letter past longWordThreshold… */
+  longWordLetterPct: number;
+  /** …up to this many % */
+  longWordMaxPct: number;
 
   // Resume ramp-up
   rampUpWords: number;
@@ -49,6 +81,8 @@ export interface NovaSettings {
 
   // Reading modes & intelligent pacing
   defaultMode: ReaderMode;
+  /** The paced mode used last; Play in Reader resumes it */
+  lastPacedMode: PacedMode;
   preferredSurface: ReaderSurface;
   chunkSize: 1 | 2 | 3;
   adaptivePacing: boolean;
@@ -61,6 +95,8 @@ export interface NovaSettings {
   showProseOnPause: boolean;
   spotlightDimming: boolean;
   bionicMode: boolean;
+  /** Share of each word set in bold by bionic mode, in percent */
+  bionicStrength: number;
   showSentenceHighlight: boolean;
   autoPauseOnBlur: boolean;
 
@@ -108,6 +144,8 @@ export interface NovaSettings {
 }
 
 export const DEFAULT_SETTINGS: NovaSettings = {
+  settingsVersion: SETTINGS_VERSION,
+
   // Speed & Target Ramp
   wpm: 310,
   wpmStep: 10,
@@ -125,6 +163,8 @@ export const DEFAULT_SETTINGS: NovaSettings = {
   headingPauseMs: 150,
   longWordExtraMs: 0,
   longWordThreshold: 8,
+  longWordLetterPct: 2.5,
+  longWordMaxPct: 20,
 
   // Resume ramp-up
   rampUpWords: 5,
@@ -136,6 +176,7 @@ export const DEFAULT_SETTINGS: NovaSettings = {
 
   // Reading modes & intelligent pacing
   defaultMode: 'rsvp',
+  lastPacedMode: 'guided',
   preferredSurface: 'overlay',
   chunkSize: 1,
   adaptivePacing: true,
@@ -146,6 +187,7 @@ export const DEFAULT_SETTINGS: NovaSettings = {
   showProseOnPause: true,
   spotlightDimming: true,
   bionicMode: false,
+  bionicStrength: 40,
   showSentenceHighlight: true,
   autoPauseOnBlur: true,
 
@@ -218,8 +260,23 @@ export function resolveTheme(theme: ThemeChoice, prefersDark: boolean): Resolved
   return theme;
 }
 
-export function migrateV1Settings(raw: Record<string, unknown> = {}): NovaSettings {
-  const next: NovaSettings = { ...DEFAULT_SETTINGS };
+/**
+ * Normalizes stored settings of any age: v1 keys are migrated, every known key is
+ * validated / clamped (a new setting needs its line here or it stays at its default),
+ * and pending SETTINGS_STEPS are applied. Keys this build doesn't know are passed
+ * through untouched, so a newer build's settings survive a sync round trip.
+ */
+export function migrateV1Settings(
+  raw: Record<string, unknown> = {},
+  steps: readonly SettingsStep[] = SETTINGS_STEPS,
+): NovaSettings {
+  const unknown: Record<string, unknown> = {};
+  for (const key of Object.keys(raw)) {
+    if (!(key in DEFAULT_SETTINGS) && !(LEGACY_KEYS as readonly string[]).includes(key)) {
+      unknown[key] = raw[key];
+    }
+  }
+  const next: NovaSettings = { ...unknown, ...DEFAULT_SETTINGS };
 
   // Speed & Target Ramp
   next.wpm = clamp(finiteNumber(raw.wpm, DEFAULT_SETTINGS.wpm), 50, 1500);
@@ -239,6 +296,8 @@ export function migrateV1Settings(raw: Record<string, unknown> = {}): NovaSettin
   next.headingPauseMs = clamp(finiteNumber(raw.headingPauseMs, DEFAULT_SETTINGS.headingPauseMs), 0, 2000);
   next.longWordExtraMs = clamp(finiteNumber(raw.longWordExtraMs, DEFAULT_SETTINGS.longWordExtraMs), 0, 200);
   next.longWordThreshold = clamp(finiteNumber(raw.longWordThreshold, DEFAULT_SETTINGS.longWordThreshold), 3, 25);
+  next.longWordLetterPct = clamp(finiteNumber(raw.longWordLetterPct, DEFAULT_SETTINGS.longWordLetterPct), 0, 10);
+  next.longWordMaxPct = clamp(finiteNumber(raw.longWordMaxPct, DEFAULT_SETTINGS.longWordMaxPct), 0, 100);
 
   // Resume ramp-up
   next.rampUpWords = clamp(finiteNumber(raw.rampUpWords, DEFAULT_SETTINGS.rampUpWords), 0, 30);
@@ -251,6 +310,9 @@ export function migrateV1Settings(raw: Record<string, unknown> = {}): NovaSettin
   // Reading modes & v2 options
   if (isOneOf(raw.defaultMode, ['rsvp', 'guided', 'split', 'prose'] as const)) {
     next.defaultMode = raw.defaultMode;
+  }
+  if (isOneOf(raw.lastPacedMode, ['rsvp', 'guided', 'split'] as const)) {
+    next.lastPacedMode = raw.lastPacedMode;
   }
   if (isOneOf(raw.preferredSurface, ['overlay', 'window', 'tab', 'sidepanel'] as const)) {
     next.preferredSurface = raw.preferredSurface;
@@ -271,6 +333,7 @@ export function migrateV1Settings(raw: Record<string, unknown> = {}): NovaSettin
   if (typeof raw.showProseOnPause === 'boolean') next.showProseOnPause = raw.showProseOnPause;
   if (typeof raw.spotlightDimming === 'boolean') next.spotlightDimming = raw.spotlightDimming;
   if (typeof raw.bionicMode === 'boolean') next.bionicMode = raw.bionicMode;
+  next.bionicStrength = clamp(finiteNumber(raw.bionicStrength, DEFAULT_SETTINGS.bionicStrength), 20, 70);
   if (typeof raw.showSentenceHighlight === 'boolean') next.showSentenceHighlight = raw.showSentenceHighlight;
   if (typeof raw.autoPauseOnBlur === 'boolean') next.autoPauseOnBlur = raw.autoPauseOnBlur;
 
@@ -362,6 +425,20 @@ export function migrateV1Settings(raw: Record<string, unknown> = {}): NovaSettin
       next[k] = raw[k] as string;
     }
   }
+
+  // One-time default changes for settings stored by an older build
+  const storedVersion = Math.max(0, Math.floor(finiteNumber(raw.settingsVersion, 0)));
+  const target = next as unknown as Record<string, unknown>;
+  for (const step of steps) {
+    if (step.version > storedVersion && target[step.key] === step.from) {
+      target[step.key] = step.to;
+    }
+  }
+  next.settingsVersion = Math.max(
+    SETTINGS_VERSION,
+    storedVersion,
+    ...steps.map((step) => step.version),
+  );
 
   return next;
 }
