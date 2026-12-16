@@ -8,52 +8,16 @@ import '../ui/styles/settings.css';
 import '../ui/styles/feedback.css';
 import './popup.css';
 import { ingestFileToDocument, ingestPasteToDocument } from '../ingestion/client-ingest';
-import {
-  DEFAULT_SETTINGS,
-  FONT_CHOICES,
-  resolveTheme,
-  type FontFamilyChoice,
-  type NovaSettings,
-} from '../shared/settings';
-import type {
-  MediaPolicy,
-  ReaderMode,
-  ReaderSurface,
-  ReadingSession,
-  RuntimeMessage,
-  ThemeChoice,
-} from '../shared/types';
-import {
-  initSettingsStore,
-  keymapSignal,
-  setActionKeys,
-  setKeymap,
-  settingsSignal,
-  updateSettings,
-} from '../storage/settings-store';
-import { actionDef, type ActionId } from '../shared/actions';
-import { eventToChord, formatKey, keysFor } from '../shared/keymap';
+import { resolveTheme } from '../shared/settings';
+import type { ReaderSurface, ReadingSession, RuntimeMessage } from '../shared/types';
+import { initSettingsStore, settingsSignal, updateSettings } from '../storage/settings-store';
+import { SimplePanel } from '../ui/settings/SimplePanel';
+import { advancedSettings, loadSettingsUiState, setAdvancedSettings } from '../ui/settings/settings-ui-state';
+import { StatsView } from '../ui/feedback/StatsView';
 import { storageClient } from '../storage/storage-client';
 import { FileDropZone } from '../ui/FileDropZone';
 
 type PopupTab = 'read' | 'paste' | 'settings';
-
-/** The actions the popup lets you rebind (the full editor lives in All settings) */
-const KEYBIND_ACTIONS: readonly ActionId[] = [
-  'playback.toggle',
-  'speed.slower',
-  'speed.faster',
-  'nav.wordBack',
-  'nav.wordForward',
-  'nav.paragraphBack',
-  'nav.paragraphForward',
-  'nav.rewindSentence',
-  'mode.cycle',
-  'bookmark.sentence',
-  'toggle.tts',
-  'speed.toggleRamp',
-  'toggle.citations',
-];
 
 const SURFACE_OPTIONS: ReadonlyArray<{ id: ReaderSurface; label: string }> = [
   { id: 'overlay', label: 'Overlay' },
@@ -103,13 +67,15 @@ async function extractTabWithRetry(tabId: number): Promise<{
   }
 }
 
-function clamp(val: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, val));
+/** All settings live on the options page (the popup is too small for them) */
+function openOptionsPage(): void {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.openOptionsPage) {
+    void chrome.runtime.openOptionsPage();
+  }
 }
 
 function PopupApp() {
   const settings = settingsSignal.value;
-  const keymap = keymapSignal.value;
 
   const [tab, setTab] = useState<PopupTab>('read');
   const [prefersDark, setPrefersDark] = useState<boolean>(getSystemPrefersDark);
@@ -121,7 +87,6 @@ function PopupApp() {
   const [pasteTitle, setPasteTitle] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [pasteHtml, setPasteHtml] = useState('');
-  const [recordingKey, setRecordingKey] = useState<ActionId | null>(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -147,25 +112,6 @@ function PopupApp() {
       .catch(() => setRecentSessions([]));
   }, []);
 
-  useEffect(() => {
-    if (!recordingKey) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === 'Escape') {
-        setRecordingKey(null);
-        return;
-      }
-      const chord = eventToChord(e);
-      if (!chord) return;
-      // Replaces the first key; the action's other keys stay
-      const rest = keysFor(recordingKey, keymapSignal.value).slice(1).filter((k) => k !== chord);
-      setActionKeys(recordingKey, [chord, ...rest]);
-      setRecordingKey(null);
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [recordingKey]);
 
   const resolvedTheme = resolveTheme(settings.theme, prefersDark, settings.customThemeBg);
 
@@ -497,6 +443,7 @@ function PopupApp() {
                 </div>
               )}
             </div>
+            <StatsView variant="popup" />
           </>
         )}
 
@@ -560,311 +507,15 @@ function PopupApp() {
         )}
 
         {tab === 'settings' && (
-          <>
-            <div class="nova-settings-group">
-              <div class="nova-popup-section-label">Surface & Mode</div>
-              <div class="nova-settings-row">
-                <label for="nova-pref-surface">Preferred Surface</label>
-                <select
-                  id="nova-pref-surface"
-                  value={settings.preferredSurface}
-                  onChange={(e) =>
-                    updateSettings({
-                      preferredSurface: (e.currentTarget as HTMLSelectElement).value as ReaderSurface,
-                    })
-                  }
-                >
-                  <option value="overlay">Overlay</option>
-                  <option value="window">Window</option>
-                  <option value="tab">Tab</option>
-                  <option value="sidepanel">Side Panel</option>
-                </select>
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-def-mode">Default Mode</label>
-                <select
-                  id="nova-def-mode"
-                  value={settings.defaultMode}
-                  onChange={(e) =>
-                    updateSettings({
-                      defaultMode: (e.currentTarget as HTMLSelectElement).value as ReaderMode,
-                    })
-                  }
-                >
-                  <option value="rsvp">Focus RSVP</option>
-                  <option value="guided">Guided Context</option>
-                  <option value="split">Split View</option>
-                  <option value="prose">Editorial Prose</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="nova-settings-group">
-              <div class="nova-popup-section-label">Speed & Pacing</div>
-              <div class="nova-settings-row">
-                <label for="nova-set-wpm">Base WPM</label>
-                <input
-                  id="nova-set-wpm"
-                  type="number"
-                  min={50}
-                  max={1500}
-                  step={10}
-                  value={settings.wpm}
-                  onInput={(e) =>
-                    updateSettings({
-                      wpm: clamp(Number((e.currentTarget as HTMLInputElement).value) || 310, 50, 1500),
-                    })
-                  }
-                />
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-step">WPM Step</label>
-                <input
-                  id="nova-set-step"
-                  type="number"
-                  min={1}
-                  max={100}
-                  step={5}
-                  value={settings.wpmStep}
-                  onInput={(e) =>
-                    updateSettings({
-                      wpmStep: clamp(Number((e.currentTarget as HTMLInputElement).value) || 10, 1, 100),
-                    })
-                  }
-                />
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-target">Target WPM (0 = off)</label>
-                <input
-                  id="nova-set-target"
-                  type="number"
-                  min={0}
-                  max={1500}
-                  step={10}
-                  value={settings.targetWpm}
-                  onInput={(e) =>
-                    updateSettings({
-                      targetWpm: clamp(Number((e.currentTarget as HTMLInputElement).value) || 0, 0, 1500),
-                    })
-                  }
-                />
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-ramp">Ramp Minutes</label>
-                <input
-                  id="nova-set-ramp"
-                  type="number"
-                  min={0.5}
-                  max={60}
-                  step={0.5}
-                  value={settings.targetWpmRampMinutes}
-                  onInput={(e) => {
-                    const val = Number((e.currentTarget as HTMLInputElement).value);
-                    if (Number.isFinite(val)) {
-                      updateSettings({ targetWpmRampMinutes: clamp(val, 0.5, 60) });
-                    }
-                  }}
-                />
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-chunk">Chunk Size</label>
-                <select
-                  id="nova-set-chunk"
-                  value={settings.chunkSize}
-                  onChange={(e) =>
-                    updateSettings({
-                      chunkSize: Number((e.currentTarget as HTMLSelectElement).value) as 1 | 2 | 3,
-                    })
-                  }
-                >
-                  <option value={1}>1 Word</option>
-                  <option value={2}>2 Words</option>
-                  <option value={3}>3 Words</option>
-                </select>
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-adaptive">Adaptive Pacing</label>
-                <input
-                  id="nova-set-adaptive"
-                  type="checkbox"
-                  checked={settings.adaptivePacing}
-                  onChange={(e) =>
-                    updateSettings({
-                      adaptivePacing: (e.currentTarget as HTMLInputElement).checked,
-                    })
-                  }
-                />
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-citations">Skip Citations</label>
-                <input
-                  id="nova-set-citations"
-                  type="checkbox"
-                  checked={settings.skipCitations}
-                  onChange={(e) =>
-                    updateSettings({
-                      skipCitations: (e.currentTarget as HTMLInputElement).checked,
-                    })
-                  }
-                />
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-body-progress" title="Progress, words and time left skip acknowledgements, references and appendices">
-                  Progress: main text only
-                </label>
-                <input
-                  id="nova-set-body-progress"
-                  type="checkbox"
-                  checked={settings.progressMainBodyOnly}
-                  onChange={(e) =>
-                    updateSettings({
-                      progressMainBodyOnly: (e.currentTarget as HTMLInputElement).checked,
-                    })
-                  }
-                />
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-cite-marker">Hidden citation marker</label>
-                <select
-                  id="nova-set-cite-marker"
-                  value={settings.citationMarker}
-                  onChange={(e) =>
-                    updateSettings({
-                      citationMarker: (e.currentTarget as HTMLSelectElement)
-                        .value as NovaSettings['citationMarker'],
-                    })
-                  }
-                >
-                  <option value="quiet">° / + (quiet)</option>
-                  <option value="src">[src] / [srcs]</option>
-                  <option value="dagger">† / ‡</option>
-                  <option value="asterisk">* / **</option>
-                  <option value="dot">• / ••</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="nova-settings-group">
-              <div class="nova-popup-section-label">Media Policies</div>
-              <div class="nova-settings-row">
-                <label for="nova-pol-fig">Figures</label>
-                <select
-                  id="nova-pol-fig"
-                  value={settings.figurePolicy}
-                  onChange={(e) =>
-                    updateSettings({
-                      figurePolicy: (e.currentTarget as HTMLSelectElement).value as MediaPolicy,
-                    })
-                  }
-                >
-                  <option value="pause-card">Pause Card</option>
-                  <option value="brief-prose">Brief Pause</option>
-                  <option value="skip">Skip</option>
-                </select>
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-pol-code">Code & Math</label>
-                <select
-                  id="nova-pol-code"
-                  value={settings.codePolicy}
-                  onChange={(e) =>
-                    updateSettings({
-                      codePolicy: (e.currentTarget as HTMLSelectElement).value as MediaPolicy,
-                    })
-                  }
-                >
-                  <option value="pause-card">Pause Card</option>
-                  <option value="brief-prose">Brief Pause</option>
-                  <option value="skip">Skip</option>
-                </select>
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-pol-table">Tables</label>
-                <select
-                  id="nova-pol-table"
-                  value={settings.tablePolicy}
-                  onChange={(e) =>
-                    updateSettings({
-                      tablePolicy: (e.currentTarget as HTMLSelectElement).value as MediaPolicy,
-                    })
-                  }
-                >
-                  <option value="pause-card">Pause Card</option>
-                  <option value="brief-prose">Brief Pause</option>
-                  <option value="skip">Skip</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="nova-settings-group">
-              <div class="nova-popup-section-label">Appearance</div>
-              <div class="nova-settings-row">
-                <label for="nova-set-theme">Theme</label>
-                <select
-                  id="nova-set-theme"
-                  value={settings.theme}
-                  onChange={(e) =>
-                    updateSettings({
-                      theme: (e.currentTarget as HTMLSelectElement).value as ThemeChoice,
-                    })
-                  }
-                >
-                  <option value="system">System Auto</option>
-                  <option value="light">Paper Light</option>
-                  <option value="sepia">Warm Sepia</option>
-                  <option value="dark">Charcoal Dark</option>
-                  <option value="oled">OLED Black</option>
-                </select>
-              </div>
-              <div class="nova-settings-row">
-                <label for="nova-set-font">Font Family</label>
-                <select
-                  id="nova-set-font"
-                  value={settings.fontFamily}
-                  onChange={(e) =>
-                    updateSettings({
-                      fontFamily: (e.currentTarget as HTMLSelectElement).value as FontFamilyChoice,
-                    })
-                  }
-                >
-                  {FONT_CHOICES.map((f) => (
-                    <option key={f.id} value={f.id}>{f.label}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div class="nova-settings-group">
-              <div class="nova-popup-section-label">Keybindings</div>
-              {KEYBIND_ACTIONS.map((id) => {
-                const isRec = recordingKey === id;
-                const keys = keysFor(id, keymap);
-                return (
-                  <div key={id} class="nova-settings-row">
-                    <span>{actionDef(id).label}</span>
-                    <button
-                      type="button"
-                      class={`nova-keybind-btn${isRec ? ' is-recording' : ''}`}
-                      onClick={() => setRecordingKey(isRec ? null : id)}
-                    >
-                      {isRec ? 'Press key…' : keys.length > 0 ? formatKey(keys[0]) : 'None'}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              class="nova-reset-btn"
-              onClick={() => {
-                updateSettings({ ...DEFAULT_SETTINGS });
-                setKeymap({});
-              }}
-            >
-              Reset Defaults
-            </button>
-          </>
+          <div class="nova-popup-simple">
+            <SimplePanel
+              settings={settings}
+              onChange={updateSettings}
+              advanced={advancedSettings.value}
+              onAdvancedChange={setAdvancedSettings}
+              onOpenAll={openOptionsPage}
+            />
+          </div>
         )}
       </main>
     </div>
@@ -873,6 +524,7 @@ function PopupApp() {
 
 async function boot() {
   await initSettingsStore();
+  loadSettingsUiState();
   const rootEl = document.getElementById('app');
   if (rootEl) {
     render(<PopupApp />, rootEl);

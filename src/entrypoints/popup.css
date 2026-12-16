@@ -76,7 +76,7 @@ body {
 .nova-popup-tab {
   padding: 6px 8px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-xs);
   background: transparent;
   color: var(--nova-text-muted);
   font-family: inherit;
@@ -109,7 +109,7 @@ body {
 
 .nova-popup-status {
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-xs);
   background: var(--nova-bg-subtle);
   border: 1px solid var(--nova-border);
   font-size: 12px;
@@ -126,7 +126,7 @@ body {
 .nova-popup-primary-btn {
   width: 100%;
   padding: 10px 14px;
-  border-radius: 10px;
+  border-radius: var(--nova-radius-xs);
   border: none;
   background: var(--nova-orp);
   color: var(--nova-bg-elevated);
@@ -149,7 +149,7 @@ body {
 .nova-popup-secondary-btn {
   width: 100%;
   padding: 8px 12px;
-  border-radius: 9px;
+  border-radius: var(--nova-radius-xs);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
@@ -185,7 +185,7 @@ body {
 
 .nova-surface-btn {
   padding: 7px 4px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-xs);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
@@ -219,7 +219,7 @@ body {
   gap: 10px;
   width: 100%;
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: var(--nova-radius-xs);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
@@ -260,7 +260,7 @@ body {
   color: var(--nova-text-faint);
   font-size: 12px;
   border: 1px dashed var(--nova-border);
-  border-radius: 8px;
+  border-radius: var(--nova-radius-xs);
 }
 
 /* Paste / File Tab */
@@ -268,7 +268,7 @@ body {
 .nova-paste-textarea {
   width: 100%;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-xs);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
@@ -310,84 +310,3 @@ body {
   font-size: 12px;
 }
 
-/* Settings Tab */
-.nova-settings-group {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px solid var(--nova-border);
-  background: var(--nova-bg-elevated);
-}
-
-.nova-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12.5px;
-}
-
-.nova-settings-row label {
-  color: var(--nova-text);
-}
-
-.nova-settings-row select,
-.nova-settings-row input[type="number"] {
-  padding: 4px 7px;
-  border-radius: 6px;
-  border: 1px solid var(--nova-border);
-  background: var(--nova-bg);
-  color: var(--nova-text);
-  font-family: inherit;
-  font-size: 12px;
-}
-
-.nova-settings-row input[type="number"] {
-  width: 78px;
-}
-
-.nova-settings-row input[type="checkbox"] {
-  accent-color: var(--nova-orp);
-  width: 15px;
-  height: 15px;
-  cursor: pointer;
-}
-
-.nova-keybind-btn {
-  min-width: 78px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--nova-border);
-  background: var(--nova-bg-subtle);
-  color: var(--nova-text);
-  font-family: var(--nova-font-mono);
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: center;
-}
-
-.nova-keybind-btn.is-recording {
-  border-color: var(--nova-orp);
-  background: transparent;
-  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
-}
-
-.nova-reset-btn {
-  padding: 7px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--nova-border);
-  background: transparent;
-  color: var(--nova-text-muted);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.nova-reset-btn:hover {
-  border-color: var(--nova-orp);
-  color: var(--nova-orp);
-}

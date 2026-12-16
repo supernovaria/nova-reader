@@ -6,8 +6,9 @@ import { ingestHtml } from '../ingestion/html-ingestor';
 import { HIGHLIGHT_NAMES } from '../shared/constants';
 import { buildFontFacesCss } from '../shared/font-faces';
 import { revealTextInPage, sameDocumentUrl } from '../shared/find-on-page';
-import type { RuntimeMessage } from '../shared/types';
+import type { ReaderMode, RuntimeMessage } from '../shared/types';
 import { initSettingsStore } from '../storage/settings-store';
+import { locateTextInDoc, selectionProbe, wordProbeAt, type TextProbe } from './menu-locate';
 import { storageClient } from '../storage/storage-client';
 import { ReaderApp } from '../ui/ReaderApp';
 import cardsCss from '../ui/styles/cards.css';
@@ -58,7 +59,20 @@ function closeOverlay(): void {
   clearCssHighlights();
 }
 
-async function openOverlay(docId: string, startToken?: number): Promise<{ ok: boolean; error?: string }> {
+/**
+ * NOVA_OPEN_OVERLAY as the context menu sends it: `mode` / `play` are extra fields for
+ * "Read from here" (plays in the last paced mode) and "Open page at selection" (Reader).
+ */
+type OpenOverlayMessage = Extract<RuntimeMessage, { type: 'NOVA_OPEN_OVERLAY' }> & {
+  mode?: ReaderMode;
+  play?: boolean;
+};
+
+async function openOverlay(
+  docId: string,
+  startToken?: number,
+  start?: { mode?: ReaderMode; play?: boolean },
+): Promise<{ ok: boolean; error?: string }> {
   closeOverlay();
 
   const doc = await storageClient.getDocument(docId);
@@ -106,6 +120,7 @@ async function openOverlay(docId: string, startToken?: number): Promise<{ ok: bo
   if (typeof startToken === 'number' && startToken >= 0 && startToken < doc.tokens.length) {
     engine.seekToToken(startToken);
   }
+  if (start?.mode) engine.setMode(start.mode);
 
   const handleClose = () => {
     closeOverlay();
@@ -175,15 +190,53 @@ async function openOverlay(docId: string, startToken?: number): Promise<{ ok: bo
   };
 
   mountReader();
+  if (start?.play) engine.play();
 
   return { ok: true };
 }
 
-async function extractPage(onlySelection: boolean): Promise<{
+/** What the last right-click was on, for the context menu's "from here" items */
+let lastMenuProbe: { selection: TextProbe | null; word: TextProbe | null } = { selection: null, word: null };
+
+function captureMenuProbe(e: MouseEvent): void {
+  let word: TextProbe | null = null;
+  try {
+    word = wordProbeAt(e.clientX, e.clientY);
+  } catch {
+    word = null;
+  }
+  lastMenuProbe = { selection: selectionProbe(), word };
+}
+
+/**
+ * Right button down: remember what is under the pointer and tell the background, so
+ * it can enable "Read from here" / "Open page here" before the menu opens.
+ */
+function onMenuMouseDown(e: MouseEvent): void {
+  if (e.button !== 2) return;
+  if (document.getElementById(OVERLAY_HOST_ID)?.style.display === 'block') return;
+  captureMenuProbe(e);
+  const msg: RuntimeMessage = {
+    type: 'NOVA_MENU_CONTEXT',
+    hasSelection: lastMenuProbe.selection !== null,
+    hasWord: lastMenuProbe.word !== null,
+  };
+  try {
+    void chrome.runtime.sendMessage(msg).catch(() => undefined);
+  } catch {
+    // Extension reloaded: this content script is orphaned
+  }
+}
+
+async function extractPage(
+  onlySelection: boolean,
+  locate?: 'selection' | 'pointer',
+): Promise<{
   ok: boolean;
   docId?: string;
   url?: string;
   error?: string;
+  startToken?: number;
 }> {
   const captured = captureLiveDom(document, { onlySelection });
   if (!captured) {
@@ -203,16 +256,24 @@ async function extractPage(onlySelection: boolean): Promise<{
 
   const doc = assembleDocument(raw);
   await storageClient.saveDocument(doc);
-  return { ok: true, docId: doc.id, url: doc.meta.url };
+  let startToken: number | undefined;
+  if (locate) {
+    // The selection may still be there now; otherwise use what the right-click saw
+    const probe = locate === 'selection' ? (selectionProbe() ?? lastMenuProbe.selection) : lastMenuProbe.word;
+    const found = probe ? locateTextInDoc(doc, probe) : null;
+    if (found !== null) startToken = found;
+  }
+  return { ok: true, docId: doc.id, url: doc.meta.url, startToken };
 }
 
 const winRecord = window as unknown as Record<string, unknown>;
 if (!winRecord[CONTENT_LOADED_KEY]) {
   winRecord[CONTENT_LOADED_KEY] = true;
+  document.addEventListener('mousedown', onMenuMouseDown, true);
 
   chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
     if (message.type === 'NOVA_EXTRACT_PAGE') {
-      void extractPage(Boolean(message.onlySelection))
+      void extractPage(Boolean(message.onlySelection), message.locate)
         .then((res) => sendResponse(res))
         .catch((err: unknown) =>
           sendResponse({
@@ -236,7 +297,8 @@ if (!winRecord[CONTENT_LOADED_KEY]) {
     }
 
     if (message.type === 'NOVA_OPEN_OVERLAY') {
-      void openOverlay(message.docId, message.startToken)
+      const open = message as OpenOverlayMessage;
+      void openOverlay(open.docId, open.startToken, { mode: open.mode, play: open.play })
         .then((res) => sendResponse(res))
         .catch((err: unknown) =>
           sendResponse({

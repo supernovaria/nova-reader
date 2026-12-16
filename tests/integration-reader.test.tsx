@@ -12,7 +12,8 @@ import { tokensToText } from '../src/ui/ContextMenu';
 import { ReaderApp } from '../src/ui/ReaderApp';
 import { closeSearch, searchState } from '../src/ui/search/search-state';
 import { RsvpStage } from '../src/ui/RsvpStage';
-import { TypographyPopover } from '../src/ui/TypographyPopover';
+import { settingsSheetOpen } from '../src/ui/overlay-state';
+import { SettingsSheet } from '../src/ui/settings/SettingsSheet';
 
 function buildArticleDocument(): NovaDocument {
   const html = `
@@ -327,14 +328,17 @@ describe('ReaderApp full integration', () => {
     await flushUi();
     expect(boldOf('durable')).toBe('durab'); // ceil(7 * 0.7)
 
-    render(<TypographyPopover engine={engine} open onClose={() => {}} />, container);
+    // The slider lives in All settings now; it is disabled (not hidden) while bionic is off
+    settingsSheetOpen.value = true;
+    render(<SettingsSheet engine={engine} />, container);
     await flushUi();
-    const slider = container.querySelector<HTMLInputElement>('#nova-bionic-strength');
-    expect(slider).not.toBeNull();
-    expect([slider!.min, slider!.max, slider!.value]).toEqual(['20', '70', '70']);
+    const slider = () => container.querySelector<HTMLInputElement>('[data-setting="bionicStrength"] input[type="range"]');
+    expect(slider()).not.toBeNull();
+    expect([slider()!.min, slider()!.max, slider()!.value, slider()!.disabled]).toEqual(['20', '70', '70', false]);
     updateSettings({ bionicMode: false });
     await flushUi();
-    expect(container.querySelector('#nova-bionic-strength')).toBeNull();
+    expect(slider()!.disabled).toBe(true);
+    settingsSheetOpen.value = false;
   });
 
   it('Play in Reader resumes the paced mode used last, from the reading position', async () => {
