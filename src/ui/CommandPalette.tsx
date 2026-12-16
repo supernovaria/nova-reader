@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { buildSearchIndex } from '../search/search-index';
 import {
-  TokenFlag,
   type IReaderEngine,
   type NovaDocument,
   type ReaderMode,
@@ -49,86 +49,23 @@ function fuzzyMatchScore(text: string, query: string): number {
   return qi === needle.length ? 30 : 0;
 }
 
-function buildSnippet(doc: NovaDocument, startIdx: number, matchSpan: number): string {
-  const from = Math.max(0, startIdx - 3);
-  const to = Math.min(doc.tokens.length - 1, startIdx + matchSpan + 3);
-  const words: string[] = [];
-  for (let i = from; i <= to; i++) {
-    const t = doc.tokens[i];
-    if (!t || (t.flags & TokenFlag.InspectableMedia)) continue;
-    words.push(t.display);
-  }
-  const prefix = from > 0 ? '…' : '';
-  const suffix = to < doc.tokens.length - 1 ? '…' : '';
-  return `${prefix}${words.join(' ')}${suffix}`;
-}
-
+/** Text matches from the shared search index (the same one Ctrl/⌘+F uses) */
 function searchDocumentText(
   doc: NovaDocument,
   query: string,
   onJump: (tokenIndex: number) => void,
 ): PaletteItem[] {
-  const q = query.trim().toLowerCase();
-  if (q.length < 2 || doc.tokens.length === 0) return [];
-
-  const queryWords = q.split(/\s+/).filter(Boolean);
-  if (queryWords.length === 0) return [];
-
-  const results: PaletteItem[] = [];
-  const tokens = doc.tokens;
-
-  for (let i = 0; i < tokens.length && results.length < MAX_TEXT_MATCHES; i++) {
-    const tok = tokens[i];
-    if (tok.flags & TokenFlag.InspectableMedia) continue;
-
-    if (queryWords.length === 1) {
-      if (!tok.display.toLowerCase().includes(queryWords[0])) continue;
-      const headingTitle =
-        tok.headingIndex >= 0 && doc.headings[tok.headingIndex]
-          ? doc.headings[tok.headingIndex].title
-          : undefined;
-      results.push({
-        id: `text:${i}`,
-        category: 'text',
-        label: buildSnippet(doc, i, 1),
-        detail: headingTitle ? `${headingTitle} • #${i + 1}` : `Word #${i + 1}`,
-        badge: 'Text',
-        run: () => onJump(i),
-      });
-    } else {
-      if (!tok.display.toLowerCase().includes(queryWords[0])) continue;
-      let matched = true;
-      let cursor = i;
-      for (let w = 1; w < queryWords.length; w++) {
-        cursor++;
-        while (cursor < tokens.length && (tokens[cursor].flags & TokenFlag.InspectableMedia)) {
-          cursor++;
-        }
-        if (
-          cursor >= tokens.length ||
-          !tokens[cursor].display.toLowerCase().includes(queryWords[w])
-        ) {
-          matched = false;
-          break;
-        }
-      }
-      if (!matched) continue;
-      const headingTitle =
-        tok.headingIndex >= 0 && doc.headings[tok.headingIndex]
-          ? doc.headings[tok.headingIndex].title
-          : undefined;
-      results.push({
-        id: `text:${i}`,
-        category: 'text',
-        label: buildSnippet(doc, i, cursor - i + 1),
-        detail: headingTitle ? `${headingTitle} • #${i + 1}` : `Word #${i + 1}`,
-        badge: 'Match',
-        run: () => onJump(i),
-      });
-    }
-  }
-
-  return results;
+  if (query.trim().length < 2) return [];
+  return buildSearchIndex(doc)
+    .search(query, { limit: MAX_TEXT_MATCHES })
+    .map((hit) => ({
+      id: `text:${hit.startToken}:${hit.kind}:${hit.id}`,
+      category: 'text' as const,
+      label: `${hit.snippet.before}${hit.snippet.match}${hit.snippet.after}`,
+      detail: hit.sectionTitle ? `${hit.sectionTitle} • #${hit.startToken + 1}` : `Word #${hit.startToken + 1}`,
+      badge: hit.kind === 'text' ? 'Text' : hit.kind === 'caption' ? 'Caption' : hit.kind === 'footnote' ? 'Note' : hit.kind === 'table' ? 'Table' : 'Code',
+      run: () => onJump(hit.startToken),
+    }));
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
@@ -281,7 +218,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           label: `Jump to: ${h.title}`,
           badge: `H${h.level}`,
           keywords: `heading section jump ${h.title}`,
-          run: () => engine.seekToToken(h.startToken),
+          run: () => engine.navigate(h.startToken, 'palette'),
         });
       }
     }
@@ -307,7 +244,7 @@ export function CommandPalette(props: CommandPaletteProps) {
 
     const textMatches =
       doc && trimmed.length >= 2
-        ? searchDocumentText(doc, trimmed, (idx) => engine.seekToToken(idx))
+        ? searchDocumentText(doc, trimmed, (idx) => engine.navigate(idx, 'palette'))
         : [];
 
     return [...scored, ...textMatches];
