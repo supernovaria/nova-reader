@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { formatKey, keysFor } from '../shared/keymap';
 import { resolveTheme } from '../shared/settings';
 import type { IReaderEngine } from '../shared/types';
-import { updateSettings } from '../storage/settings-store';
+import { keymapSignal, updateSettings } from '../storage/settings-store';
+import { hintsVisible, KeyCaps, withKeys } from './feedback/key-hints';
 
 export interface TopHudProps {
   engine: IReaderEngine;
@@ -55,6 +57,22 @@ export function TopHud(props: TopHudProps) {
   const progressRatio = engine.progressRatio.value;
 
   const [prefersDark, setPrefersDark] = useState<boolean>(getSystemPrefersDark);
+  void keymapSignal.value;
+  const showHints = hintsVisible(settings.showKeyHints);
+  const paletteKeys = keysFor('palette.open', keymapSignal.value);
+
+  // Finishing a text: the progress line glows once (every tier); a medium sitting also
+  // shows its numbers in place of the HUD stats for a few seconds (no new element).
+  const completion = settings.completionReward ? engine.completion.value : null;
+  const [swapSeq, setSwapSeq] = useState<number | null>(null);
+  useEffect(() => {
+    if (!completion || completion.tier !== 2) return;
+    setSwapSeq(completion.seq);
+    const t = setTimeout(() => setSwapSeq(null), 4800);
+    return () => clearTimeout(t);
+  }, [completion?.seq]);
+  const glowSeq = completion && completion.tier >= 1 ? completion.seq : null;
+  const sittingMs = engine.sitting.value.activeMs;
   const [hoverInfo, setHoverInfo] = useState<HoverPreview | null>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
@@ -125,7 +143,7 @@ export function TopHud(props: TopHudProps) {
     const info = computeHoverFromClientX(e.clientX);
     if (info) {
       setHoverInfo(info);
-      engine.seekToToken(info.tokenIdx);
+      engine.navigate(info.tokenIdx, 'progress');
     }
   };
 
@@ -134,7 +152,7 @@ export function TopHud(props: TopHudProps) {
     if (info) {
       setHoverInfo(info);
       if (isDraggingRef.current) {
-        engine.seekToToken(info.tokenIdx);
+        engine.navigate(info.tokenIdx, 'progress');
       }
     }
   };
@@ -207,7 +225,8 @@ export function TopHud(props: TopHudProps) {
         onKeyDown={handleTrackKeyDown}
       >
         <div
-          class="nova-progress-fill"
+          key={glowSeq !== null ? `fill-${glowSeq}` : 'fill'}
+          class={`nova-progress-fill${glowSeq !== null ? ' is-complete-glow' : ''}`}
           style={{
             transform: `scaleX(${Math.max(0, Math.min(1, progressRatio))})`,
             transformOrigin: 'left center',
@@ -255,7 +274,7 @@ export function TopHud(props: TopHudProps) {
         )}
       </div>
 
-      <div class="nova-hud-row">
+      <div class={`nova-hud-row${showHints ? ' is-hints' : ''}${swapSeq !== null ? ' is-reward' : ''}`}>
         <div class="nova-hud-left">
           <span class="nova-hud-title" title={docTitle}>
             {docTitle}
@@ -272,7 +291,13 @@ export function TopHud(props: TopHudProps) {
           )}
         </div>
 
-        <div class="nova-hud-center">
+        <div class={`nova-hud-center${swapSeq !== null ? ' is-swapped' : ''}`}>
+          {swapSeq !== null && completion && (
+            <span key={`swap-${swapSeq}`} class="nova-hud-reward-line" role="status">
+              {completion.words.toLocaleString()} words
+              {sittingMs >= 1000 ? ` · ${formatDuration(sittingMs)}` : ''}
+            </span>
+          )}
           <span
             class={`nova-hud-wpm${targetRampActive && settings.targetWpm > 0 ? ' is-ramping' : ''}`}
             title={
@@ -349,8 +374,8 @@ export function TopHud(props: TopHudProps) {
             type="button"
             class="nova-hud-btn nova-typo-btn"
             onClick={() => props.onToggleTypography?.()}
-            aria-label="Typography & Appearance Studio"
-            title="Typography & Appearance (Aa)"
+            aria-label="Text and appearance"
+            title="Text and appearance"
           >
             <span class="nova-aa-glyph">Aa</span>
           </button>
@@ -359,8 +384,8 @@ export function TopHud(props: TopHudProps) {
             type="button"
             class="nova-hud-btn nova-highlights-btn"
             onClick={() => props.onToggleHighlights?.()}
-            aria-label={`Highlights & Bookmarks (${highlights.length})`}
-            title="Highlights & Bookmarks"
+            aria-label={`Highlights and bookmarks (${highlights.length})`}
+            title={withKeys('Highlights and bookmarks', 'bookmark.sentence')}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
@@ -370,29 +395,30 @@ export function TopHud(props: TopHudProps) {
 
           <button
             type="button"
-            class="nova-hud-btn nova-cmd-btn"
+            class="nova-hud-btn nova-cmd-btn nova-hintable"
             onClick={() => props.onOpenCommandPalette?.()}
-            aria-label="Command Palette"
-            title="Command Palette (Cmd/Ctrl+K)"
+            aria-label="Command palette"
+            title={withKeys('Command palette', 'palette.open')}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8" />
               <path d="m21 21-4.3-4.3" />
             </svg>
-            <span class="nova-kbd-hint">⌘K</span>
+            {paletteKeys.length > 0 && <span class="nova-kbd-hint">{formatKey(paletteKeys[0])}</span>}
           </button>
 
           {props.onClose && (
             <button
               type="button"
-              class="nova-hud-btn nova-close-btn"
+              class="nova-hud-btn nova-close-btn nova-hintable"
               onClick={props.onClose}
               aria-label="Close reader"
-              title="Close (Esc)"
+              title={withKeys('Close', 'ui.close')}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M18 6 6 18M6 6l12 12" />
               </svg>
+              <KeyCaps id="ui.close" max={1} />
             </button>
           )}
         </div>

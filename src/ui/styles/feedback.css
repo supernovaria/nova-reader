@@ -1,1 +1,443 @@
-/* Section card, completion reward, blink and rest cues, key feedback. Loaded after shell.css on every surface. */
+/* Section card, completion reward, blink and rest cues, reading statistics.
+   Loaded after shell.css on every surface. */
+
+/* ===========================
+   End-of-text section chooser (12A)
+   =========================== */
+
+.nova-section-backdrop {
+  z-index: var(--nova-z-card);
+}
+
+.nova-section-card {
+  width: min(440px, 100%);
+  border-radius: var(--nova-radius-sm);
+}
+
+.nova-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px;
+  overflow-y: auto;
+}
+
+.nova-section-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 12px;
+  border: none;
+  border-radius: var(--nova-radius-xs);
+  background: transparent;
+  color: var(--nova-text);
+  font: 400 14.5px/1.3 var(--nova-font-active);
+  text-align: left;
+  cursor: pointer;
+}
+
+.nova-section-row.is-selected {
+  box-shadow: inset 0 0 0 1px var(--nova-orp);
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+}
+
+.nova-section-row:focus-visible {
+  outline: 2px solid var(--nova-orp);
+  outline-offset: 1px;
+}
+
+.nova-section-meta {
+  font-size: var(--nova-text-xs);
+  color: var(--nova-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ===========================
+   Blink nudge (19D) and rest card (19F)
+   =========================== */
+
+.nova-nudge-anchor {
+  display: none;
+}
+
+.nova-stage-viewport :is(.nova-word-grid, .nova-word-pill-layer) {
+  transition-property: opacity;
+  transition-timing-function: var(--nova-ease-in-out);
+}
+
+.nova-stage-viewport[data-nova-blink='out'] :is(.nova-word-grid, .nova-word-pill-layer) {
+  opacity: 0;
+  transition-duration: var(--nova-blink-out, 250ms);
+}
+
+.nova-stage-viewport[data-nova-blink='in'] :is(.nova-word-grid, .nova-word-pill-layer) {
+  transition-duration: var(--nova-blink-in, 250ms);
+}
+
+.nova-blink-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 30px;
+  z-index: var(--nova-z-overlay);
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--nova-text-faint);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 300ms var(--nova-ease-out);
+}
+
+.nova-blink-hint.is-on {
+  opacity: 1;
+}
+
+.nova-rest-card {
+  position: absolute;
+  inset: 0;
+  z-index: var(--nova-z-card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--nova-bg);
+  color: var(--nova-text);
+  font-family: var(--nova-font-active);
+  animation: nova-fade-in 300ms var(--nova-ease-out) both;
+}
+
+@keyframes nova-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.nova-rest-ring {
+  position: relative;
+  width: 76px;
+  height: 76px;
+}
+
+.nova-rest-ring svg {
+  width: 76px;
+  height: 76px;
+  transform: rotate(-90deg);
+}
+
+.nova-rest-ring circle {
+  fill: none;
+  stroke-width: 2;
+}
+
+.nova-rest-track {
+  stroke: var(--nova-border);
+}
+
+.nova-rest-arc {
+  stroke: var(--nova-text-muted);
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation-name: nova-rest-drain;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+@keyframes nova-rest-drain {
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+
+.nova-rest-count {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--nova-text-sm);
+  color: var(--nova-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-rest-title {
+  font-size: 17px;
+}
+
+.nova-rest-sub {
+  min-height: 18px;
+  font-size: 12.5px;
+  color: var(--nova-text-faint);
+}
+
+/* ===========================
+   Completion (20A glow, 20D HUD line, 20F inline rule)
+   =========================== */
+
+@keyframes nova-complete-glow {
+  0% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  35% {
+    box-shadow: 0 0 10px 1px color-mix(in srgb, var(--nova-orp) 80%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.nova-progress-fill.is-complete-glow {
+  animation: nova-complete-glow 600ms var(--nova-ease-in-out) 200ms 1 both;
+}
+
+.nova-hud-center.is-swapped {
+  position: relative;
+}
+
+.nova-hud-center.is-swapped > :not(.nova-hud-reward-line) {
+  animation: nova-hud-hide 4s linear 300ms 1 both;
+}
+
+.nova-hud-reward-line {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  animation: nova-hud-line 4s linear 300ms 1 both;
+}
+
+@keyframes nova-hud-hide {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  8%,
+  80% {
+    opacity: 0;
+  }
+}
+
+@keyframes nova-hud-line {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  8%,
+  80% {
+    opacity: 1;
+  }
+}
+
+.nova-completion-inline {
+  /* Until the text stage offers a slot after the last paragraph, the rule and text sit
+     in a band at the foot of the reading area, the text above fading under it. */
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--nova-z-overlay);
+  padding: 48px 24px 28px;
+  background: linear-gradient(to bottom, transparent, var(--nova-bg) 45%);
+  font-family: var(--nova-font-active);
+  pointer-events: none;
+}
+
+.nova-completion-inner {
+  position: relative;
+  width: min(440px, 100%);
+  margin: 0 auto;
+  padding-right: 28px;
+  pointer-events: auto;
+}
+
+.nova-completion-rule {
+  height: 1px;
+  background: var(--nova-orp);
+  transform-origin: left center;
+  animation: nova-rule-draw 900ms var(--nova-ease-in-out) 300ms 1 both;
+}
+
+@keyframes nova-rule-draw {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.nova-completion-text {
+  margin: 10px 0 0;
+  font-size: var(--nova-text-md);
+  line-height: 1.55;
+  color: var(--nova-text-muted);
+  font-variant-numeric: tabular-nums;
+  animation: nova-fade-in 500ms var(--nova-ease-out) 1000ms 1 both;
+}
+
+.nova-completion-text b {
+  color: var(--nova-text);
+  font-weight: var(--nova-weight-semibold);
+}
+
+.nova-completion-close {
+  position: absolute;
+  top: 12px;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--nova-radius-xs);
+  background: transparent;
+  color: var(--nova-text-faint);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.nova-completion-close:hover {
+  color: var(--nova-text);
+}
+
+/* ===========================
+   Reading statistics (21C)
+   =========================== */
+
+.nova-stats {
+  font-family: var(--nova-font-active);
+  color: var(--nova-text);
+}
+
+.nova-stats-nums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-bottom: 10px;
+  font-size: var(--nova-text-xs);
+  color: var(--nova-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-stats-nums b,
+.nova-stats-trend b {
+  color: var(--nova-text);
+  font-weight: var(--nova-weight-semibold);
+}
+
+.nova-stats-cap {
+  margin: 8px 0 2px;
+  font-size: var(--nova-text-2xs);
+  color: var(--nova-text-faint);
+}
+
+.nova-stats-chart {
+  position: relative;
+}
+
+.nova-stats-chart svg {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.nova-stats-chart text {
+  font: 10px var(--nova-font-active);
+  fill: var(--nova-text-faint);
+}
+
+.nova-stats-axis {
+  stroke: var(--nova-border);
+}
+
+.nova-stats-bar {
+  fill: var(--nova-text-faint);
+  pointer-events: none;
+}
+
+.nova-stats-bar.is-today {
+  fill: var(--nova-orp);
+}
+
+.nova-stats-hit {
+  fill: transparent;
+}
+
+.nova-stats-hit:hover + .nova-stats-bar {
+  fill: var(--nova-text);
+}
+
+.nova-stats-tip {
+  position: absolute;
+  top: -6px;
+  padding: 2px 7px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-xs);
+  background: var(--nova-bg-elevated);
+  font-size: var(--nova-text-2xs);
+  white-space: nowrap;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-stats-trend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--nova-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-stats-line {
+  fill: none;
+  stroke: var(--nova-text-muted);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.nova-stats-dot {
+  fill: var(--nova-orp);
+}
+
+.nova-stats-muted {
+  color: var(--nova-text-muted);
+}
+
+.nova-stats-empty {
+  font-size: var(--nova-text-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-stage-viewport :is(.nova-word-grid, .nova-word-pill-layer),
+  .nova-blink-hint {
+    transition: none;
+  }
+
+  .nova-rest-card,
+  .nova-completion-rule,
+  .nova-completion-text,
+  .nova-progress-fill.is-complete-glow {
+    animation: none;
+  }
+
+  .nova-rest-arc {
+    animation: none;
+  }
+
+  .nova-hud-center.is-swapped > :not(.nova-hud-reward-line) {
+    animation: none;
+    opacity: 0;
+  }
+
+  .nova-hud-reward-line {
+    animation: none;
+    opacity: 1;
+  }
+}

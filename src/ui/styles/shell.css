@@ -218,7 +218,7 @@
   height: 30px;
   min-width: 30px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--nova-radius-xs);
   border: 1px solid var(--nova-border);
   background: transparent;
   color: var(--nova-text);
@@ -226,7 +226,7 @@
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--nova-dur-fast) var(--nova-ease-out), border-color var(--nova-dur-fast) var(--nova-ease-out);
 }
 
 .nova-hud-btn:hover {
@@ -466,23 +466,24 @@
   display: inline-flex;
   align-items: center;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: var(--nova-radius-sm);
   background: var(--nova-bg-subtle);
   border: 1px solid var(--nova-border);
   gap: 2px;
 }
 
 .nova-mode-btn {
+  position: relative;
   padding: 5px 10px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--nova-radius-xs);
   background: transparent;
   color: var(--nova-text-muted);
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: color var(--nova-dur-fast) var(--nova-ease-out), box-shadow var(--nova-dur-fast) var(--nova-ease-out);
 }
 
 .nova-mode-btn:hover {
@@ -490,9 +491,9 @@
 }
 
 .nova-mode-btn.is-active {
-  background: var(--nova-bg-elevated);
-  color: var(--nova-text);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--nova-bg-backdrop) 30%, transparent);
+  background: transparent;
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  box-shadow: inset 0 0 0 1px var(--nova-orp);
 }
 
 .nova-transport {
@@ -507,7 +508,7 @@
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-xs);
   border: 1px solid transparent;
   background: transparent;
   color: var(--nova-text);
@@ -515,7 +516,7 @@
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--nova-dur-fast) var(--nova-ease-out), border-color var(--nova-dur-fast) var(--nova-ease-out);
 }
 
 .nova-ctrl-btn:hover:not(:disabled) {
@@ -566,7 +567,7 @@
   align-items: center;
   gap: 2px;
   padding: 2px 4px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-sm);
   background: var(--nova-bg-subtle);
   border: 1px solid var(--nova-border);
 }
@@ -574,7 +575,7 @@
 .nova-step-btn {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: var(--nova-radius-xs);
 }
 
 .nova-wpm-readout {
@@ -603,7 +604,7 @@
   height: 30px;
   min-width: 32px;
   padding: 0 8px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-xs);
   border: 1px solid var(--nova-border);
   background: transparent;
   color: var(--nova-text-muted);
@@ -611,7 +612,8 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--nova-dur-fast) var(--nova-ease-out), color var(--nova-dur-fast) var(--nova-ease-out),
+    border-color var(--nova-dur-fast) var(--nova-ease-out);
 }
 
 .nova-pill-btn:hover {
@@ -1387,9 +1389,132 @@
   transition: opacity 420ms ease, background-color 420ms ease, border-color 420ms ease;
 }
 
-.nova-reader-shell[data-nova-calm="true"] .nova-hud-row,
+.nova-reader-shell[data-nova-calm="true"] .nova-hud-row {
+  opacity: var(--nova-calm-opacity);
+}
+
+/* The bottom bar recedes leaf by leaf (not as a whole), so one control can still rise
+   to full opacity on its own: the mode pill or WPM readout after a key changed it. */
+.nova-control-bar {
+  --nova-bar-dim: 1;
+}
+
 .nova-reader-shell[data-nova-calm="true"] .nova-control-bar {
-  opacity: 0.08;
+  --nova-bar-dim: var(--nova-calm-opacity);
+}
+
+.nova-reader-shell[data-nova-calm="true"] .nova-control-bar:hover,
+.nova-reader-shell .nova-control-bar:focus-within,
+.nova-reader-shell .nova-control-bar.is-hints {
+  --nova-bar-dim: 1;
+}
+
+.nova-control-bar .nova-mode-btn,
+.nova-control-bar .nova-line-nav-slot,
+.nova-control-bar .nova-transport,
+.nova-control-bar .nova-pacing-cluster > .nova-pill-btn,
+.nova-control-bar .nova-speed-stepper > * {
+  opacity: var(--nova-bar-dim);
+  transition-property: opacity, color, box-shadow, background-color, border-color;
+  transition-duration: var(--nova-dur-slow);
+  transition-timing-function: var(--nova-ease-out);
+}
+
+.nova-mode-switcher,
+.nova-speed-stepper {
+  transition: background-color var(--nova-dur-slow) var(--nova-ease-out), border-color var(--nova-dur-slow) var(--nova-ease-out);
+}
+
+.nova-reader-shell[data-nova-calm="true"] .nova-control-bar:not(:hover):not(:focus-within):not(.is-hints) :is(.nova-mode-switcher, .nova-speed-stepper) {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+/* Key feedback (10F): only the changed pill / number fades up, holds, fades back */
+@keyframes nova-key-flash {
+  0% {
+    opacity: var(--nova-bar-dim);
+  }
+  7.5%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: var(--nova-bar-dim);
+  }
+}
+
+@keyframes nova-key-flash-static {
+  0%,
+  99% {
+    opacity: 1;
+  }
+  100% {
+    opacity: var(--nova-bar-dim);
+  }
+}
+
+.nova-control-bar .nova-mode-btn.is-key-flash,
+.nova-control-bar .nova-wpm-readout.is-key-flash {
+  animation: nova-key-flash var(--nova-dur-flash) var(--nova-ease-in-out) 1 both;
+}
+
+/* Key hints (17A): caps beside the controls while the shortcuts key is held or the
+   shortcut table is open. Outside the controls, so nothing inside the bars moves. */
+.nova-hintable {
+  position: relative;
+}
+
+.nova-key-caps {
+  position: absolute;
+  left: 50%;
+  z-index: 3;
+  display: inline-flex;
+  gap: 2px;
+  transform: translateX(-50%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--nova-dur-fast) var(--nova-ease-out), visibility 0s linear var(--nova-dur-fast);
+}
+
+.nova-control-bar .nova-key-caps {
+  bottom: calc(100% + 5px);
+}
+
+.nova-control-bar .nova-mode-btn .nova-key-caps,
+.nova-control-bar .nova-step-btn .nova-key-caps {
+  bottom: calc(100% + 9px);
+}
+
+.nova-top-hud .nova-key-caps {
+  top: calc(100% + 5px);
+}
+
+.nova-key-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 17px;
+  min-width: 17px;
+  padding: 0 4px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-xs);
+  background: var(--nova-bg-elevated);
+  color: var(--nova-text);
+  font: 500 10px/1 var(--nova-font-mono);
+  white-space: nowrap;
+}
+
+.is-hints .nova-key-caps {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--nova-dur-fast) var(--nova-ease-out), visibility 0s;
+}
+
+.nova-reader-shell .nova-hud-row.is-hints,
+.nova-reader-shell .nova-hud-row.is-reward {
+  opacity: 1;
 }
 
 .nova-reader-shell[data-nova-calm="true"] .nova-top-hud {
@@ -1411,11 +1536,9 @@
 }
 
 .nova-reader-shell[data-nova-calm="true"] .nova-hud-row:hover,
-.nova-reader-shell[data-nova-calm="true"] .nova-control-bar:hover,
 .nova-reader-shell[data-nova-calm="true"] .nova-outline-rail:hover,
 .nova-reader-shell[data-nova-calm="true"] .nova-progress-track:hover,
-.nova-reader-shell .nova-hud-row:focus-within,
-.nova-reader-shell .nova-control-bar:focus-within {
+.nova-reader-shell .nova-hud-row:focus-within {
   opacity: 1;
 }
 
@@ -1423,8 +1546,20 @@
   .nova-top-hud,
   .nova-control-bar,
   .nova-hud-row,
-  .nova-outline-rail {
+  .nova-outline-rail,
+  .nova-control-bar .nova-mode-btn,
+  .nova-control-bar .nova-line-nav-slot,
+  .nova-control-bar .nova-transport,
+  .nova-control-bar .nova-pacing-cluster > .nova-pill-btn,
+  .nova-control-bar .nova-speed-stepper > *,
+  .nova-key-caps {
     transition: none;
+  }
+
+  .nova-control-bar .nova-mode-btn.is-key-flash,
+  .nova-control-bar .nova-wpm-readout.is-key-flash {
+    animation-name: nova-key-flash-static;
+    animation-timing-function: linear;
   }
 }
 
@@ -1512,7 +1647,7 @@
   flex-shrink: 0;
   visibility: hidden;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--nova-radius-xs);
   border: 1px solid var(--nova-orp);
   background: transparent;
   color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));

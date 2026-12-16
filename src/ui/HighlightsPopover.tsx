@@ -172,11 +172,11 @@ export function HighlightsPopover(props: HighlightsPopoverProps) {
                 class="nova-highlight-card"
                 role="button"
                 tabIndex={0}
-                onClick={() => engine.seekToToken(hl.startToken)}
+                onClick={() => engine.navigate(hl.startToken, 'highlight')}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    engine.seekToToken(hl.startToken);
+                    engine.navigate(hl.startToken, 'highlight');
                   }
                 }}
               >
