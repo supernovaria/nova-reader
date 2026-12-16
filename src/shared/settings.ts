@@ -81,7 +81,7 @@ export interface NovaSettings {
   blinkNudge: boolean;
   blinkNudgeIntervalSec: number;
   /** fade: the word fades out and back; flash: the reading area briefly lightens */
-  blinkNudgeStyle: 'fade' | 'flash';
+  blinkNudgeStyle: 'fade' | 'flash' | 'flash-invert';
   blinkNudgeFadeOutMs: number;
   blinkNudgeHoldMs: number;
   blinkNudgeFadeInMs: number;

@@ -93,6 +93,7 @@ describe('default keys match v2 in every mode', () => {
     ['=', {}, 'text.larger'],
     [']', {}, 'text.larger'],
     ['c', {}, 'toggle.citations'],
+    ['a', {}, 'toggle.asides'],
     ['v', {}, 'toggle.tts'],
     ['b', {}, 'bookmark.sentence'],
     ['k', { ctrlKey: true }, 'palette.open'],

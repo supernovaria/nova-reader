@@ -44,6 +44,7 @@ export type ActionId =
   | 'text.smaller'
   | 'text.larger'
   | 'toggle.citations'
+  | 'toggle.asides'
   | 'toggle.tts'
   | 'bookmark.sentence'
   | 'palette.open'
@@ -129,6 +130,7 @@ export const ACTIONS: readonly ActionDef[] = [
   def('text.larger', 'Larger text', 'text', ['=', ']'], { repeat: true, flash: 'textSize' }),
 
   def('toggle.citations', 'Hide citations', 'tools', ['c'], { flash: 'toggle' }),
+  def('toggle.asides', 'Dim asides', 'tools', ['a'], { flash: 'toggle' }),
   def('toggle.tts', 'Read aloud', 'tools', ['v'], { flash: 'toggle' }),
   def('bookmark.sentence', 'Bookmark sentence', 'tools', ['b']),
   def('palette.open', 'Command palette', 'tools', ['Mod+k'], { allowInEditable: true }),

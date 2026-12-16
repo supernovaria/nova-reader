@@ -267,6 +267,18 @@ export function ControlBar(props: ControlBarProps) {
 
         <button
           type="button"
+          class={`nova-pill-btn nova-hintable${settings.dimAsides ? ' is-active' : ''}`}
+          aria-pressed={settings.dimAsides}
+          onClick={() => updateSettings({ dimAsides: !settings.dimAsides })}
+          aria-label="Dim asides"
+          title={withKeys('Dim asides: grey out text in parentheses, quotes or dash asides', 'toggle.asides')}
+        >
+          ( )
+          <KeyCaps id="toggle.asides" max={1} />
+        </button>
+
+        <button
+          type="button"
           class={`nova-pill-btn nova-hintable${settings.ttsEnabled ? ' is-active' : ''}`}
           aria-pressed={settings.ttsEnabled}
           onClick={() => engine.toggleTts()}

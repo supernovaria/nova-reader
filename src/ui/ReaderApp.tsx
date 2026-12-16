@@ -339,6 +339,7 @@ export function ReaderApp(props: ReaderAppProps) {
     'text.smaller': () => changeTextSize(-1),
     'text.larger': () => changeTextSize(1),
     'toggle.citations': () => engine.toggleSkipCitations(),
+    'toggle.asides': () => updateSettings({ dimAsides: !engine.settings.value.dimAsides }),
     'toggle.tts': () => engine.toggleTts(),
     'bookmark.sentence': () => void engine.bookmarkCurrentSentence(),
     'palette.open': () => {

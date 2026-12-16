@@ -291,6 +291,35 @@ describe('bar and feedback (S4)', () => {
     updateSettings({ blinkNudgeStyle: 'fade' });
   });
 
+  it('blink nudge in the inverted style uses the flash timing and the opposite colour', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    updateSettings({ blinkNudgeStyle: 'flash-invert' });
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    resetBlinkHintForTests(true);
+    setNudge(engine, { seq: 4, kind: 'blink', holdMs: 320 });
+    await vi.advanceTimersByTimeAsync(110);
+    const viewport = container.querySelector('.nova-stage-viewport')!;
+    expect(viewport.getAttribute('data-nova-blink-style')).toBe('flash-invert');
+    expect((viewport as HTMLElement).style.getPropertyValue('--nova-blink-out')).toBe('80ms');
+    await vi.advanceTimersByTimeAsync(330);
+    expect(viewport.hasAttribute('data-nova-blink-style')).toBe(false);
+    updateSettings({ blinkNudgeStyle: 'fade' });
+  });
+
+  it('the ( ) button and the a key toggle dim asides', async () => {
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    const btn = container.querySelector<HTMLButtonElement>('button[aria-label="Dim asides"]')!;
+    expect(btn).not.toBeNull();
+    const before = engine.settings.value.dimAsides;
+    btn.click();
+    await flushUi();
+    expect(engine.settings.value.dimAsides).toBe(!before);
+    press('a');
+    await flushUi();
+    expect(engine.settings.value.dimAsides).toBe(before);
+  });
+
   it('try blink nudge fires one cue now without moving the cursor', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     updateSettings({ blinkNudgeStyle: 'flash' });

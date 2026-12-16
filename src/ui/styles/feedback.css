@@ -86,12 +86,16 @@
   pointer-events: none;
 }
 
-.nova-stage-viewport[data-nova-blink-style='flash'][data-nova-blink='out'] .nova-blink-flash {
+.nova-stage-viewport[data-nova-blink-style='flash-invert'] .nova-blink-flash {
+  background: var(--nova-blink-flash-invert);
+}
+
+.nova-stage-viewport[data-nova-blink-style^='flash'][data-nova-blink='out'] .nova-blink-flash {
   opacity: 1;
   transition: opacity var(--nova-blink-out, 80ms) var(--nova-ease-out);
 }
 
-.nova-stage-viewport[data-nova-blink-style='flash'][data-nova-blink='in'] .nova-blink-flash {
+.nova-stage-viewport[data-nova-blink-style^='flash'][data-nova-blink='in'] .nova-blink-flash {
   opacity: 0;
   transition: opacity var(--nova-blink-in, 180ms) var(--nova-ease-in-out);
 }

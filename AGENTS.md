@@ -111,7 +111,7 @@ with faint context either side) · `,`/`s` slower · `/`/`d` faster · `w` speed
 `[`/`]`) reading text size only · ←/→ word · ↑/↓ paragraph (Reader: line; Shift: paragraph) ·
 `j`/`k` hold-to-glide scroll · Ctrl+d / Ctrl+u half page · `g g`/`G` top/bottom · `'` back to your
 line · Backspace go back · `r` rewind sentence · `m` cycle mode · `1`–`4` RSVP / Guided / Split /
-Reader · `b` bookmark · `v` read aloud · `c` hide citations · `i` card for the nearest reference ·
+Reader · `b` bookmark · `v` read aloud · `c` hide citations · `a` dim asides · `i` card for the nearest reference ·
 Ctrl/⌘+K palette · Ctrl/⌘+F search (F3 / Ctrl/⌘+G next, Shift for previous; Enter / Shift+Enter in
 the search field) · Ctrl/⌘+, all settings · `?` shortcut table (hold: key caps on the controls) · Esc
 close (fixed).

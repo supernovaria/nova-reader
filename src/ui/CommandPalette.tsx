@@ -208,7 +208,7 @@ export function CommandPalette(props: CommandPaletteProps) {
           id: 'action:try-blink',
           category: 'action',
           label: 'Try blink nudge',
-          badge: settings.blinkNudgeStyle === 'flash' ? 'Flash' : 'Fade',
+          badge: settings.blinkNudgeStyle === 'flash' ? 'Flash' : settings.blinkNudgeStyle === 'flash-invert' ? 'Inverted' : 'Fade',
           keywords: 'blink nudge flash fade eyes try test preview',
           run: () => engine.tryBlinkNudge(),
         },

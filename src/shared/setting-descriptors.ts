@@ -297,17 +297,18 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
   {
     key: 'blinkNudgeStyle',
     label: 'Blink cue',
-    description: 'Fade: the word fades out and back. Flash: the reading area briefly lightens.',
+    description: 'Fade: the word fades out and back. Flash: the reading area briefly lightens. Inverted: it briefly flips to the opposite of your theme (dark on light themes, light on dark ones).',
     group: 'pacing',
     control: {
       type: 'segmented',
       options: [
         { value: 'fade', label: 'Fade' },
         { value: 'flash', label: 'Flash' },
+        { value: 'flash-invert', label: 'Inverted' },
       ],
     },
     default: 'fade',
-    keywords: ['blink', 'eyes', 'flash', 'fade'],
+    keywords: ['blink', 'eyes', 'flash', 'fade', 'invert', 'inverted', 'opposite'],
     enabledWhen: (s) => s.blinkNudge,
   },
   num('blinkNudgeIntervalSec', 'Blink nudge every', 'pacing', 25, 10, 120, 5, {

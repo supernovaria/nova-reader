@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { BLINK_FLASH_HOLD_MS, BLINK_FLASH_IN_MS, BLINK_FLASH_OUT_MS } from '../../shared/blink';
+import { BLINK_FLASH_HOLD_MS, BLINK_FLASH_IN_MS, BLINK_FLASH_OUT_MS, isFlashStyle } from '../../shared/blink';
 import type { IReaderEngine, NudgeEvent } from '../../shared/types';
 import { readUiState, writeUiState } from '../../storage/settings-store';
 
@@ -48,7 +48,7 @@ export function NudgeCue(props: NudgeCueProps) {
       typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     // Flash: the reading area briefly lightens. Under reduced motion it falls back to the
     // plain fade, which then has no transitions (a static dim).
-    const flash = settings.blinkNudgeStyle === 'flash' && !reduced;
+    const flash = isFlashStyle(settings.blinkNudgeStyle) && !reduced;
     let out: number;
     let back: number;
     let hold: number;
@@ -62,7 +62,7 @@ export function NudgeCue(props: NudgeCueProps) {
       hold = Math.max(0, nudge.holdMs - settings.blinkNudgeFadeOutMs - settings.blinkNudgeFadeInMs) ||
         settings.blinkNudgeHoldMs;
     }
-    if (flash) viewport.setAttribute('data-nova-blink-style', 'flash');
+    if (flash) viewport.setAttribute('data-nova-blink-style', settings.blinkNudgeStyle);
     else viewport.removeAttribute('data-nova-blink-style');
     setHintText(flash ? 'blink when the screen flashes' : 'blink when the word fades');
     viewport.style.setProperty('--nova-blink-out', `${out}ms`);

@@ -4,6 +4,7 @@
   /* Surfaces */
   --nova-bg: #faf9f6;
   --nova-blink-flash: #ffffff;
+  --nova-blink-flash-invert: #1c1b19;
   --nova-bg-elevated: #ffffff;
   --nova-bg-subtle: #f1efe9;
   --nova-bg-backdrop: rgba(18, 18, 20, 0.56);
@@ -38,6 +39,7 @@
 [data-nova-theme="sepia"] {
   --nova-bg: #f4ecd8;
   --nova-blink-flash: #fffbf1;
+  --nova-blink-flash-invert: #2e2418;
   --nova-bg-elevated: #fbf5e6;
   --nova-bg-subtle: #e9dec4;
   --nova-bg-backdrop: rgba(34, 26, 16, 0.58);
@@ -58,6 +60,7 @@
 [data-nova-theme="dark"] {
   --nova-bg: #18181b;
   --nova-blink-flash: #4b4b52;
+  --nova-blink-flash-invert: #ebe9e4;
   --nova-bg-elevated: #222226;
   --nova-bg-subtle: #2a2a30;
   --nova-bg-backdrop: rgba(6, 6, 8, 0.72);
@@ -78,6 +81,7 @@
 [data-nova-theme="oled"] {
   --nova-bg: #000000;
   --nova-blink-flash: #3a3a3d;
+  --nova-blink-flash-invert: #e4e2dd;
   --nova-bg-elevated: #0d0d0f;
   --nova-bg-subtle: #16161a;
   --nova-bg-backdrop: rgba(0, 0, 0, 0.84);
