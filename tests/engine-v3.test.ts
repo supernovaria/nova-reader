@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ReaderEngine } from '../src/engine/reader-engine';
+import { findBackMatterStart, ReaderEngine } from '../src/engine/reader-engine';
 import { completionTier, ReadTracker, SCROLL_WPM_CAP } from '../src/engine/read-tracker';
 import { classifyHeading, findBackSections } from '../src/engine/sections';
 import { assembleDocument } from '../src/ingestion/assemble';
@@ -91,6 +91,26 @@ describe('back-matter sections', () => {
     expect(lemma.startToken).toBeGreaterThan(appA.startToken);
     expect(lemma.startToken).toBeLessThan(appA.endToken);
     expect(secs.every((s) => s.words > 0 && s.endToken > s.startToken)).toBe(true);
+  });
+
+  it('finds back matter early in the text when main sections precede it (long appendices)', () => {
+    // arXiv 2407.04622: acknowledgements and references at ~15% of the text, then pages of prompt listings
+    const md = [
+      '# Paper',
+      '## 1 Introduction', para('Intro', 6),
+      '## 2 Related Work', para('Related', 6),
+      '## 3 Methods', para('Methods', 6),
+      '## 5 Conclusion', para('Closing', 4),
+      '## 6 Acknowledgements', 'We thank the reviewers.',
+      '## References', '1. Smith, J. A study. 2020.',
+      '## Appendix A Results by task type', para('Table', 6),
+      '## Appendix H Prompt Templates', para('Prompt', 200),
+    ].join('\n\n');
+    const doc = makeDoc(md);
+    const secs = findBackSections(doc);
+    expect(secs.map((s) => s.title)).toEqual(['6 Acknowledgements', 'References', 'Appendix A Results by task type', 'Appendix H Prompt Templates']);
+    expect(secs[0].startToken / doc.tokens.length).toBeLessThan(0.33);
+    expect(findBackMatterStart(doc)).toBe(secs[0].startToken);
   });
 
   it('ignores back-matter headings early in the text (tables of contents)', () => {

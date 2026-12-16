@@ -24,8 +24,32 @@ const COMMENTS_RE =
 /** Lettered appendix headings ("A Proofs", "B.2 Setup") that follow other back matter */
 const LETTERED_RE = /^[A-Z](?:\.\d+)*\.?\s+\S/;
 
-/** Back matter before this share of the text is a table of contents or similar, not the real thing */
+/** Back matter past this share of the text always counts */
 const MIN_BACK_MATTER_SHARE = 0.33;
+/** Earlier, it counts once at least this many main sections (same or higher level) precede it,
+    so a table of contents or a stray early heading can't match. Papers with long appendices
+    (prompt listings, proofs) often start their back matter well before a third of the text. */
+const MIN_MAIN_SECTIONS_BEFORE = 2;
+/** ...but never in the first few percent of the text */
+const MIN_EARLY_SHARE = 0.03;
+
+/**
+ * Whether a back-matter heading at index `i` is real back matter rather than a table of
+ * contents entry or similar: far enough into the text, or preceded by enough main sections.
+ */
+export function isPlausibleBackMatter(doc: NovaDocument, i: number): boolean {
+  const n = doc.tokens.length;
+  const h = doc.headings[i];
+  if (!h) return false;
+  if (h.startToken >= n * MIN_BACK_MATTER_SHARE) return true;
+  if (h.startToken < n * MIN_EARLY_SHARE) return false;
+  let main = 0;
+  for (let j = 0; j < i; j++) {
+    const p = doc.headings[j];
+    if (p.level <= h.level && p.startToken < h.startToken && !classifyHeading(p.title)) main++;
+  }
+  return main >= MIN_MAIN_SECTIONS_BEFORE;
+}
 /** A comments heading this close to the start is the article's own heading */
 const MIN_COMMENTS_TOKEN = 50;
 
@@ -55,7 +79,6 @@ export function findBackSections(doc: NovaDocument): DocSection[] {
   const sections: DocSection[] = [];
   const n = doc.tokens.length;
   if (n === 0) return sections;
-  const minToken = n * MIN_BACK_MATTER_SHARE;
   const hs = doc.headings;
   let backMatterStarted = false;
   let coveredUntil = -1;
@@ -67,7 +90,7 @@ export function findBackSections(doc: NovaDocument): DocSection[] {
     if (kind === 'comments') {
       if (h.startToken < MIN_COMMENTS_TOKEN) kind = null;
     } else if (kind) {
-      if (h.startToken < minToken) kind = null;
+      if (!isPlausibleBackMatter(doc, i)) kind = null;
     } else if (backMatterStarted && LETTERED_RE.test(h.title.trim())) {
       kind = 'appendix';
     }

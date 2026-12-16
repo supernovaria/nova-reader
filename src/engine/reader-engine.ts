@@ -34,7 +34,7 @@ import {
 import { buildPrefixMsArrays, getTokenDelayMs, logisticEase } from './timing';
 import { createTtsController, type TtsController } from './tts-controller';
 import { completionTier, ReadTracker } from './read-tracker';
-import { findBackSections, sectionAt } from './sections';
+import { findBackSections, isPlausibleBackMatter, sectionAt } from './sections';
 import { dayKey, sendStatsDelta } from '../storage/stats-store';
 
 const SESSION_SAVE_DEBOUNCE_MS = 400;
@@ -168,12 +168,12 @@ function buildSyntheticChunk(
 const BACK_MATTER_RE =
   /^(?:(?:\d+|[A-Z])(?:\.\d+)*\.?\s+)?(?:references|bibliography|works cited|literature cited|acknowledge?ments?|appendix|appendices|supplementary (?:materials?|information)|supplemental materials?)\b/i;
 
-/** First back-matter heading (past the first third, so a TOC can't match), as a token index. */
+/** First back-matter heading, as a token index (see isPlausibleBackMatter for what counts). */
 export function findBackMatterStart(d: NovaDocument): number | null {
-  const minToken = d.tokens.length * 0.33;
-  for (const h of d.headings) {
-    if (h.startToken < minToken) continue;
-    if (BACK_MATTER_RE.test(h.title.trim())) return h.startToken;
+  for (let i = 0; i < d.headings.length; i++) {
+    const h = d.headings[i];
+    if (!BACK_MATTER_RE.test(h.title.trim())) continue;
+    if (isPlausibleBackMatter(d, i)) return h.startToken;
   }
   return null;
 }
