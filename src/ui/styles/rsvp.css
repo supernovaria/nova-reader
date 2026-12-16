@@ -102,6 +102,8 @@
 .nova-rsvp-context {
   flex-shrink: 0;
   white-space: pre;
+  /* Context words sit on the word's baseline at a fraction of its size (rsvpPauseContextScale) */
+  font-size: calc(var(--nova-rsvp-context-scale, 0.8) * 1em);
   color: var(--nova-text);
   font-weight: var(--nova-weight-regular);
   font-style: normal;

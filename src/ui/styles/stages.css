@@ -156,7 +156,7 @@
   left: 0;
   overflow: hidden;
   border-radius: 5px;
-  background: var(--nova-orp);
+  background: var(--nova-pill-bg, var(--nova-orp));
   opacity: 0;
   transition: transform 70ms ease-out, width 70ms ease-out, height 70ms ease-out;
   will-change: transform;
@@ -166,13 +166,13 @@
   position: absolute;
   top: 0;
   left: 0;
-  color: #fff;
+  color: var(--nova-pill-fg, #fff);
   transition: transform 70ms ease-out;
   will-change: transform;
 }
 
 .nova-word-pill-ink * {
-  color: #fff !important;
+  color: var(--nova-pill-fg, #fff) !important;
   background: transparent !important;
   opacity: 1 !important;
   text-decoration-color: currentColor;

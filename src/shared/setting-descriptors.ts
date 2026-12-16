@@ -369,6 +369,10 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
     description: 'The small repeated marks beside the word: open quote, open parenthesis, heading marker.',
     keywords: ['quote', 'parenthesis', 'heading'],
   }),
+  num('rsvpPauseContextScale', 'Context size when paused in place', 'rsvp', 0.8, 0.4, 1, 0.05, {
+    description: 'Size of the faint surrounding words shown when you pause RSVP with the . key; 1 is the same size as the word.',
+    keywords: ['pause', 'context', 'surrounding', 'words', 'size', 'smaller'],
+  }),
   {
     key: 'rsvpHeadingWeight',
     label: 'Heading words',

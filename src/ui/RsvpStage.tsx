@@ -299,6 +299,7 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
 
   const stageStyle = {
     '--nova-rsvp-cue-opacity': String(settings.rsvpCueOpacity),
+    '--nova-rsvp-context-scale': String(settings.rsvpPauseContextScale),
   } as JSX.CSSProperties;
 
   return (

@@ -151,6 +151,8 @@ export interface NovaSettings {
   rsvpSplitLongWords: boolean;
   /** Opacity of the small repeated RSVP cues (open quote / parenthesis, heading marker) */
   rsvpCueOpacity: number;
+  /** Size of the faint context words shown when RSVP is paused with `.` (1 = same as the word) */
+  rsvpPauseContextScale: number;
   rsvpHeadingWeight: 'bold' | 'semibold';
   proseFontSize: number;
   proseMeasureCh: number;

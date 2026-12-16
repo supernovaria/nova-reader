@@ -74,7 +74,11 @@
   --nova-focus-line: rgba(255, 107, 107, 0.78);
   --nova-hl-word-bg: rgba(255, 107, 107, 0.22);
   --nova-hl-word-fg: #ffd5d5;
-  --nova-hl-sentence-bg: rgba(255, 107, 107, 0.08);
+  /* Pill: a deeper red than the ORP letter so white text stays readable (5.1:1);
+     the sentence wash is a neutral lift rather than a red tint */
+  --nova-pill-bg: #bf443d;
+  --nova-pill-fg: #ffffff;
+  --nova-hl-sentence-bg: rgba(255, 255, 255, 0.065);
   --nova-hl-saved-bg: rgba(234, 179, 8, 0.26);
 }
 
@@ -95,7 +99,9 @@
   --nova-focus-line: rgba(255, 107, 107, 0.82);
   --nova-hl-word-bg: rgba(255, 107, 107, 0.24);
   --nova-hl-word-fg: #ffe0e0;
-  --nova-hl-sentence-bg: rgba(255, 107, 107, 0.09);
+  --nova-pill-bg: #bf443d;
+  --nova-pill-fg: #ffffff;
+  --nova-hl-sentence-bg: rgba(255, 255, 255, 0.065);
   --nova-hl-saved-bg: rgba(234, 179, 8, 0.28);
 }
 
