@@ -14,6 +14,10 @@ const FONT_FILES = JSON.parse(readFileSync(resolve(rootDir, 'src/shared/font-lis
   return [`node_modules/@fontsource/${face.package}/files/${name}`, name];
 });
 
+// One version for every build (package.json and manifest.json are bumped together)
+const PKG_VERSION = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version;
+const define = { __NOVA_VERSION__: JSON.stringify(PKG_VERSION) };
+
 const STATIC_ASSETS = [
   ['src/ui/styles/fonts.css', 'fonts.css'],
   ['src/entrypoints/reader.html', 'reader.html'],
@@ -56,6 +60,7 @@ async function build() {
     jsxImportSource: 'preact',
     loader: { '.css': 'text' },
     external: ['canvas'],
+    define,
     logLevel: 'info',
   });
 
@@ -81,6 +86,7 @@ async function build() {
     jsxImportSource: 'preact',
     loader: { '.css': 'css' },
     external: ['canvas'],
+    define,
     logLevel: 'info',
   });
 }
