@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { BLINK_FLASH_HOLD_MS, BLINK_FLASH_IN_MS, BLINK_FLASH_OUT_MS } from '../../shared/blink';
 import type { IReaderEngine, NudgeEvent } from '../../shared/types';
 import { readUiState, writeUiState } from '../../storage/settings-store';
 
@@ -19,8 +20,9 @@ export function resetBlinkHintForTests(seen: boolean | null = null): void {
 
 /**
  * Blink nudge (19D): at a sentence end the engine holds progression and the reading
- * word (RSVP word, Guided pill) fades to the background and back, like an eyelid. The
- * first time, a quiet line says what it is for.
+ * word (RSVP word, Guided pill) fades to the background and back, like an eyelid; with
+ * the flash style the whole reading area briefly lightens instead. The first time, a
+ * quiet line says what it is for.
  * Rest card (19F): "Look far away" with a whole-second countdown. It can only be
  * skipped by holding Space for the configured time; a tap does nothing.
  */
@@ -30,6 +32,7 @@ export function NudgeCue(props: NudgeCueProps) {
   const nudge = engine.nudge.value;
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [hintOn, setHintOn] = useState(false);
+  const [hintText, setHintText] = useState('blink when the word fades');
   const [rest, setRest] = useState<NudgeEvent | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(REST_SECONDS);
   const [holding, setHolding] = useState(false);
@@ -43,15 +46,33 @@ export function NudgeCue(props: NudgeCueProps) {
     if (!viewport) return;
     const reduced =
       typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const out = reduced ? 0 : settings.blinkNudgeFadeOutMs;
-    const back = reduced ? 0 : settings.blinkNudgeFadeInMs;
-    const hold = Math.max(0, nudge.holdMs - settings.blinkNudgeFadeOutMs - settings.blinkNudgeFadeInMs) ||
-      settings.blinkNudgeHoldMs;
+    // Flash: the reading area briefly lightens. Under reduced motion it falls back to the
+    // plain fade, which then has no transitions (a static dim).
+    const flash = settings.blinkNudgeStyle === 'flash' && !reduced;
+    let out: number;
+    let back: number;
+    let hold: number;
+    if (flash) {
+      out = BLINK_FLASH_IN_MS;
+      back = BLINK_FLASH_OUT_MS;
+      hold = BLINK_FLASH_HOLD_MS;
+    } else {
+      out = reduced ? 0 : settings.blinkNudgeFadeOutMs;
+      back = reduced ? 0 : settings.blinkNudgeFadeInMs;
+      hold = Math.max(0, nudge.holdMs - settings.blinkNudgeFadeOutMs - settings.blinkNudgeFadeInMs) ||
+        settings.blinkNudgeHoldMs;
+    }
+    if (flash) viewport.setAttribute('data-nova-blink-style', 'flash');
+    else viewport.removeAttribute('data-nova-blink-style');
+    setHintText(flash ? 'blink when the screen flashes' : 'blink when the word fades');
     viewport.style.setProperty('--nova-blink-out', `${out}ms`);
     viewport.style.setProperty('--nova-blink-in', `${back}ms`);
     viewport.setAttribute('data-nova-blink', 'out');
     const t1 = setTimeout(() => viewport.setAttribute('data-nova-blink', 'in'), out + hold);
-    const t2 = setTimeout(() => viewport.removeAttribute('data-nova-blink'), out + hold + back);
+    const t2 = setTimeout(() => {
+      viewport.removeAttribute('data-nova-blink');
+      viewport.removeAttribute('data-nova-blink-style');
+    }, out + hold + back);
 
     let t3: ReturnType<typeof setTimeout> | null = null;
     const showHint = () => {
@@ -77,6 +98,7 @@ export function NudgeCue(props: NudgeCueProps) {
       clearTimeout(t2);
       if (t3) clearTimeout(t3);
       viewport.removeAttribute('data-nova-blink');
+      viewport.removeAttribute('data-nova-blink-style');
     };
   }, [nudge?.seq]);
 
@@ -156,8 +178,9 @@ export function NudgeCue(props: NudgeCueProps) {
   return (
     <>
       <span ref={anchorRef} class="nova-nudge-anchor" aria-hidden="true" />
+      <div class="nova-blink-flash" aria-hidden="true" />
       <div class={`nova-blink-hint${hintOn ? ' is-on' : ''}`} aria-hidden={!hintOn}>
-        blink when the word fades
+        {hintText}
       </div>
       {rest && (
         <div class="nova-rest-card" role="dialog" aria-modal="true" aria-label="Rest your eyes">

@@ -1,4 +1,5 @@
 import { computed, effect, signal, type ReadonlySignal } from '@preact/signals';
+import { blinkNudgeTotalMs } from '../shared/blink';
 import { type NovaSettings } from '../shared/settings';
 import {
   TokenFlag,
@@ -1140,6 +1141,26 @@ export class ReaderEngine implements IReaderEngine {
     if (this._nudge.value?.kind === 'rest') this._nudge.value = null;
   }
 
+  private tryBlinkTimer: ReturnType<typeof setTimeout> | null = null;
+
+  tryBlinkNudge(): void {
+    if (this.resting) return;
+    const s = this.settings.value;
+    const total = blinkNudgeTotalMs(s);
+    if (this.playing.value) {
+      // Held at the next word boundary, like a scheduled blink
+      this.pendingBlinkMs = total;
+      return;
+    }
+    this.emitNudge('blink', total);
+    const seq = this.nudgeSeq;
+    if (this.tryBlinkTimer) clearTimeout(this.tryBlinkTimer);
+    this.tryBlinkTimer = setTimeout(() => {
+      this.tryBlinkTimer = null;
+      if (this._nudge.value?.kind === 'blink' && this._nudge.value.seq === seq) this._nudge.value = null;
+    }, total);
+  }
+
   private emitNudge(kind: 'blink' | 'rest', holdMs: number): void {
     this.nudgeSeq += 1;
     this._nudge.value = { seq: this.nudgeSeq, kind, holdMs };
@@ -1400,7 +1421,7 @@ export class ReaderEngine implements IReaderEngine {
       (flags & (TokenFlag.SentenceEnd | TokenFlag.BlockEnd)) &&
       now - this.blinkClockStart >= s.blinkNudgeIntervalSec * 1000
     ) {
-      this.pendingBlinkMs = s.blinkNudgeFadeOutMs + s.blinkNudgeHoldMs + s.blinkNudgeFadeInMs;
+      this.pendingBlinkMs = blinkNudgeTotalMs(s);
     }
   }
 

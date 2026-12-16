@@ -20,7 +20,7 @@ export interface SettingsSheetProps {
   engine: IReaderEngine;
 }
 
-export function SettingsSheet(_props: SettingsSheetProps) {
+export function SettingsSheet(props: SettingsSheetProps) {
   useEffect(() => loadSettingsUiState(), []);
   const open = settingsSheetOpen.value;
   // Consumed once per opening
@@ -31,6 +31,11 @@ export function SettingsSheet(_props: SettingsSheetProps) {
 
   const close = () => {
     settingsSheetOpen.value = false;
+  };
+  // Try the blink cue on the article itself: the sheet steps aside first
+  const tryBlink = () => {
+    close();
+    setTimeout(() => props.engine.tryBlinkNudge(), 200);
   };
 
   return (
@@ -50,6 +55,13 @@ export function SettingsSheet(_props: SettingsSheetProps) {
           onAdvancedChange={setAdvancedSettings}
           onClose={close}
           focusGroup={settingsFocusGroup.value}
+          rowExtras={{
+            blinkNudgeStyle: (
+              <button type="button" class="nova-set-link nova-set-try" onClick={tryBlink} title="Close settings and show one blink cue">
+                Try
+              </button>
+            ),
+          }}
         />
       </div>
     </div>

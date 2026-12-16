@@ -289,9 +289,25 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
     enabledWhen: (s) => s.backStepOnResume,
   }),
   toggle('blinkNudge', 'Blink nudge', 'pacing', true, {
-    description: 'Now and then the word fades out and back at a sentence end, as a cue to blink.',
+    description: 'Now and then, at a sentence end, reading pauses for a moment as a cue to blink.',
     keywords: ['break', 'eyes', 'fatigue'],
   }),
+  {
+    key: 'blinkNudgeStyle',
+    label: 'Blink cue',
+    description: 'Fade: the word fades out and back. Flash: the reading area briefly lightens.',
+    group: 'pacing',
+    control: {
+      type: 'segmented',
+      options: [
+        { value: 'fade', label: 'Fade' },
+        { value: 'flash', label: 'Flash' },
+      ],
+    },
+    default: 'fade',
+    keywords: ['blink', 'eyes', 'flash', 'fade'],
+    enabledWhen: (s) => s.blinkNudge,
+  },
   num('blinkNudgeIntervalSec', 'Blink nudge every', 'pacing', 25, 10, 120, 5, {
     unit: 's',
     enabledWhen: (s) => s.blinkNudge,

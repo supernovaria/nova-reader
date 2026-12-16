@@ -4,6 +4,7 @@
  * keyboard editor and the reading statistics. Used by the in-reader sheet and the
  * options page.
  */
+import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ACTIONS, type ActionId } from '../../shared/actions';
 import type { Keymap } from '../../shared/keymap';
@@ -48,6 +49,8 @@ export interface SettingsViewProps {
   onClose?: () => void;
   /** Scroll to this group when shown */
   focusGroup?: string | null;
+  /** Extra controls shown in a setting's row, by setting key (e.g. a "Try" button) */
+  rowExtras?: Partial<Record<keyof NovaSettings, ComponentChildren>>;
 }
 
 export function SettingsView(props: SettingsViewProps) {
@@ -173,7 +176,7 @@ export function SettingsView(props: SettingsViewProps) {
                     {g.items.map((d) => {
                       const hideInfo = Boolean(d.info) && d.info === lastInfo;
                       if (d.info) lastInfo = d.info;
-                      return <SettingRow key={d.key} descriptor={d} settings={settings} onChange={onChange} query={q} hideInfo={hideInfo} />;
+                      return <SettingRow key={d.key} descriptor={d} settings={settings} onChange={onChange} query={q} hideInfo={hideInfo} extra={props.rowExtras?.[d.key]} />;
                     })}
                   </div>
                 )}

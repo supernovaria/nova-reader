@@ -90,6 +90,13 @@ describe('setting descriptors', () => {
     expect(s.rsvpHeadingWeight).toBe('bold');
   });
 
+  it('blink cue style defaults to fade, keeps flash, and rejects unknown values', () => {
+    expect(DEFAULT_SETTINGS.blinkNudgeStyle).toBe('fade');
+    expect(validateSettings({ settingsVersion: 4 }).blinkNudgeStyle).toBe('fade');
+    expect(validateSettings({ blinkNudgeStyle: 'flash' }).blinkNudgeStyle).toBe('flash');
+    expect(validateSettings({ blinkNudgeStyle: 'strobe' }).blinkNudgeStyle).toBe('fade');
+  });
+
   it('migrate font ids by exact match before the v1 font-stack patterns', () => {
     expect(validateSettings({ fontFamily: 'atkinson' }).fontFamily).toBe('atkinson-next');
     expect(validateSettings({ fontFamily: 'inter' }).fontFamily).toBe('inter');

@@ -80,6 +80,8 @@ export interface NovaSettings {
   // Blink nudge (word fades out and back at a sentence end) and rest reminder
   blinkNudge: boolean;
   blinkNudgeIntervalSec: number;
+  /** fade: the word fades out and back; flash: the reading area briefly lightens */
+  blinkNudgeStyle: 'fade' | 'flash';
   blinkNudgeFadeOutMs: number;
   blinkNudgeHoldMs: number;
   blinkNudgeFadeInMs: number;

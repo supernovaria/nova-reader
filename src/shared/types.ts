@@ -323,6 +323,12 @@ export interface IReaderEngine {
    * when its countdown ran out. Playback resumes; until then play() does nothing.
    */
   finishRest(how: 'skipped' | 'completed'): void;
+  /**
+   * Fires one blink nudge now in the current style, to try it out. While playing it waits
+   * for the next word boundary and holds progression as usual; when paused it plays at once.
+   * Never moves the cursor or the reading position.
+   */
+  tryBlinkNudge(): void;
   readonly sitting: ReadonlySignal<SittingStats>;
   readonly completion: Signal<CompletionEvent | null>;
   /** Reader mode: the stage scrolled to the end of the main text (marks finishing it) */

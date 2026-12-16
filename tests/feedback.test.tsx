@@ -271,6 +271,43 @@ describe('bar and feedback (S4)', () => {
     expect(viewport.hasAttribute('data-nova-blink')).toBe(false);
   });
 
+  it('blink nudge in the flash style lightens the reading area and clears', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    updateSettings({ blinkNudgeStyle: 'flash' });
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    resetBlinkHintForTests(true);
+    setNudge(engine, { seq: 3, kind: 'blink', holdMs: 320 });
+    await vi.advanceTimersByTimeAsync(110);
+    const viewport = container.querySelector('.nova-stage-viewport')!;
+    expect(container.querySelector('.nova-blink-flash')).not.toBeNull();
+    expect(viewport.getAttribute('data-nova-blink-style')).toBe('flash');
+    expect(viewport.getAttribute('data-nova-blink')).toBe('out');
+    expect((viewport as HTMLElement).style.getPropertyValue('--nova-blink-out')).toBe('80ms');
+    await vi.advanceTimersByTimeAsync(140);
+    expect(viewport.getAttribute('data-nova-blink')).toBe('in');
+    await vi.advanceTimersByTimeAsync(190);
+    expect(viewport.hasAttribute('data-nova-blink')).toBe(false);
+    expect(viewport.hasAttribute('data-nova-blink-style')).toBe(false);
+    updateSettings({ blinkNudgeStyle: 'fade' });
+  });
+
+  it('try blink nudge fires one cue now without moving the cursor', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    updateSettings({ blinkNudgeStyle: 'flash' });
+    await engine.loadDocument(buildDoc(), 3);
+    const before = engine.currentIndex.value;
+    const seq = engine.nudge.value?.seq ?? 0;
+    engine.tryBlinkNudge();
+    expect(engine.nudge.value).toMatchObject({ kind: 'blink', holdMs: 320 });
+    expect(engine.nudge.value!.seq).toBe(seq + 1);
+    expect(engine.currentIndex.value).toBe(before);
+    expect(engine.playing.value).toBe(false);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(engine.nudge.value).toBeNull();
+    expect(engine.currentIndex.value).toBe(before);
+    updateSettings({ blinkNudgeStyle: 'fade' });
+  });
+
   it('completion: tiers render their own marks and the celebration slot scales', async () => {
     const celebrate = vi.fn();
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);

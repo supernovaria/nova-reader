@@ -76,6 +76,26 @@
   transition-duration: var(--nova-blink-in, var(--nova-dur-base));
 }
 
+/* Flash-style blink cue: the reading area lightens briefly while the word is hidden */
+.nova-blink-flash {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--nova-z-rail) + 1);
+  background: var(--nova-blink-flash);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.nova-stage-viewport[data-nova-blink-style='flash'][data-nova-blink='out'] .nova-blink-flash {
+  opacity: 1;
+  transition: opacity var(--nova-blink-out, 80ms) var(--nova-ease-out);
+}
+
+.nova-stage-viewport[data-nova-blink-style='flash'][data-nova-blink='in'] .nova-blink-flash {
+  opacity: 0;
+  transition: opacity var(--nova-blink-in, 180ms) var(--nova-ease-in-out);
+}
+
 .nova-blink-hint {
   position: absolute;
   left: 0;

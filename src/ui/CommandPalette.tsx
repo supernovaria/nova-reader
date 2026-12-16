@@ -205,6 +205,14 @@ export function CommandPalette(props: CommandPaletteProps) {
           },
         },
         {
+          id: 'action:try-blink',
+          category: 'action',
+          label: 'Try blink nudge',
+          badge: settings.blinkNudgeStyle === 'flash' ? 'Flash' : 'Fade',
+          keywords: 'blink nudge flash fade eyes try test preview',
+          run: () => engine.tryBlinkNudge(),
+        },
+        {
           id: 'action:copy-highlights',
           category: 'action',
           label: 'Copy Highlights as Markdown',

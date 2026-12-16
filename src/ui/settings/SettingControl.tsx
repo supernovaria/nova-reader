@@ -119,6 +119,8 @@ export function SettingRow(props: {
   query?: string;
   /** The (i) is shown once per explanation; later rows sharing it leave it out */
   hideInfo?: boolean;
+  /** Extra control after the input, e.g. a "Try" button */
+  extra?: ComponentChildren;
 }) {
   const { descriptor: d, settings, onChange } = props;
   const query = props.query ?? '';
@@ -142,6 +144,7 @@ export function SettingRow(props: {
       </div>
       <div class="nova-set-row-ctl">
         <SettingInput descriptor={d} settings={settings} onChange={onChange} disabled={!enabled} />
+        {props.extra}
       </div>
       <button
         type="button"
