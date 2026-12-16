@@ -201,6 +201,19 @@ describe('ReaderApp full integration', () => {
     back.click();
     await flushUi();
     expect(back.classList.contains('is-shown')).toBe(false);
+
+    // Backspace does the same; with nothing to go back to, the key is left alone
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await flushUi();
+    expect(back.classList.contains('is-shown')).toBe(true);
+    const backspace = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(backspace);
+    await flushUi();
+    expect(backspace.defaultPrevented).toBe(true);
+    expect(back.classList.contains('is-shown')).toBe(false);
+    const again = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(again);
+    expect(again.defaultPrevented).toBe(false);
   });
 
   it('renders inline formulas as MathML in the text', async () => {
