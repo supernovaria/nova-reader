@@ -18,7 +18,7 @@
   right: 0;
   bottom: 0;
   z-index: var(--nova-z-popover);
-  width: 300px;
+  width: 320px;
   display: flex;
   flex-direction: column;
   background: var(--nova-bg-elevated);
@@ -159,24 +159,23 @@
   text-overflow: ellipsis;
 }
 
-/* Narrow windows (side panel): dock under the top bar so the text column stays uncovered */
-@media (max-width: 720px) {
-  .nova-search-panel {
-    left: 0;
-    bottom: auto;
-    width: auto;
-    max-height: 45%;
-    border-left: none;
-    border-bottom: 1px solid var(--nova-border);
-    box-shadow: var(--nova-shadow-1);
-    animation-name: nova-search-in-narrow;
-  }
+/* Too little room beside the text column (side panel, half-screen windows): dock under
+   the top bar instead of covering the column (SearchPanel measures and sets is-docked) */
+.nova-search-panel.is-docked {
+  left: 0;
+  bottom: auto;
+  width: auto;
+  max-height: 45%;
+  border-left: none;
+  border-bottom: 1px solid var(--nova-border);
+  box-shadow: var(--nova-shadow-1);
+  animation-name: nova-search-in-docked;
+}
 
-  @keyframes nova-search-in-narrow {
-    from {
-      opacity: 0;
-      transform: translateY(-6px);
-    }
+@keyframes nova-search-in-docked {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
   }
 }
 

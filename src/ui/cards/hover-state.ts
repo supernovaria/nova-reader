@@ -14,6 +14,9 @@ export interface OpenHoverCard {
   pinned: boolean;
 }
 
+/** Tokens searched either side of your place */
+const NEAREST_REACH = 400;
+
 export const hoverCard = signal<OpenHoverCard | null>(null);
 
 export function closeHoverCard(): boolean {
@@ -31,14 +34,15 @@ function visibleRect(stage: StageHandle | null, start: number, end: number): DOM
 }
 
 /**
- * The `hover.show` action: the card for the reference nearest your place (Reader's
- * line, otherwise the cursor). Pressed again, it closes the card.
+ * The `hover.show` action: the card for the reference nearest your place (Reader:
+ * whichever of your line and the scrolled-to position moved last; otherwise the
+ * cursor). Pressed again, it closes the card.
  */
 export function toggleNearestCard(engine: IReaderEngine, stage: StageHandle | null): boolean {
   if (closeHoverCard()) return true;
   const doc = engine.doc.value;
   if (!doc) return false;
-  const found = nearestReference(doc, engine.currentIndex.value);
+  const found = nearestReference(doc, engine.displayIndex.value, NEAREST_REACH);
   if (!found) return false;
   hoverCard.value = {
     id: found.id,

@@ -5,7 +5,7 @@
  * In Reader that only moves the view (Go back returns: "Back to before search");
  * in Guided / Split / RSVP it moves the cursor.
  */
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { buildSearchIndex, type SearchHit } from '../../search/search-index';
 import type { IReaderEngine } from '../../shared/types';
 import type { StageHandleRef } from '../stage-handle';
@@ -26,6 +26,24 @@ export interface SearchPanelProps {
 }
 
 const RESULT_LIMIT = 1000;
+/** The side panel's width range; with less room beside the text column it docks under the top bar */
+const PANEL_MIN = 260;
+const PANEL_MAX = 320;
+const PANEL_GAP = 12;
+
+/** Side panel width that fits in the margin right of the text column, or null to dock */
+function sidePanelWidth(root: Node | null): number | null {
+  const scope = root as unknown as ParentNode | null;
+  const viewport = scope?.querySelector?.('.nova-stage-viewport')?.getBoundingClientRect();
+  const article = scope
+    ?.querySelector?.('.nova-prose-scroller:not(.nova-prose-scroller--compact) .nova-prose-article')
+    ?.getBoundingClientRect();
+  if (!viewport || viewport.width === 0) return PANEL_MAX;
+  // RSVP and Split: no wide column to keep clear
+  if (!article || article.width === 0) return viewport.width >= 720 ? PANEL_MAX : null;
+  const room = Math.floor(viewport.right - article.right - PANEL_GAP);
+  return room >= PANEL_MIN ? Math.min(PANEL_MAX, room) : null;
+}
 
 const KIND_LABEL: Record<SearchHit['kind'], string> = {
   text: '',
@@ -90,6 +108,20 @@ export function SearchPanel({ engine, stageRef }: SearchPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
+  const [sideWidth, setSideWidth] = useState<number | null>(PANEL_MAX);
+
+  // Beside the text column when it fits, docked under the top bar when it does not
+  useLayoutEffect(() => {
+    if (!s.open) return;
+    const root = panelRef.current?.getRootNode() ?? null;
+    const measure = () => setSideWidth(sidePanelWidth(root));
+    measure();
+    const viewport = (root as unknown as ParentNode | null)?.querySelector?.('.nova-stage-viewport');
+    if (!viewport || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(viewport);
+    return () => ro.disconnect();
+  }, [s.open, mode, engine.settings.value.proseMeasureCh, engine.settings.value.proseFontSize]);
 
   const runSearch = (query: string, keepToken?: number) => {
     if (!doc || !query.trim()) {
@@ -189,7 +221,13 @@ export function SearchPanel({ engine, stageRef }: SearchPanelProps) {
       : `${s.active + 1} of ${count}${count >= RESULT_LIMIT ? '+' : ''}`;
 
   return (
-    <aside ref={panelRef} class="nova-search-panel" role="search" aria-label="Search in text">
+    <aside
+      ref={panelRef}
+      class={sideWidth === null ? 'nova-search-panel is-docked' : 'nova-search-panel'}
+      style={sideWidth === null ? undefined : { width: `${sideWidth}px` }}
+      role="search"
+      aria-label="Search in text"
+    >
       <div class="nova-search-bar">
         <input
           ref={inputRef}
