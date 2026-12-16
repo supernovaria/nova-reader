@@ -63,6 +63,23 @@ export class ReadTracker {
     return added;
   }
 
+  /**
+   * Un-counts tokens [from, to) read this sitting (a section marked unread). Returns the
+   * words taken back; the next takeDelta reports them as a negative count.
+   */
+  forget(from: number, to: number): number {
+    const lo = Math.max(0, Math.min(from, to));
+    const hi = Math.min(this.seen.length, Math.max(from, to));
+    let removed = 0;
+    for (let i = lo; i < hi; i++) {
+      if (!this.seen[i]) continue;
+      this.seen[i] = 0;
+      removed++;
+    }
+    this._words -= removed;
+    return removed;
+  }
+
   /** Paced reading time (scroll time is counted inside advance) */
   addActiveMs(ms: number): void {
     if (ms > 0 && Number.isFinite(ms)) this._activeMs += ms;

@@ -94,6 +94,20 @@
   transform: translateX(-0.5px);
 }
 
+.nova-progress-unread {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* the page colour in stripes over the line: what is under it reads as not filled */
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--nova-bg) 0 2px,
+    color-mix(in srgb, var(--nova-text-faint) 35%, transparent) 2px 4px
+  );
+  opacity: 0.9;
+  pointer-events: none;
+}
+
 .nova-progress-search-mark {
   position: absolute;
   top: 0;
@@ -1460,4 +1474,60 @@
 .nova-drop-error-close:hover {
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
+}
+
+/* ---- Sections marked unread (skipped on purpose) ---- */
+.nova-outline-tick.is-unread {
+  opacity: 0.1;
+}
+
+.nova-outline-row {
+  position: relative;
+}
+
+.nova-outline-item.is-unread {
+  color: var(--nova-text-faint);
+}
+
+.nova-outline-item.is-unread .nova-outline-item-title {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-decoration-thickness: 1px;
+}
+
+.nova-outline-item.is-unread .nova-outline-item-eta {
+  font-style: italic;
+}
+
+/* The toggle sits over the time column and only shows while the row is hovered */
+.nova-outline-unread-toggle {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 1px 7px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-pill);
+  background: var(--nova-bg-elevated);
+  color: var(--nova-text-muted);
+  font-family: inherit;
+  font-size: var(--nova-text-xs);
+  line-height: 1.5;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.nova-outline-row:hover .nova-outline-unread-toggle,
+.nova-outline-unread-toggle:focus-visible {
+  visibility: visible;
+}
+
+.nova-outline-row:hover .nova-outline-item-eta {
+  visibility: hidden;
+}
+
+.nova-outline-unread-toggle:hover,
+.nova-outline-unread-toggle:focus-visible {
+  border-color: var(--nova-orp);
+  color: var(--nova-accent-text);
 }

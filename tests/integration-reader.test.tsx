@@ -160,7 +160,22 @@ describe('ReaderApp full integration', () => {
       'Focus this line',
       'Highlight sentence',
       'Copy sentence',
+      'Mark section as unread',
     ]);
+    // Marking the section from the menu: the menu says so next time
+    items[4].click();
+    await flushUi();
+    expect(engine.unreadSections.value.size).toBe(1);
+    p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+    await flushUi();
+    const again = Array.from(container.querySelectorAll<HTMLButtonElement>('.nova-context-item'));
+    expect(again[4].textContent).toBe('Mark as read');
+    again[4].click();
+    await flushUi();
+    expect(engine.unreadSections.value.size).toBe(0);
+    p.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+    await flushUi();
+    items.splice(0, items.length, ...Array.from(container.querySelectorAll<HTMLButtonElement>('.nova-context-item')));
     items[0].click();
     await flushUi();
     expect(sendMessage).toHaveBeenCalledWith({

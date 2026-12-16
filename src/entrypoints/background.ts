@@ -5,7 +5,7 @@ import { ingestMarkdown } from '../ingestion/markdown-ingestor';
 import { STORAGE_KEYS } from '../shared/constants';
 import { DEFAULT_SETTINGS, validateSettings, type NovaSettings } from '../shared/settings';
 import type { ReaderMode, ReaderSurface, RuntimeMessage } from '../shared/types';
-import { getDocument, saveDocument, saveSession } from '../storage/idb-store';
+import { getDocument, getSession, saveDocument, saveSession } from '../storage/idb-store';
 import {
   menuAction,
   menuUpdates,
@@ -132,7 +132,10 @@ async function saveStartSession(docId: string, start: LaunchStart): Promise<void
   if (typeof start.startToken !== 'number') return;
   const doc = await getDocument(docId);
   if (!doc) return;
+  // keep the sections marked unread
+  const prev = await getSession(docId).catch(() => undefined);
   await saveSession({
+    ...(prev?.unread?.length ? { unread: prev.unread } : {}),
     docId,
     url: doc.meta.url,
     title: doc.meta.title,

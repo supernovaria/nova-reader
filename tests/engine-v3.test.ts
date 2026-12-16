@@ -315,6 +315,82 @@ describe('engine v3', () => {
     expect(engine.sectionPrompt.value).toBeNull();
   });
 
+  describe('sections marked unread', () => {
+    // Its own document id, so saved marks never reach other tests' sessions
+    const unreadDoc = () => assembleDocument(ingestMarkdown(PAPER_MD, { title: 'Unread marks' }));
+    const heading = (doc: NovaDocument, title: string) => doc.headings.find((h) => h.title.startsWith(title))!;
+
+    it('a section runs to the next heading of its level, subsections included, and unmarks', async () => {
+      await engine.loadDocument(unreadDoc(), 0);
+      const d = engine.doc.value!;
+      const app = heading(d, 'Appendix A');
+      const lemma = heading(d, 'A.1');
+      const setup = heading(d, 'B Setup');
+      engine.toggleUnread(app.startToken);
+      expect(engine.unreadRanges.value).toEqual([[app.startToken, setup.startToken]]);
+      expect(engine.unreadSectionAt(lemma.startToken + 2)).toBe(app.startToken);
+      // a marked subsection inside merges into its parent's span
+      engine.toggleUnread(lemma.startToken);
+      expect(engine.unreadRanges.value).toEqual([[app.startToken, setup.startToken]]);
+      expect(engine.unreadSectionAt(lemma.startToken + 2)).toBe(lemma.startToken);
+      engine.toggleUnread(lemma.startToken);
+      engine.toggleUnread(app.startToken);
+      expect(engine.unreadRanges.value).toEqual([]);
+      // not a heading: ignored
+      engine.toggleUnread(app.startToken + 1);
+      expect(engine.unreadSections.value.size).toBe(0);
+    });
+
+    it('words in unread sections are not counted, and are taken back when marked later', async () => {
+      await engine.loadDocument(unreadDoc(), 0);
+      const d = engine.doc.value!;
+      const method = heading(d, 'Method');
+      const results = heading(d, 'Results');
+      const methodWords = results.startToken - method.startToken;
+      engine.setMode('guided');
+      engine.seekToToken(0);
+      engine.play();
+      const tick = (engine as unknown as { onSchedulerTick(): number | null }).onSchedulerTick.bind(engine);
+      while (engine.currentIndex.value < results.startToken + 5) tick();
+      engine.pause();
+      const before = engine.sitting.value.words;
+      expect(before).toBeGreaterThan(methodWords);
+      engine.toggleUnread(method.startToken);
+      expect(engine.sitting.value.words).toBe(before - methodWords);
+      // Reading through it again counts nothing in it
+      engine.seekToToken(method.startToken);
+      engine.play();
+      while (engine.currentIndex.value < results.startToken) tick();
+      engine.pause();
+      expect(engine.sitting.value.words).toBe(before - methodWords);
+      // Unmarked: reading it counts again
+      engine.toggleUnread(method.startToken);
+      engine.seekToToken(method.startToken);
+      engine.play();
+      while (engine.currentIndex.value < results.startToken) tick();
+      engine.pause();
+      expect(engine.sitting.value.words).toBeGreaterThanOrEqual(before - 1);
+    });
+
+    it('unread sections ahead leave the time left; finishing scales to the words actually read', async () => {
+      updateSettings({ ...quiet, completionEffect: 'off' });
+      await engine.loadDocument(unreadDoc(), 0);
+      const d = engine.doc.value!;
+      const results = heading(d, 'Results');
+      const left = engine.remainingMs.value;
+      engine.toggleUnread(results.startToken);
+      const skipped = engine.getRangeDurationMs(results.startToken, heading(d, 'Conclusion').startToken);
+      expect(engine.remainingMs.value).toBeCloseTo(left - skipped, 0);
+      engine.setMode('rsvp');
+      engine.play();
+      runToStop(engine);
+      const read = engine.completion.value!.words;
+      engine.toggleUnread(results.startToken);
+      expect(read).toBe(engine.sitting.value.words);
+      expect(read).toBeLessThan(engine.bodyEndToken.value - (heading(d, 'Conclusion').startToken - results.startToken) + 1);
+    });
+  });
+
   for (const mode of ['rsvp', 'guided', 'split', 'prose'] as ReaderMode[]) {
     it(`peek and Go back leave the cursor and reading position alone (${mode})`, async () => {
       await engine.loadDocument(makeDoc(), 0);

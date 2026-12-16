@@ -1350,6 +1350,22 @@ export function ProseStage({
     });
   }, [asideRunsMemo, domVersion, hiddenSections]);
 
+  // Sections marked unread: a quiet tag beside the heading (an attribute; drawn in the
+  // gutter by CSS, so marking never reflows the text)
+  const unreadMarks = engine.unreadSections.value;
+  useLayoutEffect(() => {
+    const article = articleRef.current;
+    if (!article || !doc) return;
+    for (const el of Array.from(article.querySelectorAll<HTMLElement>('[data-nova-unread]'))) {
+      delete el.dataset.novaUnread;
+    }
+    for (const h of doc.headings) {
+      if (!unreadMarks.has(h.startToken)) continue;
+      const el = article.querySelector<HTMLElement>(`[data-block-id="${h.blockId}"]`);
+      if (el) el.dataset.novaUnread = 'true';
+    }
+  }, [doc, unreadMarks, domVersion, hiddenSections]);
+
   // Search matches (the search stream owns the query and hits; the stage paints them)
   useLayoutEffect(() => {
     const registry = getHighlightRegistry();

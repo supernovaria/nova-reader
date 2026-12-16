@@ -158,6 +158,8 @@ export interface ReadingSession {
   totalTokens: number;
   mode: ReaderMode;
   updatedAt: number;
+  /** Sections marked unread (skipped), by their heading's first token */
+  unread?: number[];
 }
 
 export interface ArticleHighlight {
@@ -309,6 +311,19 @@ export interface IReaderEngine {
   /** The collapsed section being read, if any */
   readonly activeSection: ReadonlySignal<DocSection | null>;
   readonly sectionPrompt: Signal<SectionPrompt | null>;
+  // ---- Sections marked unread (skipped on purpose) ----
+  /**
+   * Marked sections, keyed by their heading's first token. A section runs from its heading
+   * to the next heading of the same or a higher level, so it includes its subsections.
+   */
+  readonly unreadSections: ReadonlySignal<ReadonlySet<number>>;
+  /** The marked token ranges [start, end), merged and sorted */
+  readonly unreadRanges: ReadonlySignal<ReadonlyArray<readonly [number, number]>>;
+  /** Marks (or unmarks) the section under this heading as unread */
+  toggleUnread(headingToken: number): void;
+  /** The heading token of the marked section containing `index` (innermost), if any */
+  unreadSectionAt(index: number): number | null;
+
   /** The chooser is waiting for the finishing celebration to end */
   readonly sectionPromptPending: ReadonlySignal<boolean>;
   expandSection(id: string): void;

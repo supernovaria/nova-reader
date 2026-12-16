@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { IReaderEngine, NovaDocument, ProseContextMenuRequest } from '../shared/types';
+import { unreadTargetAt } from './unread-target';
 
 export interface ContextMenuProps {
   engine: IReaderEngine;
@@ -61,6 +62,8 @@ export function ContextMenu({ engine, request, onClose, onShowOnPage }: ContextM
   const canShowOnPage = Boolean(text && doc.meta.url && /^https?:/i.test(doc.meta.url));
   const unit = hasSelection ? 'selection' : 'sentence';
   const lineFocus = engine.mode.value === 'prose' && !hasSelection;
+  const at = request.tokenIndex ?? range?.start ?? null;
+  const section = at !== null ? unreadTargetAt(engine, at) : null;
 
   const run = (fn: () => void) => () => {
     fn();
@@ -136,6 +139,17 @@ export function ContextMenu({ engine, request, onClose, onShowOnPage }: ContextM
             onClick={run(() => void navigator.clipboard?.writeText(text).catch(() => undefined))}
           >
             Copy {unit}
+          </button>
+        )}
+        {section && (
+          <button
+            type="button"
+            role="menuitem"
+            class="nova-context-item"
+            title={section.title}
+            onClick={run(() => engine.toggleUnread(section.key))}
+          >
+            {section.unread ? 'Mark as read' : 'Mark section as unread'}
           </button>
         )}
         <div class="nova-context-hint">Shift + right-click for the browser menu</div>

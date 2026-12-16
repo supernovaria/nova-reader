@@ -976,3 +976,27 @@ a.nova-jump-flash {
 .nova-prose-end-marker:hover {
   color: var(--nova-text-muted);
 }
+
+/* A section marked unread: a small tag in the gutter beside its heading (no reflow) */
+.nova-prose-heading[data-nova-unread] {
+  position: relative;
+}
+
+.nova-prose-heading[data-nova-unread]::before {
+  content: 'unread';
+  position: absolute;
+  right: 100%;
+  top: 0.55em;
+  margin-right: 14px;
+  padding: 0 6px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-pill);
+  font-family: var(--nova-font-ui, inherit);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: var(--nova-text-faint);
+  white-space: nowrap;
+  pointer-events: none;
+}

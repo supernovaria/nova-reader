@@ -235,6 +235,23 @@ export function TopHud(props: TopHudProps) {
             transformOrigin: 'left center',
           }}
         />
+        {/* Sections marked unread: a faint hatched span over the line, not counted as read */}
+        {totalTokens > 0 &&
+          engine.unreadRanges.value.map(([a, b]) => {
+            const hi = Math.min(b, totalTokens);
+            if (hi <= a) return null;
+            const all = engine.getRangeDurationMs(0, totalTokens);
+            const at = (t: number) => (all > 0 ? engine.getRangeDurationMs(0, t) / all : t / totalTokens) * 100;
+            const left = at(a);
+            return (
+              <span
+                key={`u${a}`}
+                class="nova-progress-unread"
+                title="Marked unread"
+                style={{ left: `${left}%`, width: `${Math.max(0.4, at(hi) - left)}%` }}
+              />
+            );
+          })}
         {headingTicks.map((h) => (
           <span
             key={h.headingIndex}

@@ -64,6 +64,8 @@ export function OutlineRail(props: OutlineRailProps) {
   const doc = engine.doc.value;
   const currentIndex = engine.displayIndex.value;
   const activeHeadingIndex = engine.activeHeadingIndex.value;
+  // Sections marked unread: subscribe, then ask per heading
+  void engine.unreadSections.value;
 
   const [expanded, setExpanded] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,11 +149,12 @@ export function OutlineRail(props: OutlineRailProps) {
           const isActive = activeHeadingIndex === h.headingIndex;
           const isPast = !isActive && h.endToken <= currentIndex;
           const levelClass = `nova-outline-tick-h${Math.min(4, h.level)}`;
+          const unread = engine.unreadSectionAt(h.startToken) !== null;
           return (
             <button
               key={h.headingIndex}
               type="button"
-              class={`nova-outline-tick ${levelClass}${isActive ? ' is-active' : ''}${isPast ? ' is-past' : ''}`}
+              class={`nova-outline-tick ${levelClass}${isActive ? ' is-active' : ''}${isPast ? ' is-past' : ''}${unread ? ' is-unread' : ''}`}
               onClick={() => engine.navigate(h.startToken, 'outline')}
               aria-label={`Jump to ${h.title}`}
               title={h.title}
@@ -181,21 +184,36 @@ export function OutlineRail(props: OutlineRailProps) {
                 h.endToken,
               );
               const indentPx = 12 + (h.level - minLevel) * 12;
+              // Marked unread itself, or inside a marked section
+              const markedKey = engine.unreadSectionAt(h.startToken);
+              const unread = markedKey !== null;
+              const toggleKey = markedKey ?? h.startToken;
 
               return (
-                <button
-                  key={h.headingIndex}
-                  ref={isActive ? activeItemRef : undefined}
-                  type="button"
-                  class={`nova-outline-item${isActive ? ' is-active' : ''}${isPast ? ' is-past' : ''}`}
-                  style={{ paddingLeft: `${indentPx}px` }}
-                  onClick={() => engine.navigate(h.startToken, 'outline')}
-                >
-                  <span class="nova-outline-item-title">{h.title}</span>
-                  <span class="nova-outline-item-eta">
-                    {isPast ? 'Done' : formatDuration(remMs)}
-                  </span>
-                </button>
+                <div key={h.headingIndex} class={`nova-outline-row${unread ? ' is-unread' : ''}`}>
+                  <button
+                    ref={isActive ? activeItemRef : undefined}
+                    type="button"
+                    class={`nova-outline-item${isActive ? ' is-active' : ''}${isPast ? ' is-past' : ''}${unread ? ' is-unread' : ''}`}
+                    style={{ paddingLeft: `${indentPx}px` }}
+                    onClick={() => engine.navigate(h.startToken, 'outline')}
+                  >
+                    <span class="nova-outline-item-title">{h.title}</span>
+                    <span class="nova-outline-item-eta">
+                      {unread ? 'Unread' : isPast ? 'Done' : formatDuration(remMs)}
+                    </span>
+                  </button>
+                  {/* Shown on hover over the row, in place of the time (no shift) */}
+                  <button
+                    type="button"
+                    class={`nova-outline-unread-toggle${unread ? ' is-on' : ''}`}
+                    title={unread ? 'Mark as read' : 'Mark section as unread'}
+                    aria-label={unread ? `Mark ${h.title} as read` : `Mark ${h.title} as unread`}
+                    onClick={() => engine.toggleUnread(toggleKey)}
+                  >
+                    {unread ? 'Read' : 'Unread'}
+                  </button>
+                </div>
               );
             })}
           </div>

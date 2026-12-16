@@ -56,7 +56,8 @@ function parseDay(key: string): Date {
 }
 
 function addTo(cell: StatsCell, w: number, ms: number, f: number): void {
-  cell.w += w;
+  // words can be taken back (a section marked unread after it was counted), never below 0
+  cell.w = Math.max(0, cell.w + w);
   cell.ms += ms;
   cell.f += f;
 }
@@ -86,7 +87,8 @@ export function applyStatsDelta(data: StatsData, delta: StatsDelta, now: Date): 
     days: { ...data.days },
     months: { ...data.months },
   };
-  const words = Math.max(0, Math.round(delta.words) || 0);
+  // Negative: words taken back this sitting (marked unread after being counted)
+  const words = Math.round(delta.words) || 0;
   const ms = Math.max(0, Math.round(delta.activeMs) || 0);
   const f = delta.finished ? 1 : 0;
   if (/^\d{4}-\d{2}-\d{2}$/.test(delta.day) && (words || ms || f)) {

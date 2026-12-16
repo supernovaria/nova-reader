@@ -179,6 +179,34 @@ export function findBackMatterStart(d: NovaDocument): number | null {
 }
 
 
+/**
+ * The token range of the section under the heading starting at `headingToken`: up to the
+ * next heading of the same or a higher level (subsections included). Null if no heading
+ * starts there.
+ */
+function unreadRangeOf(doc: NovaDocument, headingToken: number): [number, number] | null {
+  const hs = doc.headings;
+  const i = hs.findIndex((h) => h.startToken === headingToken);
+  if (i < 0) return null;
+  const level = hs[i].level;
+  let end = doc.tokens.length;
+  for (let j = i + 1; j < hs.length; j++) {
+    if (hs[j].level <= level) {
+      end = hs[j].startToken;
+      break;
+    }
+  }
+  return end > headingToken ? [headingToken, end] : null;
+}
+
+function inRanges(ranges: ReadonlyArray<readonly [number, number]>, i: number): boolean {
+  for (const [a, b] of ranges) {
+    if (i < a) return false;
+    if (i < b) return true;
+  }
+  return false;
+}
+
 /** The chooser waits at most this long for the finishing celebration (ms) */
 const COMPLETION_PROMPT_FALLBACK_MS = 3200;
 
@@ -265,13 +293,43 @@ export class ReaderEngine implements IReaderEngine {
     return findBackMatterStart(d) ?? n;
   });
 
+  // ---- sections marked unread ----
+  private readonly _unreadSections = signal<ReadonlySet<number>>(new Set());
+  readonly unreadSections: ReadonlySignal<ReadonlySet<number>> = this._unreadSections;
+
+  readonly unreadRanges = computed<ReadonlyArray<readonly [number, number]>>(() => {
+    const d = this.doc.value;
+    const keys = this._unreadSections.value;
+    if (!d || keys.size === 0) return [];
+    const ranges: [number, number][] = [];
+    for (const k of keys) {
+      const r = unreadRangeOf(d, k);
+      if (r) ranges.push(r);
+    }
+    ranges.sort((a, b) => a[0] - b[0]);
+    const merged: [number, number][] = [];
+    for (const r of ranges) {
+      const last = merged[merged.length - 1];
+      if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+      else merged.push([r[0], r[1]]);
+    }
+    return merged;
+  });
+
   readonly remainingMs = computed<number>(() => {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0) return 0;
     const p = this.prefixMs.value;
     const end = this.bodyEndToken.value;
     const idx = Math.max(0, Math.min(end, this.displayIndex.value));
-    return Math.max(0, (p[end] ?? 0) - (p[idx] ?? 0));
+    let ms = (p[end] ?? 0) - (p[idx] ?? 0);
+    // Sections marked unread ahead are skipped: not part of what is left
+    for (const [a, b] of this.unreadRanges.value) {
+      const lo = Math.max(a, idx);
+      const hi = Math.min(b, end);
+      if (hi > lo) ms -= (p[hi] ?? 0) - (p[lo] ?? 0);
+    }
+    return Math.max(0, ms);
   });
 
   readonly progressRatio = computed<number>(() => {
@@ -475,12 +533,19 @@ export class ReaderEngine implements IReaderEngine {
     this.finishedReported = false;
     this.clearPendingPrompt();
     this.readerEndPrompted = false;
+    this._unreadSections.value = new Set();
 
     let restoredIndex = 0;
     let restoredMode: ReaderMode = this.settings.value.defaultMode;
 
     if (initialIndex !== undefined) {
       restoredIndex = initialIndex;
+      try {
+        const session = await storageClient.getSession(doc.id);
+        if (session?.unread?.length) this._unreadSections.value = new Set(session.unread.filter((k) => unreadRangeOf(doc, k)));
+      } catch {
+        // no marks
+      }
     } else {
       try {
         const session = await storageClient.getSession(doc.id);
@@ -488,6 +553,7 @@ export class ReaderEngine implements IReaderEngine {
           restoredIndex = session.tokenIndex;
           restoredMode = session.mode;
         }
+        if (session?.unread?.length) this._unreadSections.value = new Set(session.unread.filter((k) => unreadRangeOf(doc, k)));
       } catch {
         // Ignore storage errors and start at token 0
       }
@@ -1119,6 +1185,41 @@ export class ReaderEngine implements IReaderEngine {
     return true;
   }
 
+  toggleUnread(headingToken: number): void {
+    const d = this.doc.value;
+    if (!d) return;
+    const range = unreadRangeOf(d, headingToken);
+    if (!range) return;
+    const next = new Set(this._unreadSections.value);
+    if (next.has(headingToken)) {
+      next.delete(headingToken);
+    } else {
+      next.add(headingToken);
+      // Words already counted in it this sitting are taken back
+      if (this.tracker.forget(range[0], range[1]) > 0) {
+        this._sitting.value = { words: this.tracker.words, activeMs: this.tracker.activeMs };
+        this.flushStats();
+      }
+    }
+    this._unreadSections.value = next;
+    this.scheduleSessionSave();
+  }
+
+  unreadSectionAt(index: number): number | null {
+    const d = this.doc.value;
+    if (!d) return null;
+    let best: number | null = null;
+    let bestStart = -1;
+    for (const k of this._unreadSections.value) {
+      const r = unreadRangeOf(d, k);
+      if (r && index >= r[0] && index < r[1] && r[0] > bestStart) {
+        best = k;
+        bestStart = r[0];
+      }
+    }
+    return best;
+  }
+
   /** Playback ran out of readable text (or out of the section being read) */
   private onReachedEnd(lastIndex: number): void {
     const d = this.doc.value;
@@ -1266,7 +1367,9 @@ export class ReaderEngine implements IReaderEngine {
       if (f.skipCitations && (flags & TokenFlag.Citation)) return false;
       return hiddenSectionAt(f, i) === null;
     };
-    const added = this.tracker.advance(from, to, source, Date.now(), isWord);
+    const unread = this.unreadRanges.value;
+    const isCounted = unread.length === 0 ? isWord : (i: number) => isWord(i) && !inRanges(unread, i);
+    const added = this.tracker.advance(from, to, source, Date.now(), isCounted);
     if (added > 0 || source === 'scroll') {
       this._sitting.value = { words: this.tracker.words, activeMs: this.tracker.activeMs };
     }
@@ -1521,6 +1624,7 @@ export class ReaderEngine implements IReaderEngine {
         totalTokens: d.tokens.length,
         mode: this.mode.value,
         updatedAt: Date.now(),
+        unread: [...this._unreadSections.value].sort((x, y) => x - y),
       })
       .catch(() => undefined);
   }

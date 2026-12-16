@@ -6,6 +6,7 @@ import {
   type ReaderMode,
   type ThemeChoice,
 } from '../shared/types';
+import { unreadTargetAt } from './unread-target';
 import { updateSettings } from '../storage/settings-store';
 import type { ActionId } from '../shared/actions';
 import { keysText } from './feedback/key-hints';
@@ -98,6 +99,9 @@ export function CommandPalette(props: CommandPaletteProps) {
     return () => cancelAnimationFrame(id);
   }, [open]);
 
+  // The current section's mark (rebuild the list when either changes)
+  const unreadMarks = engine.unreadSections.value;
+  const sectionHeading = engine.activeHeadingIndex.value;
   const baseItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
 
@@ -227,6 +231,19 @@ export function CommandPalette(props: CommandPaletteProps) {
         },
       );
 
+      // The current section: mark it unread (skipped) or read again
+      const section = unreadTargetAt(engine, engine.displayIndex.value);
+      if (section) {
+        items.push({
+          id: 'action:toggle-unread',
+          category: 'action',
+          label: section.unread ? `Mark as read: ${section.title}` : `Mark section as unread: ${section.title}`,
+          badge: section.unread ? 'Unread' : 'Section',
+          keywords: 'unread read skip skipped section mark',
+          run: () => engine.toggleUnread(section.key),
+        });
+      }
+
       for (const h of doc.headings) {
         items.push({
           id: `heading:${h.headingIndex}`,
@@ -240,7 +257,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     }
 
     return items;
-  }, [doc, settings, mode, targetRampActive, engine]);
+  }, [doc, settings, mode, targetRampActive, engine, unreadMarks, sectionHeading]);
 
   const filteredItems = useMemo<PaletteItem[]>(() => {
     const trimmed = query.trim();
