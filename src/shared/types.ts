@@ -309,6 +309,8 @@ export interface IReaderEngine {
   /** The collapsed section being read, if any */
   readonly activeSection: ReadonlySignal<DocSection | null>;
   readonly sectionPrompt: Signal<SectionPrompt | null>;
+  /** The chooser is waiting for the finishing celebration to end */
+  readonly sectionPromptPending: ReadonlySignal<boolean>;
   expandSection(id: string): void;
   collapseSection(id: string): void;
   playSection(id: string): void;
@@ -331,8 +333,17 @@ export interface IReaderEngine {
   tryBlinkNudge(): void;
   readonly sitting: ReadonlySignal<SittingStats>;
   readonly completion: Signal<CompletionEvent | null>;
-  /** Reader mode: the stage scrolled to the end of the main text (marks finishing it) */
+  /**
+   * Reader mode: the line focus or reading position reached the end marker after the main
+   * text. Marks finishing it (once per sitting) and, once per sitting, offers the
+   * collapsed sections after the celebration.
+   */
   reachedEnd(): void;
+  /**
+   * The finishing celebration is over (or was skipped / reduced to a still): the section
+   * chooser waiting for it appears now. Safe to call when nothing is waiting.
+   */
+  completionShown(): void;
 
   loadDocument(doc: NovaDocument, initialIndex?: number): Promise<void>;
   play(opts?: { resumeHoldMs?: number }): void;

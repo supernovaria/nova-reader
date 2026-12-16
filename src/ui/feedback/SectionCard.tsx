@@ -25,6 +25,8 @@ export function SectionCard(props: SectionCardProps) {
   const prompt = engine.sectionPrompt.value;
   if (!prompt || prompt.sections.length === 0) return null;
   const n = prompt.sections.length;
+  // What was just finished, kept in view while the chooser covers the page
+  const done = engine.settings.value.completionReward ? engine.completion.value : null;
   const selected = Math.min(Math.max(0, prompt.selected), n - 1);
 
   const play = (i: number) => {
@@ -43,6 +45,7 @@ export function SectionCard(props: SectionCardProps) {
         <div class="nova-media-header">
           <span class="nova-media-kind">End of main text</span>
           <span class="nova-media-hint">
+            {done && done.tier > 0 ? `${done.words.toLocaleString()} words read · ` : ''}
             {n} hidden section{n === 1 ? '' : 's'}
           </span>
         </div>

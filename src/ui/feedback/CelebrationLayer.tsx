@@ -56,7 +56,12 @@ export function CelebrationLayer({ engine }: { engine: IReaderEngine }) {
     const canvas = canvasRef.current;
     const shell = canvas?.parentElement;
     const g = canvas?.getContext('2d');
-    if (!canvas || !shell || !g) return;
+    // Whatever waits for the celebration (the section chooser) goes ahead when it ends
+    const done = () => engine.completionShown();
+    if (!canvas || !shell || !g) {
+      done();
+      return;
+    }
 
     let raf = 0;
     let timer = 0;
@@ -108,6 +113,8 @@ export function CelebrationLayer({ engine }: { engine: IReaderEngine }) {
         clear();
         fx.draw(g, fx.still, dpr);
         g.globalAlpha = 1;
+        // a still frame: nothing to wait for
+        done();
         timer = window.setTimeout(() => {
           clear();
           restoreRule();
@@ -126,6 +133,7 @@ export function CelebrationLayer({ engine }: { engine: IReaderEngine }) {
         if (t >= fx.T) {
           clear();
           restoreRule();
+          done();
           return;
         }
         clear();
@@ -143,6 +151,7 @@ export function CelebrationLayer({ engine }: { engine: IReaderEngine }) {
       clearTimeout(timer);
       clear();
       restoreRule();
+      done();
     };
   }, [event?.seq, effect]);
 

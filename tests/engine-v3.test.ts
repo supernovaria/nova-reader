@@ -59,6 +59,8 @@ const quiet = {
   backStepOnResume: false,
   rampUpWords: 0,
   ttsEnabled: false,
+  // No finishing effect, so the chooser appears at once (sequencing has its own tests)
+  completionEffect: 'off' as const,
 };
 
 describe('back-matter sections', () => {
@@ -222,6 +224,95 @@ describe('engine v3', () => {
     engine.dismissSectionPrompt();
     expect(engine.sectionPrompt.value).toBeNull();
     expect(engine.mode.value).toBe('prose');
+  });
+
+  /** Pretends this sitting read `words` words, so the finish lands in a tier with an effect */
+  const pretendRead = (words: number) =>
+    Object.defineProperty((engine as unknown as { tracker: object }).tracker, 'words', { get: () => words, configurable: true });
+
+  for (const mode of ['rsvp', 'guided', 'split'] as ReaderMode[]) {
+    it(`end of the main text (${mode}): the celebration plays first, then the chooser`, async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      updateSettings({ ...quiet, completionEffect: 'burn' });
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode(mode);
+      pretendRead(1200);
+      engine.play();
+      runToStop(engine);
+      expect(engine.completion.value?.tier).toBe(2);
+      // Not both at once: the chooser waits for the celebration
+      expect(engine.sectionPrompt.value).toBeNull();
+      expect(engine.sectionPromptPending.value).toBe(true);
+      engine.completionShown();
+      expect(engine.sectionPromptPending.value).toBe(false);
+      expect(engine.sectionPrompt.value?.sections.length).toBe(5);
+      // Reading a collapsed section to its end offers the rest at once, without a second finish
+      const seq = engine.completion.value!.seq;
+      engine.playSection(engine.sectionPrompt.value!.sections[0].id);
+      runToStop(engine);
+      expect(engine.completion.value?.seq).toBe(seq);
+      expect(engine.sectionPromptPending.value).toBe(false);
+      expect(engine.sectionPrompt.value?.sections.length).toBe(4);
+      vi.useRealTimers();
+    });
+  }
+
+  it('the chooser still appears if nothing reports the celebration ended; Play skips the wait', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    updateSettings({ ...quiet, completionEffect: 'confetti' });
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('rsvp');
+    pretendRead(4000);
+    engine.play();
+    runToStop(engine);
+    expect(engine.sectionPrompt.value).toBeNull();
+    vi.advanceTimersByTime(3300);
+    expect(engine.sectionPrompt.value).not.toBeNull();
+
+    // Again, with Play pressed during the celebration
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('rsvp');
+    pretendRead(4000);
+    engine.play();
+    runToStop(engine);
+    expect(engine.sectionPromptPending.value).toBe(true);
+    const at = engine.currentIndex.value;
+    engine.play();
+    expect(engine.playing.value).toBe(false);
+    expect(engine.currentIndex.value).toBe(at);
+    expect(engine.sectionPrompt.value).not.toBeNull();
+    vi.useRealTimers();
+  });
+
+  it('a short read with no effect shows the chooser at once', async () => {
+    updateSettings({ ...quiet, completionEffect: 'burn' });
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('guided');
+    pretendRead(40);
+    engine.play();
+    runToStop(engine);
+    expect(engine.completion.value?.tier).toBe(0);
+    expect(engine.sectionPrompt.value).not.toBeNull();
+  });
+
+  it("Reader's end marker finishes once and offers the collapsed sections once per sitting", async () => {
+    updateSettings({ ...quiet, completionEffect: 'burn' });
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('prose');
+    pretendRead(900);
+    engine.reachedEnd();
+    expect(engine.completion.value?.tier).toBe(2);
+    const seq = engine.completion.value!.seq;
+    expect(engine.sectionPromptPending.value).toBe(true);
+    engine.completionShown();
+    expect(engine.sectionPrompt.value?.sections.length).toBe(5);
+    engine.dismissSectionPrompt();
+    expect(engine.mode.value).toBe('prose');
+    // Coming back to the marker: no second finish, no second chooser
+    engine.reachedEnd();
+    engine.completionShown();
+    expect(engine.completion.value?.seq).toBe(seq);
+    expect(engine.sectionPrompt.value).toBeNull();
   });
 
   for (const mode of ['rsvp', 'guided', 'split', 'prose'] as ReaderMode[]) {

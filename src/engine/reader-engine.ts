@@ -178,6 +178,10 @@ export function findBackMatterStart(d: NovaDocument): number | null {
   return null;
 }
 
+
+/** The chooser waits at most this long for the finishing celebration (ms) */
+const COMPLETION_PROMPT_FALLBACK_MS = 3200;
+
 export class ReaderEngine implements IReaderEngine {
   readonly doc = signal<NovaDocument | null>(null);
   readonly settings: ReadonlySignal<NovaSettings> = settingsSignal;
@@ -382,6 +386,16 @@ export class ReaderEngine implements IReaderEngine {
   private completionSeq = 0;
   private finishedThisSitting = false;
   private finishedReported = false;
+  /**
+   * The chooser waiting for the finishing celebration to end (it is about what was read,
+   * so it plays first): raised by completionShown(), or by a fallback timer.
+   */
+  private pendingPrompt: number | null = null;
+  private pendingPromptTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly _sectionPromptPending = signal(false);
+  readonly sectionPromptPending: ReadonlySignal<boolean> = this._sectionPromptPending;
+  /** Reader's end marker raises the chooser once per sitting */
+  private readerEndPrompted = false;
 
   constructor() {
     this.tts = createTtsController({
@@ -459,6 +473,8 @@ export class ReaderEngine implements IReaderEngine {
     this.completion.value = null;
     this.finishedThisSitting = false;
     this.finishedReported = false;
+    this.clearPendingPrompt();
+    this.readerEndPrompted = false;
 
     let restoredIndex = 0;
     let restoredMode: ReaderMode = this.settings.value.defaultMode;
@@ -512,6 +528,12 @@ export class ReaderEngine implements IReaderEngine {
     if (!d || d.tokens.length === 0 || this.playing.value || this.disposed) return;
     // The rest card ends only through finishRest (hold Space, or its countdown)
     if (this.resting) return;
+    // During the finishing celebration Play skips ahead to the chooser instead of
+    // starting again at the end of the text
+    if (this.pendingPrompt !== null) {
+      this.completionShown();
+      return;
+    }
     this.firstTickHoldMs = opts?.resumeHoldMs ?? null;
     this.readingPositionFrozen = false;
     this.jumpRun = null;
@@ -1079,7 +1101,9 @@ export class ReaderEngine implements IReaderEngine {
   }
 
   dismissSectionPrompt(): void {
-    if (!this.sectionPrompt.value) return;
+    const pending = this.pendingPrompt !== null;
+    this.clearPendingPrompt();
+    if (!this.sectionPrompt.value && !pending) return;
     this.sectionPrompt.value = null;
     this._activeSection.value = null;
     // Nothing more to play: back to reading at your own pace
@@ -1102,30 +1126,76 @@ export class ReaderEngine implements IReaderEngine {
     const section = this._activeSection.value;
     this.currentIndex.value = lastIndex;
     this.pause();
-    this.markFinished();
+    const celebrating = this.markFinished();
     if (section) {
       this._activeSection.value = null;
-      if (!this.raiseSectionPrompt(section.endToken)) this.setMode('prose');
+      if (this.hiddenSections.value.length === 0) {
+        this.setMode('prose');
+        return;
+      }
+      this.queueSectionPrompt(section.endToken, celebrating);
       return;
     }
-    this.raiseSectionPrompt(lastIndex);
+    this.queueSectionPrompt(lastIndex, celebrating);
   }
 
   reachedEnd(): void {
-    this.markFinished();
+    const celebrating = this.markFinished();
+    // Reader: reaching the end marker offers what is still collapsed, once per sitting
+    if (this.mode.value === 'prose' && !this.readerEndPrompted && this.hiddenSections.value.length > 0) {
+      this.readerEndPrompted = true;
+      const d = this.doc.value;
+      this.queueSectionPrompt(d ? this.bodyEndToken.value : 0, celebrating);
+    }
   }
 
-  /** Marks finishing the text once per sitting, scaled to the words read in it */
-  private markFinished(): void {
-    if (this.finishedThisSitting) return;
+  /**
+   * Sequencing at the end of the text: the finishing celebration plays first, then the
+   * chooser appears (when the celebration ends, or at once when nothing is playing).
+   */
+  private queueSectionPrompt(fromIndex: number, celebrating: boolean): void {
+    this.clearPendingPrompt();
+    if (!celebrating) {
+      this.raiseSectionPrompt(fromIndex);
+      return;
+    }
+    this.pendingPrompt = fromIndex;
+    this._sectionPromptPending.value = true;
+    this.pendingPromptTimer = setTimeout(() => this.completionShown(), COMPLETION_PROMPT_FALLBACK_MS);
+  }
+
+  completionShown(): void {
+    const from = this.pendingPrompt;
+    this.clearPendingPrompt();
+    if (from !== null && !this.disposed) this.raiseSectionPrompt(from);
+  }
+
+  private clearPendingPrompt(): void {
+    this.pendingPrompt = null;
+    this._sectionPromptPending.value = false;
+    if (this.pendingPromptTimer) clearTimeout(this.pendingPromptTimer);
+    this.pendingPromptTimer = null;
+  }
+
+  /**
+   * Marks finishing the text once per sitting, scaled to the words read in it.
+   * Returns whether a finishing effect is about to play.
+   */
+  private markFinished(): boolean {
+    if (this.finishedThisSitting) return false;
     this.finishedThisSitting = true;
     this.accrueActiveTime();
     const words = this.tracker.words;
-    if (this.settings.value.completionReward) {
+    let celebrating = false;
+    const s = this.settings.value;
+    if (s.completionReward) {
       this.completionSeq += 1;
-      this.completion.value = { seq: this.completionSeq, words, tier: completionTier(words) };
+      const tier = completionTier(words);
+      this.completion.value = { seq: this.completionSeq, words, tier };
+      celebrating = tier > 0 && s.completionEffect !== 'off';
     }
     this.flushStats();
+    return celebrating;
   }
 
   finishRest(_how: 'skipped' | 'completed'): void {
@@ -1231,6 +1301,7 @@ export class ReaderEngine implements IReaderEngine {
 
   dispose(): void {
     this.disposed = true;
+    this.clearPendingPrompt();
     this.pause();
     if (this.sessionSaveTimer !== null) {
       clearTimeout(this.sessionSaveTimer);
