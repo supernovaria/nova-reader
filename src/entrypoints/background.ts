@@ -2,21 +2,32 @@ import { assembleDocument } from '../ingestion/assemble';
 import { ingestMarkdown } from '../ingestion/markdown-ingestor';
 import { STORAGE_KEYS } from '../shared/constants';
 import { DEFAULT_SETTINGS, validateSettings, type NovaSettings } from '../shared/settings';
-import type { ReaderSurface, RuntimeMessage } from '../shared/types';
-import { saveDocument } from '../storage/idb-store';
+import type { ReaderMode, ReaderSurface, RuntimeMessage } from '../shared/types';
+import { getDocument, saveDocument, saveSession } from '../storage/idb-store';
+import {
+  menuAction,
+  menuUpdates,
+  MENU_ITEMS,
+  MENU_OPEN_SIDEPANEL,
+  type MenuAction,
+} from './context-menu';
 import { buildTextFragmentUrl } from '../shared/find-on-page';
 import { readStoredSettings, SETTINGS_STORAGE_KEYS } from '../storage/settings-store';
 import { handleDbRpc } from '../storage/storage-client';
-
-const MENU_READ_SELECTION = 'nova-read-selection';
-const MENU_READ_PAGE = 'nova-read-page';
-const MENU_OPEN_SIDEPANEL = 'nova-open-sidepanel';
 
 interface ExtractResult {
   ok: boolean;
   docId?: string;
   url?: string;
   error?: string;
+  startToken?: number;
+}
+
+/** Where a menu item wants the reader to start */
+interface LaunchStart {
+  startToken?: number;
+  mode?: ReaderMode;
+  play?: boolean;
 }
 
 let cachedSettings: NovaSettings = { ...DEFAULT_SETTINGS };
@@ -47,22 +58,18 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 function createContextMenus(): void {
   if (!chrome.contextMenus) return;
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: MENU_READ_SELECTION,
-      title: 'Read Selection in Nova Reader',
-      contexts: ['selection'],
-    });
-    chrome.contextMenus.create({
-      id: MENU_READ_PAGE,
-      title: 'Read Page in Nova Reader',
-      contexts: ['page'],
-    });
-    chrome.contextMenus.create({
-      id: MENU_OPEN_SIDEPANEL,
-      title: 'Open in Nova Side Panel',
-      contexts: ['page', 'selection'],
-    });
+    for (const item of MENU_ITEMS) {
+      chrome.contextMenus.create({ id: item.id, title: item.title, contexts: item.contexts });
+    }
   });
+}
+
+/** Called on right mousedown (before the menu opens) with what is under the pointer */
+function applyMenuContext(hasSelection: boolean, hasWord: boolean): void {
+  if (!chrome.contextMenus?.update) return;
+  for (const u of menuUpdates({ hasSelection, hasWord })) {
+    void Promise.resolve(chrome.contextMenus.update(u.id, { title: u.title, enabled: u.enabled })).catch(() => undefined);
+  }
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -95,8 +102,12 @@ function setSidePanelError(error: string): void {
   });
 }
 
-async function extractFromTab(tabId: number, onlySelection: boolean): Promise<ExtractResult> {
-  const msg: RuntimeMessage = { type: 'NOVA_EXTRACT_PAGE', onlySelection };
+async function extractFromTab(
+  tabId: number,
+  onlySelection: boolean,
+  locate?: 'selection' | 'pointer',
+): Promise<ExtractResult> {
+  const msg: RuntimeMessage = { type: 'NOVA_EXTRACT_PAGE', onlySelection, locate };
   try {
     const res = (await chrome.tabs.sendMessage(tabId, msg)) as ExtractResult | undefined;
     return res ?? { ok: false };
@@ -109,6 +120,25 @@ async function extractFromTab(tabId: number, onlySelection: boolean): Promise<Ex
     const res = (await chrome.tabs.sendMessage(tabId, msg)) as ExtractResult | undefined;
     return res ?? { ok: false };
   }
+}
+
+/**
+ * Stores the start point as the document's reading session, so every surface (tab,
+ * window, side panel) restores it when it loads the document.
+ */
+async function saveStartSession(docId: string, start: LaunchStart): Promise<void> {
+  if (typeof start.startToken !== 'number') return;
+  const doc = await getDocument(docId);
+  if (!doc) return;
+  await saveSession({
+    docId,
+    url: doc.meta.url,
+    title: doc.meta.title,
+    tokenIndex: start.startToken,
+    totalTokens: doc.tokens.length,
+    mode: start.mode ?? cachedSettings.defaultMode,
+    updatedAt: Date.now(),
+  });
 }
 
 async function openReaderWindowOrTab(
@@ -163,8 +193,10 @@ async function launchDoc(
   surface: ReaderSurface,
   tab?: { id?: number; windowId?: number },
   sidePanelAlreadyOpened = false,
+  start?: LaunchStart,
 ): Promise<void> {
   const settings = settingsLoaded ? cachedSettings : await refreshCachedSettings();
+  if (start) await saveStartSession(docId, start).catch(() => undefined);
 
   if (surface === 'sidepanel') {
     if (!sidePanelAlreadyOpened && tab?.windowId !== undefined && chrome.sidePanel?.open) {
@@ -182,7 +214,14 @@ async function launchDoc(
     }
 
     if (targetTabId !== undefined) {
-      const openMsg: RuntimeMessage = { type: 'NOVA_OPEN_OVERLAY', docId };
+      // mode / play are read by the content script's openOverlay (see OpenOverlayMessage there)
+      const openMsg = {
+        type: 'NOVA_OPEN_OVERLAY',
+        docId,
+        startToken: start?.startToken,
+        mode: start?.mode,
+        play: start?.play,
+      } satisfies RuntimeMessage & { mode?: ReaderMode; play?: boolean };
       try {
         const res = (await chrome.tabs.sendMessage(targetTabId, openMsg)) as { ok?: boolean } | undefined;
         if (res?.ok) return;
@@ -270,10 +309,10 @@ chrome.commands.onCommand.addListener((command, tab) => {
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  const action: MenuAction | null = menuAction(info.menuItemId, Boolean(info.selectionText?.trim()), cachedSettings.lastPacedMode);
+  if (!action) return;
   const isSidePanelMenu = info.menuItemId === MENU_OPEN_SIDEPANEL;
-  const targetSurface: ReaderSurface = isSidePanelMenu
-    ? 'sidepanel'
-    : cachedSettings.preferredSurface;
+  const targetSurface: ReaderSurface = isSidePanelMenu ? 'sidepanel' : cachedSettings.preferredSurface;
   const sidePanelSync = targetSurface === 'sidepanel';
 
   // Synchronous sidePanel.open BEFORE any await to preserve transient user gesture
@@ -281,13 +320,13 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     openSidePanelSync(tab?.windowId);
   }
 
-  const onlySelection =
-    info.menuItemId === MENU_READ_SELECTION ||
-    (isSidePanelMenu && Boolean(info.selectionText?.trim()));
+  const onlySelection = action.onlySelection;
 
   void (async () => {
     const settings = settingsLoaded ? cachedSettings : await refreshCachedSettings();
     const resolvedSurface: ReaderSurface = isSidePanelMenu ? 'sidepanel' : settings.preferredSurface;
+    // "Read from here" plays in the paced mode used last, which may have changed since
+    const mode = action.play ? settings.lastPacedMode : action.mode;
 
     if (!tab?.id) {
       if (info.selectionText?.trim()) {
@@ -299,9 +338,12 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     }
 
     try {
-      const extracted = await extractFromTab(tab.id, onlySelection);
+      const extracted = await extractFromTab(tab.id, onlySelection, action.locate);
       if (extracted.ok && extracted.docId) {
-        await launchDoc(extracted.docId, resolvedSurface, tab, sidePanelSync);
+        const start: LaunchStart | undefined = action.locate
+          ? { startToken: extracted.startToken, mode, play: action.play }
+          : undefined;
+        await launchDoc(extracted.docId, resolvedSurface, tab, sidePanelSync, start);
         return;
       }
       if (onlySelection && info.selectionText?.trim()) {
@@ -349,9 +391,15 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     return true;
   }
 
-  // v3 foundations: accepted and acknowledged; the menu and statistics streams fill these in.
+  if (message.type === 'NOVA_MENU_CONTEXT') {
+    applyMenuContext(message.hasSelection, message.hasWord);
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  // v3 foundations: accepted and acknowledged; the statistics stream fills this in.
   // (This worker stays the only writer of STORAGE_KEYS.stats.)
-  if (message.type === 'NOVA_MENU_CONTEXT' || message.type === 'NOVA_STATS_ADD') {
+  if (message.type === 'NOVA_STATS_ADD') {
     sendResponse({ ok: true });
     return false;
   }

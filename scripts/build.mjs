@@ -19,6 +19,7 @@ const STATIC_ASSETS = [
   ['src/entrypoints/reader.html', 'reader.html'],
   ['src/entrypoints/sidepanel.html', 'sidepanel.html'],
   ['src/entrypoints/popup.html', 'popup.html'],
+  ['src/entrypoints/options.html', 'options.html'],
 ];
 
 async function build() {
@@ -65,6 +66,7 @@ async function build() {
       resolve(rootDir, 'src/entrypoints/reader.tsx'),
       resolve(rootDir, 'src/entrypoints/sidepanel.tsx'),
       resolve(rootDir, 'src/entrypoints/popup.tsx'),
+      resolve(rootDir, 'src/entrypoints/options.tsx'),
       resolve(rootDir, 'src/ingestion/ingest.worker.ts'),
     ],
     outdir: distDir,
