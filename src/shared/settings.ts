@@ -101,6 +101,12 @@ export interface NovaSettings {
   progressMainBodyOnly: boolean;
   /** Glyph shown in place of hidden citations (prose views) */
   citationMarker: CitationMarkerStyle;
+  /** Grey out text inside parentheses, quotes and dash asides in the laid-out text */
+  dimAsides: boolean;
+  /** How much asides are dimmed, 0.1 (barely) to 0.7 (faint); nesting adds a little */
+  dimAsidesStrength: number;
+  /** Which asides to dim */
+  dimAsidesTargets: Array<'parens' | 'quotes' | 'dashes'>;
   showProseOnPause: boolean;
   spotlightDimming: boolean;
   bionicMode: boolean;

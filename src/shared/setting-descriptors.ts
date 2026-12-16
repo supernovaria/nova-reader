@@ -42,6 +42,8 @@ export type SettingControl =
   /** nullable: null is allowed; noneValue: a keyword that means "no colour" */
   | { type: 'color'; nullable?: boolean; noneValue?: string }
   | { type: 'voice' }
+  /** Any subset of the options; the value is an array */
+  | { type: 'multi'; options: readonly SettingOption[] }
   /** Not shown in the settings views; needs `validate` */
   | { type: 'hidden' };
 
@@ -509,6 +511,32 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
     default: 'quiet',
     enabledWhen: (s) => s.skipCitations,
   },
+  toggle('dimAsides', 'Dim asides', 'content', false, {
+    simple: true,
+    description: 'Greys out text in parentheses, quotes or dash asides, so they are easy to skip.',
+    keywords: ['parentheses', 'brackets', 'quotes', 'dashes', 'grey', 'fade', 'parenthetical'],
+  }),
+  num('dimAsidesStrength', 'Aside dimming strength', 'content', 0.35, 0.1, 0.7, 0.05, {
+    description: 'Nested asides are dimmed a little more.',
+    keywords: ['parentheses', 'grey', 'fade'],
+    enabledWhen: (s) => s.dimAsides,
+  }),
+  {
+    key: 'dimAsidesTargets',
+    label: 'Asides to dim',
+    group: 'content',
+    control: {
+      type: 'multi',
+      options: [
+        { value: 'parens', label: 'Parentheses' },
+        { value: 'quotes', label: 'Quotes' },
+        { value: 'dashes', label: 'Dash asides' },
+      ],
+    },
+    default: ['parens', 'dashes'],
+    keywords: ['parentheses', 'brackets', 'quotes', 'dashes'],
+    enabledWhen: (s) => s.dimAsides,
+  },
   toggle('progressMainBodyOnly', 'Progress covers the main text only', 'content', true, {
     description: 'Progress and time left stop before references and appendices.',
   }),
@@ -636,6 +664,11 @@ function coerce(d: SettingDescriptor, value: unknown): unknown {
     case 'select':
     case 'segmented':
       return c.options.some((o) => o.value === value) ? value : undefined;
+    case 'multi': {
+      if (!Array.isArray(value)) return undefined;
+      const allowed = new Set(c.options.map((o) => o.value));
+      return c.options.map((o) => o.value).filter((v) => allowed.has(v) && value.includes(v));
+    }
     case 'color': {
       if (value === null) return c.nullable ? null : undefined;
       if (typeof value !== 'string') return undefined;

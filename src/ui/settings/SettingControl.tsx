@@ -6,7 +6,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { SettingDescriptor } from '../../shared/setting-descriptors';
 import type { NovaSettings } from '../../shared/settings';
-import { ColorField, InfoButton, Segmented, Select, Slider, Stepper, Switch } from './controls';
+import { ColorField, InfoButton, MultiToggle, Segmented, Select, Slider, Stepper, Switch } from './controls';
 
 export type SettingsPatcher = (patch: Partial<NovaSettings>) => void;
 
@@ -68,6 +68,16 @@ export function SettingInput(props: {
       return <Stepper value={Number(value)} min={c.min} max={c.max} step={c.step} unit={c.unit} label={d.label} disabled={disabled} onChange={set} />;
     case 'segmented':
       return <Segmented value={value as string | number} options={c.options} label={d.label} disabled={disabled} onChange={set} />;
+    case 'multi':
+      return (
+        <MultiToggle
+          value={Array.isArray(value) ? (value as (string | number)[]) : []}
+          options={c.options}
+          label={d.label}
+          disabled={disabled}
+          onChange={set}
+        />
+      );
     case 'select':
       return <Select value={value as string | number} options={c.options} label={d.label} disabled={disabled} onChange={set} />;
     case 'color':

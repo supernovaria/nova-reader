@@ -129,6 +129,36 @@ export function Segmented(props: {
   );
 }
 
+/** Several options at once: each button toggles its value in or out of the list */
+export function MultiToggle(props: {
+  value: readonly (string | number)[];
+  options: readonly Option[];
+  label: string;
+  disabled?: boolean;
+  onChange: (v: (string | number)[]) => void;
+}) {
+  const toggle = (v: string | number) => {
+    const on = props.value.includes(v);
+    // Keep option order so the stored value is stable
+    props.onChange(props.options.map((o) => o.value).filter((x) => (x === v ? !on : props.value.includes(x))));
+  };
+  return (
+    <span class="nova-set-seg nova-set-multi" role="group" aria-label={props.label}>
+      {props.options.map((o) => (
+        <button
+          key={String(o.value)}
+          type="button"
+          aria-pressed={props.value.includes(o.value)}
+          disabled={props.disabled}
+          onClick={() => toggle(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 export function Select(props: {
   value: string | number;
   options: readonly Option[];

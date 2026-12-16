@@ -96,5 +96,8 @@ export const HIGHLIGHT_NAMES = [
   'nova-search-hit',
   'nova-search-active',
   'nova-peek-target',
+  'nova-aside-1',
+  'nova-aside-2',
+  'nova-aside-3',
 ] as const;
 export type HighlightName = (typeof HIGHLIGHT_NAMES)[number];
