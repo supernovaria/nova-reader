@@ -13,6 +13,20 @@
   background-color: var(--nova-hl-saved-bg);
 }
 
+/* In-document search: every match faintly, the current one stronger */
+::highlight(nova-search-hit) {
+  background-color: color-mix(in srgb, var(--nova-hl-saved-bg) 70%, transparent);
+}
+
+::highlight(nova-search-active) {
+  background-color: color-mix(in srgb, var(--nova-orp) 30%, transparent);
+}
+
+/* Where a view-only jump landed (search hit, sentence), briefly */
+::highlight(nova-peek-target) {
+  background-color: color-mix(in srgb, var(--nova-orp) 18%, transparent);
+}
+
 /* ============================================================================
    4. Prose Stage (Editorial Article Reader & Guided Context)
    ============================================================================ */
@@ -31,6 +45,39 @@
 
 .nova-prose-stage--compact {
   background: var(--nova-bg-subtle);
+}
+
+/* Soft edges while the reading chrome is hidden: text fades out over a few px at the top
+   and bottom instead of being cut by a hard line. Plain opacity on gradient strips (no
+   mask, no @property), so it works the same inside the in-page overlay's shadow root.
+   The Split strip has its own permanent mask fade (below). */
+.nova-prose-stage[data-edge-fade]::before,
+.nova-prose-stage[data-edge-fade]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: var(--nova-scrollbar-w, 0px);
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--nova-dur-slow) var(--nova-ease-out);
+}
+
+.nova-prose-stage[data-edge-fade]::before {
+  top: 0;
+  height: 28px;
+  background: linear-gradient(to bottom, var(--nova-bg), transparent);
+}
+
+.nova-prose-stage[data-edge-fade]::after {
+  bottom: 0;
+  height: 44px;
+  background: linear-gradient(to top, var(--nova-bg), transparent);
+}
+
+[data-nova-calm='true'] .nova-prose-stage[data-edge-fade]::before,
+[data-nova-calm='true'] .nova-prose-stage[data-edge-fade]::after {
+  opacity: 1;
 }
 
 .nova-prose-empty {
@@ -75,6 +122,8 @@
   margin: 0 auto;
   font-size: var(--nova-prose-size);
   line-height: var(--nova-prose-lh);
+  letter-spacing: var(--nova-letter-spacing, 0em);
+  word-spacing: var(--nova-word-spacing, 0em);
   color: var(--nova-text);
   overflow-wrap: break-word;
 }
@@ -129,18 +178,41 @@
   }
 }
 
+/* Reader line focus (Round A pick 7B, as amended): a soft wash with a straight accent bar
+   flush on its left. The bar's inner (right) corners are square where it meets the wash;
+   its outer (left) corners are rounded off softly. Nothing bends round a corner. */
 .nova-line-focus {
   position: absolute;
   top: 0;
   left: -12px;
   right: -12px;
   z-index: -1;
-  border-radius: 6px;
+  border-radius: 0 6px 6px 0;
   background: var(--nova-hl-sentence-bg);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--nova-orp) 55%, transparent);
   opacity: 0;
   pointer-events: none;
   transition: transform 110ms ease-out, height 110ms ease-out, opacity 160ms ease;
+}
+
+.nova-line-focus::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(-1 * var(--nova-line-bar-w, 4px));
+  width: var(--nova-line-bar-w, 4px);
+  /* elliptical radii: as wide as the bar, taller than it, so the cap is soft, not a pill */
+  border-radius: var(--nova-line-bar-w, 4px) 0 0 var(--nova-line-bar-w, 4px) / 7px 0 0 7px;
+  background: color-mix(in srgb, var(--nova-orp) 70%, transparent);
+}
+
+/* "Band" style: the wash alone, with rounded corners all round */
+[data-line-style='band'] .nova-line-focus {
+  border-radius: 6px;
+}
+
+[data-line-style='band'] .nova-line-focus::before {
+  display: none;
 }
 
 .nova-line-focus.is-snap {
@@ -904,4 +976,57 @@ a.nova-jump-flash {
 
 .nova-math-display math {
   font-size: 1.08em;
+}
+
+/* Collapsed back matter (References, Appendix, Comments): one ruled line per section
+   (Round A pick 12D). "Show" expands it in place. */
+.nova-collapsed-section {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 1.2em 0 0;
+  padding: 9px 0;
+  border-top: 1px solid var(--nova-border);
+  font-size: 0.82em;
+  line-height: 1.4;
+}
+
+.nova-collapsed-section + .nova-collapsed-section {
+  margin-top: 0;
+}
+
+.nova-collapsed-section-title {
+  font-weight: var(--nova-weight-bold, 700);
+  color: var(--nova-text-muted);
+}
+
+.nova-collapsed-section-size {
+  color: var(--nova-text-faint);
+}
+
+.nova-collapsed-section-show {
+  margin-left: auto;
+  padding: 1px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--nova-radius-pill, 999px);
+  background: transparent;
+  color: var(--nova-text-muted);
+  font: 600 0.95em/1.4 var(--nova-font-active);
+  cursor: pointer;
+  transition: border-color var(--nova-dur-fast) ease, color var(--nova-dur-fast) ease;
+}
+
+.nova-collapsed-section-show:hover,
+.nova-collapsed-section-show:focus-visible {
+  border-color: var(--nova-orp);
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-prose-stage[data-edge-fade]::before,
+  .nova-prose-stage[data-edge-fade]::after,
+  .nova-collapsed-section-show {
+    transition: none;
+  }
 }
