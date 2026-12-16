@@ -69,48 +69,156 @@ function computePairedDashes(tokens: Token[]): void {
   flush();
 }
 
-function populateParenContext(tokens: Token[]): void {
-  let stack: string[] = [];
-  let currentBlockId = -1;
+/** A quote mark that opens or closes a matched pair: token index, offset in `display`, cue glyph. */
+interface QuoteEvent {
+  open: boolean;
+  pairId: number;
+  cue: string;
+}
 
-  for (const tok of tokens) {
+/** Leading characters a quote may follow at the start of a word, e.g. `(\u201cword` or `\u201c\u2018word`. */
+const QUOTE_LEAD = /^[([{\u201c\u2018"]*$/;
+/** Trailing characters a closing quote may precede at the end of a word, e.g. `word.\u201d)` */
+const QUOTE_TAIL = /^[.,;:!?\u2026)\]}\u201d\u2019"]*$/;
+
+/**
+ * Pre-match quotation marks within one block, so an unbalanced mark never opens a context that
+ * leaks over the rest of the block. Curly double quotes pair anywhere; curly single quotes only
+ * open at a word start and close at a word end (a mid-word \u2019 is an apostrophe); straight double
+ * quotes pair the same way and only when a partner exists in the block. Straight single quotes
+ * are never treated as quotes: they are far more often apostrophes (`'90s`, `students'`, 5'10").
+ */
+export function matchQuotes(tokens: readonly Token[], from: number, to: number): Map<number, Map<number, QuoteEvent>> {
+  type Cand = { tok: number; pos: number; kind: 'double' | 'single' | 'straight'; canOpen: boolean; canClose: boolean };
+  const cands: Cand[] = [];
+  for (let i = from; i < to; i++) {
+    const tok = tokens[i];
+    if (tok.flags & (TokenFlag.InspectableMedia | TokenFlag.Math | TokenFlag.Code)) continue;
+    const text = tok.display;
+    for (let c = 0; c < text.length; c++) {
+      const ch = text[c];
+      if (ch !== '\u201c' && ch !== '\u201d' && ch !== '\u2018' && ch !== '\u2019' && ch !== '"') continue;
+      const atStart = QUOTE_LEAD.test(text.slice(0, c)) && c + 1 < text.length;
+      const atEnd = QUOTE_TAIL.test(text.slice(c + 1)) && c > 0;
+      if (ch === '\u201c') cands.push({ tok: i, pos: c, kind: 'double', canOpen: true, canClose: false });
+      else if (ch === '\u201d') cands.push({ tok: i, pos: c, kind: 'double', canOpen: false, canClose: true });
+      else if (ch === '\u2018') {
+        if (atStart) cands.push({ tok: i, pos: c, kind: 'single', canOpen: true, canClose: false });
+      } else if (ch === '\u2019') {
+        if (atEnd) cands.push({ tok: i, pos: c, kind: 'single', canOpen: false, canClose: true });
+      } else if (atStart || atEnd) {
+        // A straight quote opens at a word start and closes at a word end; a lone `"` or one
+        // after a digit (5'10") does neither.
+        const afterDigit = c > 0 && /\d/.test(text[c - 1]);
+        cands.push({ tok: i, pos: c, kind: 'straight', canOpen: atStart, canClose: atEnd && !afterDigit });
+      }
+    }
+  }
+
+  const events = new Map<number, Map<number, QuoteEvent>>();
+  const add = (cand: Cand, ev: QuoteEvent) => {
+    let m = events.get(cand.tok);
+    if (!m) events.set(cand.tok, (m = new Map()));
+    m.set(cand.pos, ev);
+  };
+  const pending: Record<Cand['kind'], Cand[]> = { double: [], single: [], straight: [] };
+  let nextPair = 0;
+  for (const cand of cands) {
+    const stack = pending[cand.kind];
+    // A mark that could do either (a straight quote) closes when one is pending, else opens
+    if (cand.canClose && stack.length > 0) {
+      const opener = stack.pop()!;
+      const pairId = nextPair++;
+      const cue = cand.kind === 'single' ? '\u2018' : '\u201c';
+      add(opener, { open: true, pairId, cue });
+      add(cand, { open: false, pairId, cue });
+    } else if (cand.canOpen) {
+      // Straight quotes do not nest: a second opener replaces an unclosed one
+      if (cand.kind === 'straight') stack.length = 0;
+      stack.push(cand);
+    }
+  }
+  return events;
+}
+
+type CueEntry = { ch: string; kind: 'paren' | 'dash' | 'quote'; pairId?: number };
+
+/**
+ * Per token: `parenContext` / `parenDepth` (brackets and paired dashes; drives dimming and
+ * complexity) and `cueContext` / `cueClose` (the RSVP cues: every open delimiter including
+ * quotes, in nesting order, and the closing brackets to echo after a word inside brackets).
+ */
+function populateParenContext(tokens: Token[]): void {
+  let stack: CueEntry[] = [];
+  let currentBlockId = -1;
+  let quoteEvents = new Map<number, Map<number, QuoteEvent>>();
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
     if (tok.blockId !== currentBlockId) {
       stack = [];
       currentBlockId = tok.blockId;
+      let end = i;
+      while (end < tokens.length && tokens[end].blockId === currentBlockId) end++;
+      quoteEvents = matchQuotes(tokens, i, end);
     }
 
-    tok.parenContext = [...stack];
-    let maxDepth = stack.length;
+    const before = stack;
+    tok.parenContext = before.filter((e) => e.kind !== 'quote').map((e) => e.ch);
+    tok.cueContext = before.map((e) => e.ch);
+    let maxDepth = tok.parenContext.length;
+    stack = [...stack];
+    const closedHere = new Set<CueEntry>();
+    const openedHere: CueEntry[] = [];
 
     if ((tok.flags & TokenFlag.InspectableMedia) === 0) {
       if ((tok.flags & TokenFlag.PairedDash) !== 0) {
-        const dashIdx = stack.indexOf('\u2013');
+        const dashIdx = stack.findIndex((e) => e.kind === 'dash');
         if (dashIdx >= 0) {
           stack.splice(dashIdx, 1);
         } else {
-          stack.push('\u2013');
-          if (stack.length > maxDepth) maxDepth = stack.length;
+          stack.push({ ch: '\u2013', kind: 'dash' });
         }
       }
 
       const text = tok.display;
+      const quotes = quoteEvents.get(i);
       for (let c = 0; c < text.length; c++) {
         const ch = text[c];
-        if (ch in OPEN_TO_CLOSE) {
-          stack.push(ch);
-          if (stack.length > maxDepth) maxDepth = stack.length;
+        const q = quotes?.get(c);
+        if (q) {
+          if (q.open) {
+            stack.push({ ch: q.cue, kind: 'quote', pairId: q.pairId });
+          } else {
+            const at = stack.findIndex((e) => e.kind === 'quote' && e.pairId === q.pairId);
+            if (at >= 0) stack.splice(at, 1);
+          }
+        } else if (ch in OPEN_TO_CLOSE) {
+          const entry: CueEntry = { ch, kind: 'paren' };
+          stack.push(entry);
+          openedHere.push(entry);
         } else if (ch in CLOSE_TO_OPEN) {
           const targetOpen = CLOSE_TO_OPEN[ch];
           for (let s = stack.length - 1; s >= 0; s--) {
-            if (stack[s] === targetOpen) {
+            if (stack[s].kind === 'paren' && stack[s].ch === targetOpen) {
+              closedHere.add(stack[s]);
               stack.splice(s, 1);
               break;
             }
           }
         }
+        const depth = stack.filter((e) => e.kind !== 'quote').length;
+        if (depth > maxDepth) maxDepth = depth;
       }
+      const dashDepth = stack.filter((e) => e.kind !== 'quote').length;
+      if (dashDepth > maxDepth) maxDepth = dashDepth;
     }
 
+    // Brackets this word sits inside and does not close itself, innermost first
+    const enclosing = [...before.filter((e) => e.kind === 'paren'), ...openedHere].filter(
+      (e) => !closedHere.has(e),
+    );
+    tok.cueClose = enclosing.reverse().map((e) => OPEN_TO_CLOSE[e.ch]);
     tok.parenDepth = maxDepth;
   }
 }

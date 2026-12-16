@@ -109,6 +109,11 @@ export interface Token {
   footnoteId: string | null;
   parenContext: string[];     // open delimiters BEFORE this token
   parenDepth: number;         // open depth DURING this token
+  /** RSVP cues: every open delimiter BEFORE this token, quotes included, in nesting order.
+   *  Absent on documents saved before v3 (fall back to `parenContext`). */
+  cueContext?: string[];
+  /** RSVP cues: closing brackets to echo after this word, innermost first. */
+  cueClose?: string[];
   complexityFactor: number;   // 0.88 .. 1.35 (1.0 = neutral)
   flags: TokenFlagMask;
 }
