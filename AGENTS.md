@@ -2,7 +2,7 @@
 
 Nova Reader is a Chrome MV3 extension for reading articles and papers (mostly arXiv / research HTML)
 with RSVP, Guided, Split and Reader modes. Preact + signals, esbuild, Vitest (jsdom). This file holds
-the owner's preferences and the project traps learned while building v2; keep it current when a
+the owner's preferences and the project traps learned while building v2 and v3; keep it current when a
 round of work teaches something new.
 
 ## Repository layout
@@ -17,7 +17,7 @@ web builds), after which `extension` becomes the new `main`.
 
 ```bash
 pnpm exec tsc --noEmit     # typecheck (run after every edit batch)
-pnpm exec vitest run       # all tests (keep them green; add tests for new behavior)
+pnpm exec vitest run       # all tests (keep them green; add tests for new behavior; .claude/ worktrees are excluded)
 pnpm run build             # writes dist/ — the owner loads the unpacked extension from here
 ```
 
@@ -40,6 +40,10 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
   chose in a line, and make it easy to flip (e.g. key mappings, defaults behind a setting).
 - Behavior the owner might want either way goes behind a setting with a sensible default rather than
   being forced (e.g. "Progress: main text only", citation marker style).
+- **New UI: render options first.** Before building a new UI element, show a few variants side by
+  side (a self-contained options page built from the real tokens/CSS, published as an artifact) and
+  let the owner pick; skip this only when the right answer is clear.
+- Number items continuously in messages to the owner (sub-numbers are fine) so they can refer to them.
 
 ## Design principles (the owner's taste)
 
@@ -51,34 +55,101 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
    appear/disappear must not shift other UI (reserved fixed-width slots, `visibility` not `display`).
    Jumps that only *look* somewhere (section/figure links) move the view, keep the reading position
    where it was, and offer "Go back".
-3. **Outline for active UI states.** Red outline + slightly reddish text on a transparent background
-   for buttons/chips. (In-text highlights like the sentence wash keep their soft fill.)
+3. **Outline for active UI states.** Red outline + slightly reddish text (`--nova-accent-text`) on a
+   transparent background for buttons/chips, with no weight change. (In-text highlights like the
+   sentence wash keep their soft fill.)
 4. **The active word:** solid red, rounded pill with white text that *glides* between words, drawn as
    a mask (only glyphs under the red turn white). Snap instead of glide on block changes and reflows.
 5. **Motivating progress.** Progress/ETA cover the main text only by default (stop at the first
    Acknowledgements/References/Appendix heading past the first third of the document).
 6. **Subtle feedback for navigation.** Briefly highlight where a jump landed (after the smooth scroll
    arrives, not during), and the originating link on Go back.
+7. **Squarer, plainer chrome.** Corner roles: tiny 3, control 4, panel 6 px, pills 999; only the play
+   button keeps 10. No streaks or gamification; rewards scale with what was actually read.
+8. **Key feedback.** A mode or WPM change by key makes only that pill / number fade up through the
+   calm bar and settle (`keyFeedback`); `prefers-reduced-motion` gets a static outline.
 
 ## Mode semantics (keep these distinct)
 
-- **Guided:** paced cursor (word pill + sentence wash), auto-scroll while playing.
-- **Reader (`prose`):** self-paced. A *line focus* band (a line, not a sentence) moves only on
-  click, ↑/↓ (Shift = paragraph), or `'`, and stays put while you scroll. A separate passive *reading position*
-  follows scrolling and drives progress / ETA / section / session restore; the line shows as a red
-  tick on the progress bar and a "Your line" button when off screen. Play from Reader resumes the
-  paced mode used last (`lastPacedMode` setting; Guided until another one is used), starting at
+- **Guided:** paced cursor (word pill + sentence wash), auto-scroll while playing. Paused, it only
+  scrolls when the target is off screen.
+- **Reader (`prose`):** self-paced. A *line focus* band (a straight accent bar plus a soft wash; a line,
+  not a sentence) moves only on click, ↑/↓ (Shift = paragraph), or `'`, and stays put while you
+  scroll. Clicks never scroll; ↑/↓ scroll the view back to the line when it is off screen. A separate
+  passive *reading position* follows *your* scrolling and drives progress / ETA / section / session
+  restore; the line shows as a red tick on the progress bar and a "Your line" button when off
+  screen. Space / Play from Reader resumes the paced mode used last (`lastPacedMode`), starting at
   whichever position moved most recently.
+- **View-only jumps** (in-page links, outline, palette, progress bar, highlights, search, card "Go
+  to"): `engine.navigate(token, reason)` peeks in Reader (view moves, line / cursor / reading position
+  stay; the reading position stays frozen until you scroll yourself) and seeks in paced modes
+  (remembering the cursor). Every jump pushes a `BackEntry` with a token anchor; Go back (button or
+  Backspace) restores it, and its hover label comes from `BACK_LABELS` ("Back to before search").
+  One search session or one progress-bar drag is one entry (`endJumpRun`).
+- **Collapsed back matter:** References, Appendix (acknowledgements, supplementary and other back
+  matter fold in) and Comments (ingestion adds a synthetic "Comments" heading) collapse by default
+  (`collapse*` settings) into a one-line stub. Playback stops at the end of the main text and the
+  section chooser card lists what is left (arrows select, Enter/Space reads one, Esc returns to
+  Reader); a link or search hit into a section expands it.
+- **Nudges (paced modes):** the blink nudge fades the word out and back at a sentence end every
+  `blinkNudgeIntervalSec`; the rest card ("Look far away", whole-second countdown) appears at a
+  paragraph end every `restNudgeIntervalMin` and swallows all keys; only holding Space for
+  `restNudgeHoldToSkipMs` skips it. Back-step on resume steps back a word or two after a pause of a
+  few seconds (also after `.`).
+- **Finishing:** reward tiers by words read *this sitting* (glow / HUD line / inline rule after the
+  last paragraph); a `celebrate(intensity)` slot exists for the confetti effect still being chosen.
+  Statistics (today / week from Monday / month / total, speed trend) live in `storage.local`.
 
-## Keyboard map (no modifiers unless noted)
+## Keyboard map (defaults; every action is rebindable)
 
 Space play/pause (RSVP pause shows the full text) · `.` play/pause in place (RSVP stays on the word
-with faint context either side) · `,`/`s` slower · `/`/`d` faster · `-`/`=` (and `[`/`]`) reading text size
-only · ←/→ word · ↑/↓ paragraph (Reader: line; Shift: paragraph) · `j`/`k` hold-to-glide scroll ·
-Ctrl+d / Ctrl+u half page · `gg`/`G` top/bottom · `'` back to your line · Backspace go back after a
-link jump · `r` rewind sentence · `m` cycle mode · `1`–`4` RSVP / Guided / Split / Reader · `b` bookmark · `v` TTS · `c` citations · Ctrl/⌘+K palette.
-Leave keys the user has rebound in settings to that binding (check the `key*` settings before
-handling a key).
+with faint context either side) · `,`/`s` slower · `/`/`d` faster · `w` speed ramp · `-`/`=` (and
+`[`/`]`) reading text size only · ←/→ word · ↑/↓ paragraph (Reader: line; Shift: paragraph) ·
+`j`/`k` hold-to-glide scroll · Ctrl+d / Ctrl+u half page · `g g`/`G` top/bottom · `'` back to your
+line · Backspace go back · `r` rewind sentence · `m` cycle mode · `1`–`4` RSVP / Guided / Split /
+Reader · `b` bookmark · `v` read aloud · `c` hide citations · `i` card for the nearest reference ·
+Ctrl/⌘+K palette · Ctrl/⌘+F search (F3 / Ctrl/⌘+G next, Shift for previous; Enter / Shift+Enter in
+the search field) · Ctrl/⌘+, all settings · `?` shortcut table (hold: key caps on the controls) · Esc
+close (fixed).
+
+- **One registry, one dispatcher.** Actions live in `src/shared/actions.ts` (id, label, modes,
+  scope `reader` | `card` | `search`, default keys, `hold`); `src/shared/keymap.ts` parses chords
+  (`Mod+f`, `Shift+ArrowUp`, two-key sequences like `g g` with a 600 ms window), resolves events and
+  finds conflicts (same key, same scope, overlapping modes). `useKeyDispatcher` in `ReaderApp` is
+  the only key handler; register behaviour in its `handlers` map, never with a new window listener.
+  Stage actions go through the `StageHandle` (`src/ui/stage-handle.ts`). Key matching is
+  case-sensitive (`g` vs `Shift+g`).
+- User overrides live in sync storage `novaKeymap` (`{ v: 1, overrides }`, overrides only, at most 4
+  keys per action). Tooltips, key caps, the `?` table and palette badges all read `keysFor`, so never
+  hard-code a key name in UI text.
+
+## Settings model
+
+- `src/shared/setting-descriptors.ts` is the single source: one descriptor per key (label,
+  description, group, control and range, keywords, `simple`, `enabledWhen`, optional `info` text).
+  Defaults, validation (`validateSettings`), the All settings sheet / options page, its search and
+  the simple panel all come from it. To add a setting: add the field to `NovaSettings`
+  (`src/shared/settings.ts`) and a descriptor; a test fails if one is missing.
+- Stored in sync `novaSettingsV3` (v2's `novaSettings` / `rsvpSettings` are read once to migrate and
+  never written, so a v2 install on another synced machine cannot clobber v3). Unknown keys pass
+  through untouched.
+- Changing an existing default does not reach existing installs on its own: add a `SETTINGS_STEPS`
+  entry (bump `SETTINGS_VERSION`); it changes the value only if it still equals the old default.
+- Reading statistics: local `novaStats`; the background worker is the **only writer**
+  (`NOVA_STATS_ADD` messages, serialized there) because the overlay and reader pages run in
+  different origins and would lose words racing each other.
+
+## Fonts and tokens
+
+- Bundled fonts (SIL OFL 1.1, latin subset from `@fontsource`): Atkinson Hyperlegible Next (default,
+  incl. 600), Source Serif 4, Inter, Literata, JetBrains Mono, plus system. To add one: install the
+  `@fontsource` package (check its licence), add its faces to `src/shared/font-list.json` (read by
+  both `scripts/build.mjs` and `font-faces.ts`), then `FONT_STACK_MAP` and the font option list in
+  the descriptors. `rsvpFontFamily` ('same' by default) sets `--nova-font-rsvp`.
+- Design tokens are in `src/ui/styles/tokens.css`: corner roles, type scale, weights, spacing,
+  durations / easings, three shadows, named z-index layers (`--nova-z-*`), `--nova-accent-text`.
+  Use them for new UI instead of literals. Reading overlays (word pill, line band) keep their own
+  tuned motion.
 
 ## Content extraction traps (src/ingestion/html-ingestor.ts)
 
@@ -113,6 +184,22 @@ handling a key).
 - Smooth scrolls continue toward their old target if you set `scrollTop` mid-animation; flash
   effects should wait for `scrollend`.
 - Hidden preview panes pause animation frames and scroll events — keep the pane visible when testing.
+- **Preact and unkeyed conditional children:** `{cond && <span/>}` renders `''` when `cond` is an
+  empty string, and Preact then reuses a sibling's DOM node for the next span (this made the
+  previous RSVP word flash). Use `cond ? <x/> : null` and key siblings that come and go.
+- **The in-page overlay is a shadow root.** Every stylesheet must also be in `content.ts`'s
+  concatenation (a parity test checks it), every CSS highlight name must be in `HIGHLIGHT_NAMES`, and
+  `@property` is ignored there, so animate with plain opacity/transform rather than registered custom
+  properties.
+- Hover cards, footnote/citation/figure previews: one layer (`src/ui/cards/HoverCardLayer.tsx`)
+  listening on the root; the stages only mark trigger elements.
+
+## Working with agents on this repo
+
+- Worktrees created by the agent tooling have come up on the web reader's `main` instead of
+  `extension-v3`/`extension`; check `git log` first and reset the branch before working.
+- When several agents work in parallel, give each a disjoint set of files and freeze shared
+  interfaces (settings keys, action ids, engine signatures) before they start.
 
 ## Known limitations / follow-ups
 

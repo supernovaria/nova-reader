@@ -1,6 +1,6 @@
 {
   "name": "nova-reader-extension",
-  "version": "2.5.0",
+  "version": "3.0.0",
   "type": "module",
   "private": true,
   "scripts": {
