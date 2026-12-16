@@ -3,6 +3,7 @@ import type {
   IngestWorkerResponse,
   NovaDocument,
 } from '../shared/types';
+import { platform } from '../platform';
 import { ingestEpub } from './epub-ingestor';
 import { ingestHtml } from './html-ingestor';
 
@@ -34,12 +35,9 @@ function getWorker(): Worker | null {
   if (workerInstance) {
     return workerInstance;
   }
-  if (typeof chrome === 'undefined' || !chrome.runtime?.getURL) {
-    return null;
-  }
-
   try {
-    const workerUrl = chrome.runtime.getURL('dist/ingest.worker.js');
+    const workerUrl = platform().workerUrl();
+    if (!workerUrl) return null;
     const worker = new Worker(workerUrl, { type: 'module' });
 
     worker.addEventListener('message', (event: MessageEvent<IngestWorkerResponse>) => {

@@ -199,6 +199,21 @@ export async function deleteHighlight(id: string): Promise<void> {
   await db.delete('highlights', id);
 }
 
+/** Removes a document with its reading session and highlights (the library's delete) */
+export async function deleteDocument(docId: string): Promise<void> {
+  const db = await getDb();
+  const tx = db.transaction(['documents', 'sessions', 'highlights'], 'readwrite');
+  const highlights = tx.objectStore('highlights');
+  const highlightKeys = await highlights.index('by-doc').getAllKeys(docId);
+  await Promise.all([
+    tx.objectStore('documents').delete(docId),
+    tx.objectStore('sessions').delete(docId),
+    ...highlightKeys.map((key) => highlights.delete(key)),
+  ]);
+  await tx.done;
+  touchSeq.delete(docId);
+}
+
 export async function handleDbRpc(call: DbRpcCall): Promise<unknown> {
   switch (call.method) {
     case 'getDocument':

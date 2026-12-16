@@ -3,6 +3,7 @@ import { STORAGE_KEYS } from '../shared/constants';
 import { migrateLegacyKeys, sanitizeKeymap, type Keymap } from '../shared/keymap';
 import { DEFAULT_SETTINGS, validateSettings, type NovaSettings } from '../shared/settings';
 import type { ActionId } from '../shared/actions';
+import { platform, type AreaName, type StorageChanges } from '../platform';
 
 const SYNC_DEBOUNCE_MS = 500;
 const KEYMAP_VERSION = 1;
@@ -15,7 +16,7 @@ export const settingsSignal: ReadonlySignal<NovaSettings> = _settings;
 export const keymapSignal: ReadonlySignal<Keymap> = _keymap;
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-let listenerAttached = false;
+let unsubscribe: (() => void) | null = null;
 let lastWrittenJson = '';
 let settingsDirty = false;
 let keymapDirty = false;
@@ -32,7 +33,7 @@ export interface LoadedSettings {
 }
 
 /**
- * Settings and keymap from whatever chrome.storage.sync holds. The v3 keys win; the
+ * Settings and keymap from whatever the sync storage area holds. The v3 keys win; the
  * v2 keys are only used while no v3 settings exist (first run after the update).
  * A v2 install on another synced machine keeps rewriting the v2 keys and drops what
  * it doesn't know, which is why v3 never reads them again once it has its own.
@@ -60,10 +61,7 @@ export const SETTINGS_STORAGE_KEYS: string[] = [
   ...STORAGE_KEYS.legacySettings,
 ];
 
-function handleStorageChanged(
-  changes: Record<string, chrome.storage.StorageChange>,
-  areaName: string,
-): void {
+function handleStorageChanged(areaName: AreaName, changes: StorageChanges): void {
   if (areaName !== 'sync') return;
   const change = changes[STORAGE_KEYS.settings];
   const next = asRecord(change?.newValue);
@@ -82,28 +80,33 @@ function handleStorageChanged(
   }
 }
 
-export async function initSettingsStore(): Promise<NovaSettings> {
-  if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
-    try {
-      const stored = await chrome.storage.sync.get(SETTINGS_STORAGE_KEYS);
-      const loaded = readStoredSettings(stored);
-      _settings.value = loaded.settings;
-      _keymap.value = loaded.keymap;
-      if (loaded.migrated) {
-        settingsDirty = true;
-        keymapDirty = true;
-        await flushSettingsSync();
-      }
-    } catch {
-      _settings.value = { ...DEFAULT_SETTINGS };
-      _keymap.value = {};
-    }
+async function readSyncKeys(keys: readonly string[]): Promise<Record<string, unknown>> {
+  const sync = platform().storage.sync;
+  const values = await Promise.all(keys.map((k) => sync.get(k)));
+  const out: Record<string, unknown> = {};
+  keys.forEach((k, i) => {
+    if (values[i] !== undefined) out[k] = values[i];
+  });
+  return out;
+}
 
-    if (!listenerAttached && chrome.storage.onChanged) {
-      chrome.storage.onChanged.addListener(handleStorageChanged);
-      listenerAttached = true;
+export async function initSettingsStore(): Promise<NovaSettings> {
+  try {
+    const stored = await readSyncKeys(SETTINGS_STORAGE_KEYS);
+    const loaded = readStoredSettings(stored);
+    _settings.value = loaded.settings;
+    _keymap.value = loaded.keymap;
+    if (loaded.migrated) {
+      settingsDirty = true;
+      keymapDirty = true;
+      await flushSettingsSync();
     }
+  } catch {
+    _settings.value = { ...DEFAULT_SETTINGS };
+    _keymap.value = {};
   }
+
+  if (!unsubscribe) unsubscribe = platform().onStorageChanged(handleStorageChanged);
   return _settings.value;
 }
 
@@ -111,9 +114,6 @@ export function flushSettingsSync(): Promise<void> {
   if (debounceTimer !== null) {
     clearTimeout(debounceTimer);
     debounceTimer = null;
-  }
-  if (typeof chrome === 'undefined' || !chrome.storage?.sync) {
-    return Promise.resolve();
   }
   // Only the v3 keys are ever written; the v2 keys stay as the old build left them
   const items: Record<string, unknown> = {};
@@ -127,7 +127,11 @@ export function flushSettingsSync(): Promise<void> {
   }
   settingsDirty = false;
   keymapDirty = false;
-  return chrome.storage.sync.set(items).catch(() => undefined);
+  try {
+    return platform().storage.sync.set(items).catch(() => undefined);
+  } catch {
+    return Promise.resolve();
+  }
 }
 
 function scheduleFlush(): void {
@@ -166,25 +170,20 @@ export function disposeSettingsStore(): void {
     clearTimeout(debounceTimer);
     debounceTimer = null;
   }
-  if (listenerAttached && typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
-    chrome.storage.onChanged.removeListener(handleStorageChanged);
-    listenerAttached = false;
-  }
+  unsubscribe?.();
+  unsubscribe = null;
 }
 
 /** Small per-device UI state (which settings groups are open, the advanced toggle) */
 export async function readUiState(): Promise<Record<string, unknown>> {
-  if (typeof chrome === 'undefined' || !chrome.storage?.local) return {};
   try {
-    const stored = await chrome.storage.local.get(STORAGE_KEYS.uiState);
-    return asRecord(stored[STORAGE_KEYS.uiState]) ?? {};
+    return asRecord(await platform().storage.local.get(STORAGE_KEYS.uiState)) ?? {};
   } catch {
     return {};
   }
 }
 
 export async function writeUiState(patch: Record<string, unknown>): Promise<void> {
-  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
   const current = await readUiState();
-  await chrome.storage.local.set({ [STORAGE_KEYS.uiState]: { ...current, ...patch } }).catch(() => undefined);
+  await platform().storage.local.set({ [STORAGE_KEYS.uiState]: { ...current, ...patch } }).catch(() => undefined);
 }

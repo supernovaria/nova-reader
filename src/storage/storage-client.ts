@@ -4,6 +4,7 @@ import type {
   NovaDocument,
   ReadingSession,
 } from '../shared/types';
+import { platform } from '../platform';
 import * as idbStore from './idb-store';
 
 export { handleDbRpc } from './idb-store';
@@ -28,6 +29,14 @@ export function isExtensionOrigin(): boolean {
     return true;
   }
   return false;
+}
+
+/**
+ * Extension pages (and the web app) use IndexedDB directly; the content script runs
+ * in the page's origin and goes through the background worker.
+ */
+function direct(): boolean {
+  return isExtensionOrigin() || platform().kind === 'web';
 }
 
 async function sendDbRpc<T>(call: DbRpcCall): Promise<T> {
@@ -60,47 +69,53 @@ async function sendDbRpc<T>(call: DbRpcCall): Promise<T> {
 
 export const storageClient = {
   getDocument: (docId: string): Promise<NovaDocument | undefined> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.getDocument(docId)
       : sendDbRpc<NovaDocument | undefined>({ method: 'getDocument', args: [docId] }),
 
   saveDocument: (doc: NovaDocument): Promise<void> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.saveDocument(doc)
       : sendDbRpc<void>({ method: 'saveDocument', args: [doc] }),
 
   getSession: (docId: string): Promise<ReadingSession | undefined> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.getSession(docId)
       : sendDbRpc<ReadingSession | undefined>({ method: 'getSession', args: [docId] }),
 
   getSessionByUrl: (url: string): Promise<ReadingSession | undefined> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.getSessionByUrl(url)
       : sendDbRpc<ReadingSession | undefined>({ method: 'getSessionByUrl', args: [url] }),
 
   saveSession: (session: ReadingSession): Promise<void> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.saveSession(session)
       : sendDbRpc<void>({ method: 'saveSession', args: [session] }),
 
   getRecentSessions: (limit?: number): Promise<ReadingSession[]> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.getRecentSessions(limit)
       : sendDbRpc<ReadingSession[]>({ method: 'getRecentSessions', args: [limit] }),
 
   getHighlights: (docId: string): Promise<ArticleHighlight[]> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.getHighlights(docId)
       : sendDbRpc<ArticleHighlight[]>({ method: 'getHighlights', args: [docId] }),
 
   saveHighlight: (highlight: ArticleHighlight): Promise<void> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.saveHighlight(highlight)
       : sendDbRpc<void>({ method: 'saveHighlight', args: [highlight] }),
 
   deleteHighlight: (id: string): Promise<void> =>
-    isExtensionOrigin()
+    direct()
       ? idbStore.deleteHighlight(id)
       : sendDbRpc<void>({ method: 'deleteHighlight', args: [id] }),
+
+  /** Pages only (no RPC): removes the document, its session and its highlights */
+  deleteDocument: (docId: string): Promise<void> =>
+    direct()
+      ? idbStore.deleteDocument(docId)
+      : Promise.reject(new Error('deleteDocument is only available on extension pages and the web app')),
 };

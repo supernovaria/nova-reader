@@ -1,3 +1,4 @@
+import { platform } from '../platform';
 import { STORAGE_KEYS } from '../shared/constants';
 
 /** w: words, ms: active reading time, f: texts finished */
@@ -135,30 +136,20 @@ export function summarizeStats(data: StatsData, now: Date): StatsSummary {
   return sum;
 }
 
-// ---- chrome.storage.local access ----
-
-function localArea(): chrome.storage.StorageArea | null {
-  return typeof chrome !== 'undefined' && chrome.storage?.local ? chrome.storage.local : null;
-}
+// ---- storage access (through the platform seam) ----
 
 export async function loadStats(): Promise<StatsData> {
-  const area = localArea();
-  if (!area) return emptyStats();
   try {
-    const got = await area.get(STORAGE_KEYS.stats);
-    return normalizeStats(got?.[STORAGE_KEYS.stats]);
+    return normalizeStats(await platform().storage.local.get(STORAGE_KEYS.stats));
   } catch {
     return emptyStats();
   }
 }
 
 export function onStatsChanged(cb: (data: StatsData) => void): () => void {
-  if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) return () => undefined;
-  const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+  return platform().onStorageChanged((area, changes) => {
     if (area === 'local' && changes[STORAGE_KEYS.stats]) cb(normalizeStats(changes[STORAGE_KEYS.stats].newValue));
-  };
-  chrome.storage.onChanged.addListener(listener);
-  return () => chrome.storage.onChanged.removeListener(listener);
+  });
 }
 
 let writeChain: Promise<void> = Promise.resolve();
@@ -171,21 +162,17 @@ export function writeStatsDelta(delta: StatsDelta, now: Date = new Date()): Prom
   writeChain = writeChain
     .catch(() => undefined)
     .then(async () => {
-      const area = localArea();
-      if (!area) return;
       const current = await loadStats();
-      await area.set({ [STORAGE_KEYS.stats]: applyStatsDelta(current, delta, now) });
+      await platform().storage.local.set({ [STORAGE_KEYS.stats]: applyStatsDelta(current, delta, now) });
     });
   return writeChain;
 }
 
-/** Reader pages: report words read to the background worker (fire and forget) */
+/** Reader pages: report words read (extension: to the background worker; fire and forget) */
 export function sendStatsDelta(delta: StatsDelta): void {
   if (delta.words <= 0 && delta.activeMs <= 0 && !delta.finished) return;
   try {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
-    const p = chrome.runtime.sendMessage({ type: 'NOVA_STATS_ADD', ...delta }) as unknown;
-    if (p && typeof (p as Promise<unknown>).catch === 'function') (p as Promise<unknown>).catch(() => undefined);
+    void platform().addStats(delta).catch(() => undefined);
   } catch {
     // Extension context gone (reloaded): nothing to report to
   }

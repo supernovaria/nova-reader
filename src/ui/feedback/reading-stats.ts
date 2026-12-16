@@ -5,6 +5,7 @@
  * Day keys are local dates. Read-only here; the worker is the only writer.
  */
 import { useEffect, useState } from 'preact/hooks';
+import { platform } from '../../platform';
 import { STORAGE_KEYS } from '../../shared/constants';
 
 export interface StatsDay {
@@ -112,26 +113,25 @@ export function summarizeStats(stats: StoredStats, now: Date = new Date()): Stat
   return { today: w(today), week, month, total: stats.total, last30, weeklyWpm };
 }
 
-/** The stored statistics, kept current through storage.onChanged */
+/** The stored statistics, kept current through the platform's storage change events */
 export function useReadingStats(): StoredStats {
   const [stats, setStats] = useState<StoredStats>(EMPTY_STATS);
   useEffect(() => {
-    if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
     let alive = true;
-    void chrome.storage.local
+    const p = platform();
+    void p.storage.local
       .get(STORAGE_KEYS.stats)
       .then((got) => {
-        if (alive) setStats(sanitizeStats(got[STORAGE_KEYS.stats]));
+        if (alive) setStats(sanitizeStats(got));
       })
       .catch(() => undefined);
-    const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    const off = p.onStorageChanged((area, changes) => {
       if (area !== 'local' || !changes[STORAGE_KEYS.stats]) return;
       setStats(sanitizeStats(changes[STORAGE_KEYS.stats].newValue));
-    };
-    chrome.storage.onChanged.addListener(onChanged);
+    });
     return () => {
       alive = false;
-      chrome.storage.onChanged.removeListener(onChanged);
+      off();
     };
   }, []);
   return stats;

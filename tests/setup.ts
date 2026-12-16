@@ -142,3 +142,14 @@ if (typeof Element !== 'undefined' && !Element.prototype.scrollTo) {
 if (typeof HTMLCanvasElement !== 'undefined') {
   HTMLCanvasElement.prototype.getContext = (() => null) as unknown as HTMLCanvasElement['getContext'];
 }
+
+// Node 25+ defines its own (empty, file-less) localStorage / sessionStorage globals,
+// which hide jsdom's; put jsdom's back so web-platform code sees a working Storage.
+{
+  const dom = (globalThis as unknown as { jsdom?: { window: Window } }).jsdom;
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    if (dom && !(globalThis as Record<string, unknown>)[name]) {
+      Object.defineProperty(globalThis, name, { value: dom.window[name], configurable: true, writable: true });
+    }
+  }
+}
