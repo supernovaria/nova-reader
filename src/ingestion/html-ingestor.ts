@@ -954,6 +954,41 @@ function normalizeStyledEmphasis(root: Element, doc: Document): void {
   }
 }
 
+/** id / class names of reader-comment containers (blog engines, Disqus, news sites) */
+const COMMENT_CONTAINER_RE =
+  /^(?:comments?|comment-?list|commentlist|comments?-(?:area|section|wrapper|container|block)|disqus_thread|responses|reader-comments)$/i;
+const COMMENT_HEADING_RE = /^(?:\d+\s+)?(?:comments?|responses?|replies|reader comments|join the discussion|leave a (?:reply|comment)|(?:\d+|one|two|three)\s+thoughts? on\b)/i;
+
+function isCommentContainer(el: Element): boolean {
+  if (el.id && COMMENT_CONTAINER_RE.test(el.id)) return true;
+  for (const c of Array.from(el.classList)) if (COMMENT_CONTAINER_RE.test(c)) return true;
+  return false;
+}
+
+/**
+ * Gives reader-comment sections a "Comments" heading when they have none, so the reader
+ * can find and collapse them. Most extractors drop comments anyway; this matters when
+ * one keeps them. Containers holding most of the page are wrappers, not comments.
+ */
+export function labelCommentSections(root: Element, doc: Document): void {
+  const totalWords = countWords(root);
+  const found: Element[] = [];
+  for (const el of Array.from(root.querySelectorAll('[id], [class]'))) {
+    if (!isCommentContainer(el)) continue;
+    if (found.some((outer) => outer.contains(el))) continue;
+    found.push(el);
+  }
+  for (const el of found) {
+    const words = countWords(el);
+    if (words < 10 || words > totalWords * 0.6) continue;
+    const firstHeading = el.querySelector('h1, h2, h3, h4, h5, h6');
+    if (firstHeading && COMMENT_HEADING_RE.test(normalizeWhitespace(firstHeading.textContent ?? ''))) continue;
+    const h = doc.createElement('h2');
+    h.textContent = 'Comments';
+    el.insertBefore(h, el.firstChild);
+  }
+}
+
 export function ingestHtml(
   html: string,
   opts: {
@@ -982,6 +1017,7 @@ export function ingestHtml(
   extractInlineNotes(rootEl, footnotes);
   protectInPageReferences(rootEl);
   normalizeStyledEmphasis(rootEl, parsedDoc);
+  labelCommentSections(rootEl, parsedDoc);
   const anchorTargets = collectAnchorTargets(rootEl, parsedDoc);
 
   let chosenRoot: Element = parsedDoc.body ?? rootEl;

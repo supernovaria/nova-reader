@@ -1,0 +1,476 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ReaderEngine } from '../src/engine/reader-engine';
+import { completionTier, ReadTracker, SCROLL_WPM_CAP } from '../src/engine/read-tracker';
+import { classifyHeading, findBackSections } from '../src/engine/sections';
+import { assembleDocument } from '../src/ingestion/assemble';
+import { ingestHtml } from '../src/ingestion/html-ingestor';
+import { ingestMarkdown } from '../src/ingestion/markdown-ingestor';
+import { DEFAULT_SETTINGS } from '../src/shared/settings';
+import { BACK_LABELS, type NovaDocument, type ReaderMode } from '../src/shared/types';
+import { resetDbConnectionForTest } from '../src/storage/idb-store';
+import { disposeSettingsStore, updateSettings } from '../src/storage/settings-store';
+import { applyStatsDelta, dayKey, emptyStats, summarizeStats } from '../src/storage/stats-store';
+
+const para = (word: string, n = 12) => `${`${word} words make a sentence here. `.repeat(n)}`;
+
+const PAPER_MD = [
+  '# A paper',
+  para('Intro'),
+  '## Method',
+  para('Method'),
+  '## Results',
+  para('Results'),
+  '## Conclusion',
+  para('Closing', 6),
+  '## Acknowledgements',
+  'We thank the reviewers for their help with this work.',
+  '## References',
+  '1. Smith, J. A study of things. 2020.',
+  '2. Jones, K. Another study. 2021.',
+  '## Appendix A Proofs',
+  para('Proof', 4),
+  '### A.1 Lemma',
+  para('Lemma', 3),
+  '## B Setup details',
+  para('Setup', 4),
+  '## 12 Comments',
+  'Great post, thanks for writing it up so clearly.',
+].join('\n\n');
+
+function makeDoc(md = PAPER_MD): NovaDocument {
+  return assembleDocument(ingestMarkdown(md, { title: 'T' }));
+}
+
+/** Runs the playback clock by hand until playback stops */
+function runToStop(engine: ReaderEngine, seen: number[] = []): number[] {
+  const tick = (engine as unknown as { onSchedulerTick(): number | null }).onSchedulerTick.bind(engine);
+  for (let n = 0; n < 20000 && engine.playing.value; n++) {
+    seen.push(engine.currentIndex.value);
+    if (tick() === null) break;
+  }
+  seen.push(engine.currentIndex.value);
+  return seen;
+}
+
+const quiet = {
+  ...DEFAULT_SETTINGS,
+  blinkNudge: false,
+  restNudge: false,
+  backStepOnResume: false,
+  rampUpWords: 0,
+  ttsEnabled: false,
+};
+
+describe('back-matter sections', () => {
+  it('classifies headings, keeping "Discussion" as main text', () => {
+    expect(classifyHeading('References')).toBe('references');
+    expect(classifyHeading('7 Bibliography')).toBe('references');
+    expect(classifyHeading('Acknowledgments')).toBe('appendix');
+    expect(classifyHeading('Appendix A Proofs')).toBe('appendix');
+    expect(classifyHeading('Supplementary Material')).toBe('appendix');
+    expect(classifyHeading('12 Comments')).toBe('comments');
+    expect(classifyHeading('Leave a Reply')).toBe('comments');
+    expect(classifyHeading('Discussion')).toBeNull();
+    expect(classifyHeading('Results')).toBeNull();
+  });
+
+  it('finds each section up to the next heading of the same level; lettered headings after back matter are appendices', () => {
+    const doc = makeDoc();
+    const secs = findBackSections(doc);
+    expect(secs.map((s) => [s.kind, s.title])).toEqual([
+      ['appendix', 'Acknowledgements'],
+      ['references', 'References'],
+      ['appendix', 'Appendix A Proofs'],
+      ['appendix', 'B Setup details'],
+      ['comments', '12 Comments'],
+    ]);
+    const appA = secs[2];
+    const lemma = doc.headings.find((h) => h.title === 'A.1 Lemma')!;
+    expect(lemma.startToken).toBeGreaterThan(appA.startToken);
+    expect(lemma.startToken).toBeLessThan(appA.endToken);
+    expect(secs.every((s) => s.words > 0 && s.endToken > s.startToken)).toBe(true);
+  });
+
+  it('ignores back-matter headings early in the text (tables of contents)', () => {
+    const doc = makeDoc(['# T', '## References', 'See below.', '## Body', para('Body', 40)].join('\n\n'));
+    expect(findBackSections(doc)).toEqual([]);
+  });
+
+  it('gives a heading-less comment section a "Comments" heading at ingestion', () => {
+    const html = `<html><body><article><h1>Post</h1><p>${para('Article', 20)}</p></article>
+      <div id="comments"><div class="comment"><p>First! Lovely article, thanks a lot for this.</p></div>
+      <div class="comment"><p>I disagree with the second point, but well argued overall.</p></div></div></body></html>`;
+    const raw = ingestHtml(html, { url: 'https://example.com/post', sourceType: 'selection' });
+    const headings = raw.blocks.filter((b) => b.type === 'heading').map((b) => (b.type === 'heading' ? b.inlines.map((i) => i.text).join('') : ''));
+    expect(headings).toContain('Comments');
+  });
+});
+
+describe('engine v3', () => {
+  let engine: ReaderEngine;
+
+  beforeEach(async () => {
+    await resetDbConnectionForTest();
+    updateSettings({ ...quiet });
+    engine = new ReaderEngine();
+  });
+
+  afterEach(async () => {
+    engine.dispose();
+    disposeSettingsStore();
+    await resetDbConnectionForTest();
+  });
+
+  const collapseCombos = [0, 1, 2, 3, 4, 5, 6, 7].map((m) => ({
+    collapseReferences: !!(m & 1),
+    collapseAppendix: !!(m & 2),
+    collapseComments: !!(m & 4),
+  }));
+
+  for (const chunkSize of [1, 2, 3] as const) {
+    it(`playback never lands in a collapsed section (chunk size ${chunkSize}, all collapse combinations)`, async () => {
+      for (const combo of collapseCombos) {
+        updateSettings({ ...quiet, ...combo, chunkSize });
+        await engine.loadDocument(makeDoc(), 0);
+        engine.setMode('rsvp');
+        const hidden = engine.hiddenSections.value;
+        engine.play();
+        const seen = runToStop(engine);
+        for (const idx of seen) {
+          for (const sec of hidden) {
+            expect(idx >= sec.startToken && idx < sec.endToken, `${idx} in ${sec.title}`).toBe(false);
+          }
+        }
+        expect(engine.progressRatio.value).toBeLessThanOrEqual(1);
+        expect(engine.playing.value).toBe(false);
+        if (hidden.length > 0) {
+          expect(engine.sectionPrompt.value?.sections.map((s) => s.id)).toEqual(hidden.map((s) => s.id));
+        } else {
+          expect(engine.sectionPrompt.value).toBeNull();
+        }
+      }
+    });
+  }
+
+  it('stepping by word and paragraph skips collapsed sections', async () => {
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('guided');
+    const hidden = engine.hiddenSections.value;
+    expect(hidden.length).toBe(5);
+    for (let i = 0; i < 400; i++) {
+      engine.stepWord(1);
+      const idx = engine.currentIndex.value;
+      expect(hidden.some((s) => idx >= s.startToken && idx < s.endToken)).toBe(false);
+    }
+    engine.seekToToken(0);
+    for (let i = 0; i < 40; i++) {
+      engine.stepParagraph(1);
+      const idx = engine.currentIndex.value;
+      expect(hidden.some((s) => idx >= s.startToken && idx < s.endToken)).toBe(false);
+    }
+  });
+
+  it('restores a session saved inside References by opening that section', async () => {
+    const doc = makeDoc();
+    const refs = findBackSections(doc).find((s) => s.kind === 'references')!;
+    await engine.loadDocument(doc, refs.startToken + 2);
+    expect(engine.currentIndex.value).toBe(refs.startToken + 2);
+    expect(engine.hiddenSections.value.some((s) => s.id === refs.id)).toBe(false);
+  });
+
+  it('seeking into a collapsed section opens it', async () => {
+    await engine.loadDocument(makeDoc(), 0);
+    const appA = engine.backSections.value.find((s) => s.title.startsWith('Appendix A'))!;
+    engine.seekToToken(appA.startToken + 3);
+    expect(engine.currentIndex.value).toBe(appA.startToken + 3);
+    expect(engine.hiddenSections.value.some((s) => s.id === appA.id)).toBe(false);
+  });
+
+  it('section playback: reads the picked section, offers the rest, then returns to Reader', async () => {
+    updateSettings({ ...quiet, collapseComments: false, collapseAppendix: false });
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('rsvp');
+    const refs = engine.backSections.value.find((s) => s.kind === 'references')!;
+    engine.play();
+    runToStop(engine);
+    expect(engine.sectionPrompt.value?.sections.map((s) => s.id)).toEqual([refs.id]);
+
+    engine.playSection(refs.id);
+    expect(engine.activeSection.value?.id).toBe(refs.id);
+    expect(engine.mode.value).toBe('rsvp');
+    const seen = runToStop(engine);
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(refs.startToken);
+    expect(Math.max(...seen)).toBeLessThan(refs.endToken);
+    expect(engine.activeSection.value).toBeNull();
+    expect(engine.sectionPrompt.value).toBeNull();
+    expect(engine.mode.value).toBe('prose');
+  });
+
+  it('section playback returns to the chooser while sections remain', async () => {
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('guided');
+    engine.play();
+    runToStop(engine);
+    const first = engine.sectionPrompt.value!;
+    expect(first.sections.length).toBe(5);
+    const refs = first.sections.find((s) => s.kind === 'references')!;
+    engine.playSection(refs.id);
+    runToStop(engine);
+    const again = engine.sectionPrompt.value!;
+    expect(again.sections.length).toBe(4);
+    expect(again.sections[again.selected].startToken).toBeGreaterThanOrEqual(refs.endToken);
+    engine.dismissSectionPrompt();
+    expect(engine.sectionPrompt.value).toBeNull();
+    expect(engine.mode.value).toBe('prose');
+  });
+
+  for (const mode of ['rsvp', 'guided', 'split', 'prose'] as ReaderMode[]) {
+    it(`peek and Go back leave the cursor and reading position alone (${mode})`, async () => {
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode(mode);
+      engine.seekToToken(20);
+      if (mode === 'prose') engine.setReadingPosition(30);
+      const before = { idx: engine.currentIndex.value, rp: engine.readingPosition.value };
+      engine.registerViewAnchorProvider(() => ({ token: 25, offsetPx: 12 }));
+
+      engine.peek(200, 'search', { fromToken: 21 });
+      expect(engine.viewRequest.value).toMatchObject({ type: 'peek', token: 200 });
+      expect(engine.backStack.value.at(-1)).toMatchObject({ reason: 'search', anchor: { token: 25, offsetPx: 12 } });
+      // Programmatic scrolling to the target does not move the reading position
+      engine.setReadingPosition(200);
+      expect(engine.currentIndex.value).toBe(before.idx);
+      expect(engine.readingPosition.value).toBe(before.rp);
+
+      const back = engine.goBack();
+      expect(back?.reason).toBe('search');
+      expect(BACK_LABELS[back!.reason]).toBe('Back to before search');
+      expect(engine.viewRequest.value).toMatchObject({ type: 'restore', token: 25, flashToken: 21 });
+      expect(engine.currentIndex.value).toBe(before.idx);
+      expect(engine.readingPosition.value).toBe(before.rp);
+      expect(engine.backStack.value.length).toBe(0);
+    });
+  }
+
+  it('reading position stays frozen after a peek until the reader scrolls', async () => {
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('prose');
+    engine.setReadingPosition(30);
+    engine.peek(300, 'link');
+    engine.setReadingPosition(300);
+    expect(engine.readingPosition.value).toBe(30);
+    engine.setReadingPosition(310, { user: true });
+    expect(engine.readingPosition.value).toBe(310);
+  });
+
+  it('navigate in a paced mode seeks and Go back restores the cursor', async () => {
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('guided');
+    engine.seekToToken(40);
+    engine.navigate(250, 'outline');
+    expect(engine.currentIndex.value).toBe(250);
+    engine.goBack();
+    expect(engine.currentIndex.value).toBe(40);
+  });
+
+  it('navigate in Reader only peeks', async () => {
+    await engine.loadDocument(makeDoc(), 0);
+    engine.setMode('prose');
+    engine.seekToToken(40);
+    engine.navigate(250, 'progress');
+    expect(engine.currentIndex.value).toBe(40);
+    expect(engine.viewRequest.value?.type).toBe('peek');
+  });
+
+  describe('back-step on resume', () => {
+    async function pauseFor(ms: number) {
+      updateSettings({ ...quiet, backStepOnResume: true, backStepMinPauseMs: 3000, backStepWords: 2 });
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode('rsvp');
+      engine.seekToToken(10);
+      engine.play();
+      engine.pause();
+      (engine as unknown as { pausedAtTime: number }).pausedAtTime = Date.now() - ms;
+      engine.play();
+      const idx = engine.currentIndex.value;
+      engine.pause();
+      return idx;
+    }
+
+    it('steps back after a long enough pause', async () => {
+      expect(await pauseFor(5000)).toBe(8);
+    });
+
+    it('does not step back after a short pause', async () => {
+      expect(await pauseFor(1000)).toBe(10);
+    });
+
+    it('does not step back when the cursor was moved while paused', async () => {
+      updateSettings({ ...quiet, backStepOnResume: true, backStepMinPauseMs: 3000, backStepWords: 2 });
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode('rsvp');
+      engine.seekToToken(10);
+      engine.play();
+      engine.pause();
+      engine.seekToToken(15);
+      (engine as unknown as { pausedAtTime: number }).pausedAtTime = Date.now() - 10000;
+      engine.play();
+      expect(engine.currentIndex.value).toBe(15);
+      engine.pause();
+    });
+
+    it('never steps back past the start of the block', async () => {
+      updateSettings({ ...quiet, backStepOnResume: true, backStepMinPauseMs: 3000, backStepWords: 5 });
+      const doc = makeDoc();
+      await engine.loadDocument(doc, 0);
+      engine.setMode('rsvp');
+      const method = doc.headings.find((h) => h.title === 'Method')!;
+      const firstWord = method.endToken > method.startToken ? method.startToken + 2 : method.startToken;
+      engine.seekToToken(firstWord + 1);
+      engine.play();
+      engine.pause();
+      (engine as unknown as { pausedAtTime: number }).pausedAtTime = Date.now() - 10000;
+      engine.play();
+      const block = doc.tokens[engine.currentIndex.value].blockId;
+      expect(block).toBe(doc.tokens[firstWord + 1].blockId);
+      engine.pause();
+    });
+  });
+
+  describe('nudges', () => {
+    it('holds a sentence-end word for a blink once the interval has passed', async () => {
+      updateSettings({ ...quiet, blinkNudge: true, blinkNudgeIntervalSec: 10, blinkNudgeFadeOutMs: 250, blinkNudgeHoldMs: 400, blinkNudgeFadeInMs: 250 });
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode('rsvp');
+      engine.play();
+      (engine as unknown as { blinkClockStart: number }).blinkClockStart = Date.now() - 11_000;
+      const tick = (engine as unknown as { onSchedulerTick(): number | null }).onSchedulerTick.bind(engine);
+      let blinkHold: number | null = null;
+      let held = -1;
+      for (let n = 0; n < 200 && blinkHold === null; n++) {
+        const idx = engine.currentIndex.value;
+        const d = tick();
+        if (engine.nudge.value?.kind === 'blink') {
+          blinkHold = d;
+          held = idx;
+          expect(engine.currentIndex.value).toBe(idx); // same word stays on screen
+        }
+      }
+      expect(blinkHold).toBe(900);
+      expect(engine.nudge.value).toMatchObject({ kind: 'blink', holdMs: 900 });
+      expect(held).toBeGreaterThanOrEqual(0);
+      engine.pause();
+    });
+
+    it('rest card at a paragraph end stops playback until finishRest', async () => {
+      updateSettings({ ...quiet, restNudge: true, restNudgeIntervalMin: 5 });
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode('rsvp');
+      engine.play();
+      (engine as unknown as { restActiveMs: number }).restActiveMs = 6 * 60_000;
+      runToStop(engine);
+      expect(engine.nudge.value?.kind).toBe('rest');
+      const idx = engine.currentIndex.value;
+      engine.play();
+      expect(engine.playing.value).toBe(false); // Space alone does not skip it
+      engine.finishRest('skipped');
+      expect(engine.nudge.value).toBeNull();
+      expect(engine.playing.value).toBe(true);
+      expect(engine.currentIndex.value).toBeGreaterThanOrEqual(idx);
+      engine.pause();
+    });
+  });
+
+  describe('reading statistics', () => {
+    it('counts each word once per sitting and reports it', async () => {
+      const send = vi.spyOn(chrome.runtime, 'sendMessage');
+      updateSettings({ ...quiet, collapseReferences: false, collapseAppendix: false, collapseComments: false });
+      const doc = makeDoc();
+      await engine.loadDocument(doc, 0);
+      engine.setMode('rsvp');
+      engine.play();
+      runToStop(engine);
+      const words = engine.sitting.value.words;
+      expect(words).toBe(doc.tokens.length);
+      engine.seekToToken(0);
+      engine.play();
+      runToStop(engine);
+      expect(engine.sitting.value.words).toBe(words);
+      expect(engine.completion.value).toMatchObject({ words, tier: completionTier(words) });
+      const msgs = send.mock.calls.map((c) => c[0] as unknown as { type: string; words: number; finished?: boolean });
+      const stats = msgs.filter((m) => m.type === 'NOVA_STATS_ADD');
+      expect(stats.reduce((a, m) => a + m.words, 0)).toBe(words);
+      expect(stats.filter((m) => m.finished).length).toBe(1);
+      send.mockRestore();
+    });
+  });
+});
+
+describe('read tracker', () => {
+  it('de-duplicates tokens', () => {
+    const t = new ReadTracker();
+    t.reset(100);
+    const all = () => true;
+    expect(t.advance(0, 10, 'paced', 0, all)).toBe(10);
+    expect(t.advance(5, 15, 'paced', 0, all)).toBe(5);
+    expect(t.words).toBe(15);
+  });
+
+  it('caps scrolling at the reading-speed limit of elapsed time', () => {
+    const t = new ReadTracker();
+    t.reset(10_000);
+    const all = () => true;
+    t.advance(0, 0, 'scroll', 0, all);
+    // one second later, a fling across 5,000 words
+    expect(t.advance(0, 5000, 'scroll', 1000, all)).toBe(Math.floor(SCROLL_WPM_CAP / 60));
+    // a minute of slow reading later, a screen of 250 words counts in full
+    expect(t.advance(5000, 5250, 'scroll', 61_000, all)).toBe(250);
+  });
+
+  it('reports deltas once', () => {
+    const t = new ReadTracker();
+    t.reset(50);
+    t.advance(0, 20, 'paced', 0, () => true);
+    t.addActiveMs(4000);
+    expect(t.takeDelta()).toEqual({ words: 20, activeMs: 4000 });
+    expect(t.takeDelta()).toEqual({ words: 0, activeMs: 0 });
+  });
+
+  it('tiers by words read', () => {
+    expect(completionTier(100)).toBe(0);
+    expect(completionTier(300)).toBe(1);
+    expect(completionTier(2000)).toBe(2);
+    expect(completionTier(5000)).toBe(3);
+  });
+});
+
+describe('statistics store', () => {
+  it('rolls days into weeks (from Monday), months and totals, with a speed trend', () => {
+    // Wednesday 2026-12-16
+    const now = new Date(2026, 11, 16, 15, 0);
+    let s = emptyStats();
+    const add = (d: Date, words: number, ms: number, finished = false) => {
+      s = applyStatsDelta(s, { day: dayKey(d), words, activeMs: ms, finished }, now);
+    };
+    add(new Date(2026, 11, 16), 300, 60_000, true); // today
+    add(new Date(2026, 11, 14), 200, 60_000); // Monday
+    add(new Date(2026, 11, 13), 100, 30_000); // Sunday: last week
+    add(new Date(2026, 10, 30), 50, 0); // last month
+    const sum = summarizeStats(s, now);
+    expect(sum.today).toEqual({ w: 300, ms: 60_000, f: 1 });
+    expect(sum.week.w).toBe(500);
+    expect(sum.month.w).toBe(600);
+    expect(sum.total.w).toBe(650);
+    expect(sum.trend).toHaveLength(30);
+    expect(sum.trend.at(-1)).toEqual({ day: '2026-12-16', words: 300, wpm: 300 });
+    expect(sum.trend.find((t) => t.day === '2026-11-30')?.wpm).toBeNull();
+  });
+
+  it('folds days older than the retention window into their month', () => {
+    const now = new Date(2026, 11, 16);
+    let s = applyStatsDelta(emptyStats(), { day: '2025-01-10', words: 40, activeMs: 1000 }, new Date(2025, 0, 10));
+    s = applyStatsDelta(s, { day: dayKey(now), words: 10, activeMs: 0 }, now);
+    expect(s.days['2025-01-10']).toBeUndefined();
+    expect(s.months['2025-01']).toEqual({ w: 40, ms: 1000, f: 0 });
+    expect(s.total.w).toBe(50);
+  });
+});

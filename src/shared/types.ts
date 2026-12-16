@@ -169,6 +169,17 @@ export interface ArticleHighlight {
 /** Why the view (or cursor) jumped somewhere; names the way back ("Back to before search") */
 export type JumpReason = 'link' | 'outline' | 'palette' | 'progress' | 'search' | 'highlight' | 'section';
 
+/** Hover label of the Go back control, by what the jump was */
+export const BACK_LABELS: Record<JumpReason, string> = {
+  link: 'Back to before link jump',
+  outline: 'Back to before outline jump',
+  palette: 'Back to before palette jump',
+  progress: 'Back to before progress jump',
+  search: 'Back to before search',
+  highlight: 'Back to before highlight jump',
+  section: 'Back to before section jump',
+};
+
 /** A place in the view: a token and how far below the view's top edge it sits */
 export interface ViewAnchor {
   token: number;
@@ -300,8 +311,15 @@ export interface IReaderEngine {
   readonly flash: ReadonlySignal<FlashEvent | null>;
   signalFlash(kind: FlashKind, source: 'key' | 'pointer'): void;
   readonly nudge: ReadonlySignal<NudgeEvent | null>;
+  /**
+   * Ends the rest card (nudge kind 'rest'): 'skipped' after the Space hold, 'completed'
+   * when its countdown ran out. Playback resumes; until then play() does nothing.
+   */
+  finishRest(how: 'skipped' | 'completed'): void;
   readonly sitting: ReadonlySignal<SittingStats>;
   readonly completion: Signal<CompletionEvent | null>;
+  /** Reader mode: the stage scrolled to the end of the main text (marks finishing it) */
+  reachedEnd(): void;
 
   loadDocument(doc: NovaDocument, initialIndex?: number): Promise<void>;
   play(opts?: { resumeHoldMs?: number }): void;
@@ -309,7 +327,12 @@ export interface IReaderEngine {
   togglePause(): void;
   setMode(mode: ReaderMode): void;
   seekToToken(index: number): void;
-  setReadingPosition(index: number): void;
+  /**
+   * Reader mode: the token at the reading line. After a view-only jump (peek) the
+   * position stays frozen until a call with `user: true` (the reader scrolled by wheel,
+   * touch or key), Go back, a line move or Play.
+   */
+  setReadingPosition(index: number, opts?: { user?: boolean }): void;
   stepWord(delta: -1 | 1): void;
   stepParagraph(delta: -1 | 1): void;
   rewindSentence(): void;

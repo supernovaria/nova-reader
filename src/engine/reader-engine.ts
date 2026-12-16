@@ -32,8 +32,14 @@ import {
 } from './scheduler';
 import { buildPrefixMsArrays, getTokenDelayMs, logisticEase } from './timing';
 import { createTtsController, type TtsController } from './tts-controller';
+import { completionTier, ReadTracker } from './read-tracker';
+import { findBackSections, sectionAt } from './sections';
+import { dayKey, sendStatsDelta } from '../storage/stats-store';
 
 const SESSION_SAVE_DEBOUNCE_MS = 400;
+/** Statistics are reported to the background this often while reading */
+const STATS_FLUSH_MS = 5000;
+const MAX_BACK_STACK = 50;
 
 function findBlockById(doc: NovaDocument, blockId: number): Block | null {
   const direct = doc.blocks[blockId];
@@ -105,22 +111,20 @@ export function prevReadableIndex(doc: NovaDocument, fromIndex: number, f: ReadF
   return Math.max(0, idx);
 }
 
-function getBlockFirstReadableToken(
-  doc: NovaDocument,
-  block: Block,
-  skipCitations: boolean,
-): number {
+/** First token of the block that is read (-1: none, or the block is in a collapsed section) */
+function getBlockFirstReadableToken(doc: NovaDocument, block: Block, f: ReadFilter): number {
   if (
     block.type === 'figure' ||
     block.type === 'code-block' ||
     block.type === 'table' ||
     block.type === 'math-block'
   ) {
-    return block.tokenIndex;
+    return hiddenSectionAt(f, block.tokenIndex) ? -1 : block.tokenIndex;
   }
   if (block.startToken >= block.endToken) return -1;
+  if (hiddenSectionAt(f, block.startToken)) return -1;
   for (let i = block.startToken; i < block.endToken && i < doc.tokens.length; i++) {
-    if (skipCitations && (doc.tokens[i].flags & TokenFlag.Citation)) {
+    if (f.skipCitations && (doc.tokens[i].flags & TokenFlag.Citation)) {
       continue;
     }
     return i;
@@ -348,6 +352,34 @@ export class ReaderEngine implements IReaderEngine {
   private sessionDirty = false;
   private disposed = false;
 
+  // ---- back-step on resume ----
+  /** The cursor was moved by hand since the last pause (no back-step then) */
+  private movedWhilePaused = false;
+
+  // ---- view-only jumps ----
+  private viewSeq = 0;
+  /** After a peek the reading position ignores programmatic scrolling */
+  private readingPositionFrozen = false;
+
+  // ---- nudges ----
+  private nudgeSeq = 0;
+  /** When the current stretch of unbroken play began (blink nudge clock) */
+  private blinkClockStart = 0;
+  /** A blink is due after the word on screen: extra ms to hold it */
+  private pendingBlinkMs = 0;
+  /** Active paced reading since the last rest */
+  private restActiveMs = 0;
+  private restDue = false;
+  private resting = false;
+  private playStartedAt = 0;
+
+  // ---- statistics ----
+  private readonly tracker = new ReadTracker();
+  private statsTimer: ReturnType<typeof setInterval> | null = null;
+  private completionSeq = 0;
+  private finishedThisSitting = false;
+  private finishedReported = false;
+
   constructor() {
     this.tts = createTtsController({
       onTokenAdvance: (tokenIndex) => {
@@ -380,6 +412,22 @@ export class ReaderEngine implements IReaderEngine {
       }
     });
     this.cleanupCallbacks.push(detachBlur);
+
+    if (typeof document !== 'undefined') {
+      const onVisibility = () => {
+        if (document.hidden) this.flushStats();
+      };
+      document.addEventListener('visibilitychange', onVisibility);
+      this.cleanupCallbacks.push(() => document.removeEventListener('visibilitychange', onVisibility));
+    }
+    this.statsTimer = setInterval(() => {
+      this.accrueActiveTime();
+      this.flushStats();
+    }, STATS_FLUSH_MS);
+    this.cleanupCallbacks.push(() => {
+      if (this.statsTimer !== null) clearInterval(this.statsTimer);
+      this.statsTimer = null;
+    });
   }
 
   async loadDocument(doc: NovaDocument, initialIndex?: number): Promise<void> {
@@ -388,8 +436,25 @@ export class ReaderEngine implements IReaderEngine {
     this.lastDismissedMediaToken = null;
     this.targetRampActive.value = false;
     this.effectiveWpm.value = this.settings.value.wpm;
+    this.flushStats();
     this.doc.value = doc;
     this.readingPosition.value = null;
+    this.readingPositionFrozen = false;
+    this._backStack.value = [];
+    this._viewRequest.value = null;
+    this._backSections.value = findBackSections(doc);
+    this.expandedSections.value = new Set();
+    this._activeSection.value = null;
+    this.sectionPrompt.value = null;
+    this.resting = false;
+    this.restDue = false;
+    this.pendingBlinkMs = 0;
+    this._nudge.value = null;
+    this.tracker.reset(doc.tokens.length);
+    this._sitting.value = { words: 0, activeMs: 0 };
+    this.completion.value = null;
+    this.finishedThisSitting = false;
+    this.finishedReported = false;
 
     let restoredIndex = 0;
     let restoredMode: ReaderMode = this.settings.value.defaultMode;
@@ -420,6 +485,8 @@ export class ReaderEngine implements IReaderEngine {
       this.currentIndex.value = 0;
     } else {
       const clamped = Math.max(0, Math.min(doc.tokens.length - 1, restoredIndex));
+      // A session saved inside a collapsed section reopens it there
+      this.revealIfHidden(clamped);
       const readable = nextReadableIndex(doc, clamped, this.readFilter());
       this.currentIndex.value =
         readable < doc.tokens.length
@@ -439,7 +506,11 @@ export class ReaderEngine implements IReaderEngine {
   play(opts?: { resumeHoldMs?: number }): void {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0 || this.playing.value || this.disposed) return;
+    // The rest card ends only through finishRest (hold Space, or its countdown)
+    if (this.resting) return;
     this.firstTickHoldMs = opts?.resumeHoldMs ?? null;
+    this.readingPositionFrozen = false;
+    if (this.sectionPrompt.value) this.sectionPrompt.value = null;
 
     this.activeMediaBlock.value = null;
 
@@ -451,6 +522,8 @@ export class ReaderEngine implements IReaderEngine {
       const rp = this.readingPosition.value;
       if (rp !== null) this.currentIndex.value = rp;
       this.readingPosition.value = null;
+      // Reading on from Reader: the reader chose the place, so no back-step
+      this.movedWhilePaused = true;
       const paced = this.settings.value.lastPacedMode;
       this.mode.value = paced === 'rsvp' || paced === 'split' ? paced : 'guided';
     }
@@ -468,6 +541,20 @@ export class ReaderEngine implements IReaderEngine {
 
     const s = this.settings.value;
     const pauseMs = this.pausedAtTime > 0 ? Date.now() - this.pausedAtTime : Infinity;
+    if (
+      s.backStepOnResume &&
+      this.pausedAtTime > 0 &&
+      !this.movedWhilePaused &&
+      pauseMs >= s.backStepMinPauseMs
+    ) {
+      const back = this.backStepTarget(d, this.currentIndex.value, s.backStepWords);
+      if (back !== this.currentIndex.value) {
+        this.currentIndex.value = back;
+        // A different word is on screen now: give it its full time
+        this.firstTickHoldMs = null;
+      }
+    }
+    this.movedWhilePaused = false;
     if (pauseMs <= s.resumeQuickMs) {
       this.currentRampFraction = s.resumeQuickFraction;
     } else if (pauseMs <= s.resumeMediumMs) {
@@ -477,6 +564,9 @@ export class ReaderEngine implements IReaderEngine {
     }
     this.rampWordsRemaining = s.rampUpWords;
     this.playing.value = true;
+    this.playStartedAt = Date.now();
+    this.blinkClockStart = this.playStartedAt;
+    this.pendingBlinkMs = 0;
 
     if (s.ttsEnabled) {
       this.tts.start(d, this.currentIndex.value, s.ttsRate, s.ttsVoiceURI, s.skipCitations);
@@ -488,15 +578,19 @@ export class ReaderEngine implements IReaderEngine {
 
   pause(): void {
     const wasPlaying = this.playing.value;
+    if (wasPlaying) this.accrueActiveTime();
     this.playing.value = false;
     this.firstTickPending = false;
+    this.pendingBlinkMs = 0;
     this.scheduler.stop();
     if (this.tts.active) {
       this.tts.stop();
     }
     if (wasPlaying) {
       this.pausedAtTime = Date.now();
+      this.movedWhilePaused = false;
       this.flushSessionSave();
+      this.flushStats();
     }
   }
 
@@ -508,12 +602,20 @@ export class ReaderEngine implements IReaderEngine {
     }
   }
 
-  setReadingPosition(index: number): void {
+  setReadingPosition(index: number, opts?: { user?: boolean }): void {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0) return;
+    if (this.readingPositionFrozen) {
+      if (!opts?.user) return;
+      this.readingPositionFrozen = false;
+    }
     const clamped = Math.max(0, Math.min(d.tokens.length - 1, Math.round(index)));
     if (this.readingPosition.value === clamped) return;
+    const previous = this.readingPosition.value ?? this.currentIndex.value;
     this.readingPosition.value = clamped;
+    if (this.mode.value === 'prose' && clamped > previous) {
+      this.recordRead(previous, clamped, 'scroll');
+    }
     this.scheduleSessionSave();
   }
 
@@ -529,6 +631,7 @@ export class ReaderEngine implements IReaderEngine {
     if (mode === 'prose' && this.playing.value) {
       this.pause();
     }
+    if (mode === 'prose' && this.resting) this.endRest();
     this.scheduleSessionSave();
   }
 
@@ -539,12 +642,16 @@ export class ReaderEngine implements IReaderEngine {
     this.lastDismissedMediaToken = null;
 
     const clamped = Math.max(0, Math.min(d.tokens.length - 1, Math.round(index)));
+    // Going into a collapsed section opens it
+    this.revealIfHidden(clamped);
     let target = nextReadableIndex(d, clamped, this.readFilter());
     if (target >= d.tokens.length) {
       target = prevReadableIndex(d, clamped, this.readFilter());
     }
     this.currentIndex.value = target;
     this.readingPosition.value = null;
+    this.readingPositionFrozen = false;
+    this.movedWhilePaused = true;
     this.scheduleSessionSave();
 
     if (this.playing.value) {
@@ -593,6 +700,8 @@ export class ReaderEngine implements IReaderEngine {
     }
 
     this.currentIndex.value = Math.max(0, Math.min(d.tokens.length - 1, target));
+    this.movedWhilePaused = true;
+    this.readingPositionFrozen = false;
     this.scheduleSessionSave();
   }
 
@@ -603,19 +712,19 @@ export class ReaderEngine implements IReaderEngine {
 
     this.activeMediaBlock.value = null;
     this.lastDismissedMediaToken = null;
-    const s = this.settings.value;
+    const f = this.readFilter();
     const cur = Math.max(0, Math.min(d.tokens.length - 1, this.currentIndex.value));
     const currentToken = d.tokens[cur];
     const bIdx = Math.max(0, findBlockIndexById(d, currentToken.blockId));
 
     if (delta === -1) {
-      const currBlockFirst = getBlockFirstReadableToken(d, d.blocks[bIdx], s.skipCitations);
+      const currBlockFirst = getBlockFirstReadableToken(d, d.blocks[bIdx], f);
       if (currBlockFirst >= 0 && cur > currBlockFirst) {
         this.currentIndex.value = currBlockFirst;
       } else {
         let found = -1;
         for (let i = bIdx - 1; i >= 0; i--) {
-          const first = getBlockFirstReadableToken(d, d.blocks[i], s.skipCitations);
+          const first = getBlockFirstReadableToken(d, d.blocks[i], f);
           if (first >= 0) {
             found = first;
             break;
@@ -630,7 +739,7 @@ export class ReaderEngine implements IReaderEngine {
     } else {
       let found = -1;
       for (let i = bIdx + 1; i < d.blocks.length; i++) {
-        const first = getBlockFirstReadableToken(d, d.blocks[i], s.skipCitations);
+        const first = getBlockFirstReadableToken(d, d.blocks[i], f);
         if (first >= 0) {
           found = first;
           break;
@@ -643,6 +752,8 @@ export class ReaderEngine implements IReaderEngine {
       }
     }
 
+    this.movedWhilePaused = true;
+    this.readingPositionFrozen = false;
     this.scheduleSessionSave();
   }
 
@@ -678,6 +789,8 @@ export class ReaderEngine implements IReaderEngine {
     }
 
     this.currentIndex.value = target;
+    this.movedWhilePaused = true;
+    this.readingPositionFrozen = false;
 
     // Reset gentle ramp-up for post-rewind resumption
     this.currentRampFraction = s.resumeMediumFraction;
@@ -848,19 +961,73 @@ export class ReaderEngine implements IReaderEngine {
     this.viewAnchorProvider = fn;
   }
 
-  /** Foundations stub: view-only jumps arrive with the engine stream */
-  peek(_token: number, _reason: JumpReason, _opts?: { endToken?: number; fromToken?: number }): void {
-    void this.viewAnchorProvider;
+  /** Where the view is now, for Go back */
+  private currentViewAnchor(): ViewAnchor {
+    const fromStage = this.viewAnchorProvider?.();
+    if (fromStage) return fromStage;
+    return { token: this.displayIndex.value, offsetPx: 0 };
   }
 
-  /** Foundations stub: behaves like seekToToken until peek exists */
-  navigate(token: number, _reason: JumpReason): void {
+  private pushBack(entry: BackEntry): void {
+    const next = [...this._backStack.value, entry];
+    this._backStack.value = next.length > MAX_BACK_STACK ? next.slice(next.length - MAX_BACK_STACK) : next;
+  }
+
+  peek(token: number, reason: JumpReason, opts?: { endToken?: number; fromToken?: number }): void {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return;
+    const target = Math.max(0, Math.min(d.tokens.length - 1, Math.round(token)));
+    this.revealIfHidden(target);
+    this.pushBack({ anchor: this.currentViewAnchor(), reason, fromToken: opts?.fromToken });
+    // The view moves; the line, the cursor and the reading position stay where they were
+    this.readingPositionFrozen = true;
+    this.viewSeq += 1;
+    this._viewRequest.value = {
+      seq: this.viewSeq,
+      type: 'peek',
+      token: target,
+      endToken: opts?.endToken,
+      flashToken: target,
+    };
+  }
+
+  navigate(token: number, reason: JumpReason): void {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return;
+    if (this.mode.value === 'prose') {
+      this.peek(token, reason);
+      return;
+    }
+    this.pushBack({ anchor: this.currentViewAnchor(), reason, restoreIndex: this.currentIndex.value });
     this.seekToToken(token);
   }
 
-  /** Foundations stub */
   goBack(): BackEntry | null {
-    return null;
+    const stack = this._backStack.value;
+    const entry = stack[stack.length - 1];
+    if (!entry) return null;
+    this._backStack.value = stack.slice(0, -1);
+    this.readingPositionFrozen = false;
+    if (entry.restoreIndex !== undefined) {
+      this.seekToToken(entry.restoreIndex);
+    }
+    if (this.mode.value === 'prose' || entry.restoreIndex === undefined) {
+      this.viewSeq += 1;
+      this._viewRequest.value = {
+        seq: this.viewSeq,
+        type: 'restore',
+        token: entry.anchor.token,
+        anchor: entry.anchor,
+        flashToken: entry.fromToken,
+      };
+    }
+    return entry;
+  }
+
+  /** Opens the collapsed section that contains `index`, if any */
+  private revealIfHidden(index: number): void {
+    const sec = sectionAt(this.hiddenSections.value, index);
+    if (sec) this.expandSection(sec.id);
   }
 
   expandSection(id: string): void {
@@ -875,13 +1042,148 @@ export class ReaderEngine implements IReaderEngine {
     this.expandedSections.value = next;
   }
 
-  /** Foundations stub: reading a collapsed section arrives with the engine stream */
-  playSection(_id: string): void {
+  /** Reads one collapsed section to its end; then the chooser returns, or Reader when none are left */
+  playSection(id: string): void {
+    const d = this.doc.value;
+    const sec = this._backSections.value.find((x) => x.id === id);
+    if (!d || !sec) return;
     this.sectionPrompt.value = null;
+    if (this.playing.value) this.pause();
+    // Read once, it stays open
+    this.expandSection(id);
+    this._activeSection.value = sec;
+    if (this.mode.value === 'prose') {
+      const paced = this.settings.value.lastPacedMode;
+      this.mode.value = paced === 'rsvp' || paced === 'split' ? paced : 'guided';
+    }
+    this.seekToToken(sec.startToken);
+    this.play();
   }
 
   dismissSectionPrompt(): void {
+    if (!this.sectionPrompt.value) return;
     this.sectionPrompt.value = null;
+    this._activeSection.value = null;
+    // Nothing more to play: back to reading at your own pace
+    if (this.mode.value !== 'prose') this.setMode('prose');
+  }
+
+  /** The chooser listing what is still collapsed, the next one after `fromIndex` selected */
+  private raiseSectionPrompt(fromIndex: number): boolean {
+    const sections = [...this.hiddenSections.value].sort((a, b) => a.startToken - b.startToken);
+    if (sections.length === 0) return false;
+    const next = sections.findIndex((sec) => sec.startToken >= fromIndex);
+    this.sectionPrompt.value = { sections, selected: next >= 0 ? next : 0 };
+    return true;
+  }
+
+  /** Playback ran out of readable text (or out of the section being read) */
+  private onReachedEnd(lastIndex: number): void {
+    const d = this.doc.value;
+    if (!d) return;
+    const section = this._activeSection.value;
+    this.currentIndex.value = lastIndex;
+    this.pause();
+    this.markFinished();
+    if (section) {
+      this._activeSection.value = null;
+      if (!this.raiseSectionPrompt(section.endToken)) this.setMode('prose');
+      return;
+    }
+    this.raiseSectionPrompt(lastIndex);
+  }
+
+  reachedEnd(): void {
+    this.markFinished();
+  }
+
+  /** Marks finishing the text once per sitting, scaled to the words read in it */
+  private markFinished(): void {
+    if (this.finishedThisSitting) return;
+    this.finishedThisSitting = true;
+    this.accrueActiveTime();
+    const words = this.tracker.words;
+    if (this.settings.value.completionReward) {
+      this.completionSeq += 1;
+      this.completion.value = { seq: this.completionSeq, words, tier: completionTier(words) };
+    }
+    this.flushStats();
+  }
+
+  finishRest(_how: 'skipped' | 'completed'): void {
+    if (!this.resting) return;
+    this.endRest();
+    this.play();
+  }
+
+  private endRest(): void {
+    this.resting = false;
+    this.restDue = false;
+    this.restActiveMs = 0;
+    if (this._nudge.value?.kind === 'rest') this._nudge.value = null;
+  }
+
+  private emitNudge(kind: 'blink' | 'rest', holdMs: number): void {
+    this.nudgeSeq += 1;
+    this._nudge.value = { seq: this.nudgeSeq, kind, holdMs };
+  }
+
+  /** Steps `words` readable tokens back from `from`, never past the start of its block */
+  private backStepTarget(d: NovaDocument, from: number, words: number): number {
+    const tok = d.tokens[from];
+    if (!tok) return from;
+    const block = findBlockById(d, tok.blockId);
+    const blockStart = block && 'startToken' in block ? block.startToken : from;
+    const f = this.readFilter();
+    let idx = from;
+    for (let n = 0; n < words; n++) {
+      if (idx - 1 < blockStart) break;
+      const prev = prevReadableIndex(d, idx - 1, f);
+      if (prev < blockStart || prev >= idx) break;
+      idx = prev;
+    }
+    return idx;
+  }
+
+  // ---- statistics ----
+
+  /** Counts tokens [from, to) as read (each token once per sitting) */
+  private recordRead(from: number, to: number, source: 'paced' | 'scroll'): void {
+    const d = this.doc.value;
+    if (!d || !this.settings.value.trackReadingStats) return;
+    const f = this.readFilter();
+    const isWord = (i: number) => {
+      const flags = d.tokens[i]?.flags ?? 0;
+      if (flags & TokenFlag.InspectableMedia) return false;
+      if (f.skipCitations && (flags & TokenFlag.Citation)) return false;
+      return hiddenSectionAt(f, i) === null;
+    };
+    const added = this.tracker.advance(from, to, source, Date.now(), isWord);
+    if (added > 0 || source === 'scroll') {
+      this._sitting.value = { words: this.tracker.words, activeMs: this.tracker.activeMs };
+    }
+  }
+
+  /** Adds the paced reading time since the last call */
+  private accrueActiveTime(): void {
+    if (!this.playing.value || this.playStartedAt === 0) return;
+    const now = Date.now();
+    const ms = Math.max(0, now - this.playStartedAt);
+    this.playStartedAt = now;
+    this.restActiveMs += ms;
+    if (this.settings.value.trackReadingStats) {
+      this.tracker.addActiveMs(ms);
+      this._sitting.value = { words: this.tracker.words, activeMs: this.tracker.activeMs };
+    }
+  }
+
+  private flushStats(): void {
+    if (!this.settings.value.trackReadingStats) return;
+    const finished = this.finishedThisSitting && !this.finishedReported;
+    const delta = this.tracker.takeDelta();
+    if (delta.words <= 0 && delta.activeMs <= 0 && !finished) return;
+    if (finished) this.finishedReported = true;
+    sendStatsDelta({ day: dayKey(new Date()), words: delta.words, activeMs: delta.activeMs, finished });
   }
 
   signalFlash(kind: FlashKind, source: 'key' | 'pointer'): void {
@@ -897,6 +1199,7 @@ export class ReaderEngine implements IReaderEngine {
       this.sessionSaveTimer = null;
     }
     this.flushSessionSave();
+    this.flushStats();
     while (this.cleanupCallbacks.length > 0) {
       const fn = this.cleanupCallbacks.pop();
       fn?.();
@@ -979,6 +1282,24 @@ export class ReaderEngine implements IReaderEngine {
       return null;
     }
 
+    // The word on screen ended a sentence and a blink is due: hold it while it fades
+    if (this.pendingBlinkMs > 0) {
+      const hold = this.pendingBlinkMs;
+      this.pendingBlinkMs = 0;
+      this.blinkClockStart = Date.now() + hold;
+      this.emitNudge('blink', hold);
+      return hold;
+    }
+    if (this._nudge.value?.kind === 'blink') this._nudge.value = null;
+    // A rest is due after this paragraph: stop until the rest card is done
+    if (this.restDue) {
+      this.restDue = false;
+      this.pause();
+      this.resting = true;
+      this.emitNudge('rest', s.restNudgeHoldToSkipMs);
+      return null;
+    }
+
     let idx = this.currentIndex.value;
 
     if (this.firstTickPending) {
@@ -1010,15 +1331,20 @@ export class ReaderEngine implements IReaderEngine {
           this.currentIndex.value =
             afterMedia < d.tokens.length ? afterMedia : idx;
           this.pause();
+          // Resuming after the card reads on; a back-step would go behind the figure
+          this.movedWhilePaused = true;
           return null;
         }
       }
       break;
     }
 
-    if (idx >= d.tokens.length) {
-      this.currentIndex.value = prevReadableIndex(d, d.tokens.length - 1, this.readFilter());
-      this.pause();
+    const section = this._activeSection.value;
+    if (idx >= d.tokens.length || (section && idx >= section.endToken)) {
+      const last = section
+        ? prevReadableIndex(d, section.endToken - 1, this.readFilter())
+        : prevReadableIndex(d, d.tokens.length - 1, this.readFilter());
+      this.onReachedEnd(last);
       return null;
     }
 
@@ -1034,8 +1360,31 @@ export class ReaderEngine implements IReaderEngine {
     const activeChunk = this.activeChunk.value;
     const wordsCount = activeChunk ? activeChunk.endToken - activeChunk.startToken : 1;
     this.applyTargetRamp(wordsCount);
+    this.recordRead(idx, idx + wordsCount, 'paced');
+    this.planNudges(d, activeChunk ? activeChunk.endToken - 1 : idx);
 
     return delay;
+  }
+
+  /** After the word ending at `lastShown`: is a blink (sentence end) or a rest (paragraph end) due? */
+  private planNudges(d: NovaDocument, lastShown: number): void {
+    const s = this.settings.value;
+    const flags = d.tokens[lastShown]?.flags ?? 0;
+    const now = Date.now();
+    if (s.restNudge && (flags & TokenFlag.BlockEnd)) {
+      this.accrueActiveTime();
+      if (this.restActiveMs >= s.restNudgeIntervalMin * 60_000) {
+        this.restDue = true;
+        return;
+      }
+    }
+    if (
+      s.blinkNudge &&
+      (flags & (TokenFlag.SentenceEnd | TokenFlag.BlockEnd)) &&
+      now - this.blinkClockStart >= s.blinkNudgeIntervalSec * 1000
+    ) {
+      this.pendingBlinkMs = s.blinkNudgeFadeOutMs + s.blinkNudgeHoldMs + s.blinkNudgeFadeInMs;
+    }
   }
 
   private scheduleSessionSave(): void {
