@@ -22,84 +22,108 @@ const SUFFIXES = [
 const VOWEL = /[aeiouyäöüàáâèéêìíîòóôùúû]/i;
 const LETTER = /\p{L}/u;
 
-/** Positions (UTF-16 offsets into `word`) where a break may go, best first within each class. */
-export function breakCandidates(word: string): number[] {
+/** Cost of breaking at each kind of point: lower is better. */
+const BREAK_COST = { hyphen: 0, morpheme: 4, syllableVCCV: 12, syllableVCV: 24 } as const;
+
+/**
+ * Points (UTF-16 offsets into `word`) where a break may go, with a cost: after an existing
+ * hyphen or slash, at a common prefix/suffix, then at syllable-like points (VC|CV before V|CV).
+ */
+export function breakPoints(word: string): Map<number, number> {
   const letters: number[] = [];
   for (let i = 0; i < word.length; i++) if (LETTER.test(word[i])) letters.push(i);
-  if (letters.length < MIN_PIECE_LETTERS * 2) return [];
+  const out = new Map<number, number>();
+  if (letters.length < MIN_PIECE_LETTERS * 2) return out;
   const first = letters[0];
   const last = letters[letters.length - 1];
   const core = word.slice(first, last + 1).toLowerCase();
-  const out = new Set<number>();
   const lettersBefore = (pos: number) => letters.filter((i) => i < pos).length;
   const ok = (pos: number) =>
     lettersBefore(pos) >= MIN_PIECE_LETTERS && letters.length - lettersBefore(pos) >= MIN_PIECE_LETTERS;
+  const add = (pos: number, cost: number) => {
+    if (!ok(pos)) return;
+    const prev = out.get(pos);
+    if (prev === undefined || cost < prev) out.set(pos, cost);
+  };
 
-  // Existing hyphens and slashes: break after them
   for (let i = 0; i < word.length; i++) {
-    if ((word[i] === '-' || word[i] === '/') && ok(i + 1)) out.add(i + 1);
+    if (word[i] === '-' || word[i] === '/') add(i + 1, BREAK_COST.hyphen);
   }
-  // Prefixes and suffixes (morphemes)
   for (const p of PREFIXES) {
     if (core.startsWith(p) && core.length - p.length >= MIN_PIECE_LETTERS && VOWEL.test(core.slice(p.length))) {
-      const pos = first + p.length;
-      if (ok(pos)) out.add(pos);
+      add(first + p.length, BREAK_COST.morpheme);
     }
   }
   for (const s of SUFFIXES) {
     if (core.endsWith(s) && core.length - s.length >= MIN_PIECE_LETTERS) {
-      const pos = first + core.length - s.length;
-      if (ok(pos)) out.add(pos);
+      add(first + core.length - s.length, BREAK_COST.morpheme);
     }
   }
-  // Syllable-like breaks: vowel, consonant | consonant, vowel  and  vowel | consonant, vowel
   for (let k = 1; k + 1 < core.length; k++) {
     const a = core[k - 1];
     const b = core[k];
     const c = core[k + 1];
     if (!LETTER.test(a) || !LETTER.test(b) || !LETTER.test(c)) continue;
-    let pos = -1;
     if (!VOWEL.test(b) && !VOWEL.test(a) && VOWEL.test(c) && k >= 2 && VOWEL.test(core[k - 2])) {
-      // ..V C | C V..  (but keep common digraphs together)
-      if (!/^(ch|ph|sh|th|wh|ck|qu|gh)$/.test(a + b)) pos = k;
+      // ..V C | C V..  (common digraphs stay together)
+      if (!/^(ch|ph|sh|th|wh|ck|qu|gh)$/.test(a + b)) add(first + k, BREAK_COST.syllableVCCV);
     } else if (VOWEL.test(a) && !VOWEL.test(b) && VOWEL.test(c)) {
-      pos = k; // ..V | C V..
+      add(first + k, BREAK_COST.syllableVCV); // ..V | C V..
     }
-    if (pos > 0 && ok(first + pos)) out.add(first + pos);
   }
-  return [...out].sort((x, y) => x - y);
+  return out;
+}
+
+/** Break positions, in order. */
+export function breakCandidates(word: string): number[] {
+  return [...breakPoints(word).keys()].sort((x, y) => x - y);
 }
 
 /**
- * Greedy split: each piece is the longest that `fits` (given the piece text including its
- * trailing hyphen), breaking only at candidates. When nothing fits, the shortest legal piece is
- * taken so the word still progresses. Leading/trailing punctuation stays with the first/last piece.
+ * Split into pieces that each `fits` (given the piece text including its trailing hyphen),
+ * choosing the fewest pieces and, among those, the cheapest break points (hyphens and morphemes
+ * before syllables). When no split fits, pieces are as long as possible so the word still
+ * progresses. Leading/trailing punctuation stays with the first/last piece.
  */
 export function splitWord(word: string, fits: (piece: string) => boolean): string[] {
   if (fits(word)) return [word];
-  const cands = breakCandidates(word);
-  if (cands.length === 0) return [word];
-  const pieces: string[] = [];
-  let start = 0;
-  while (start < word.length) {
-    const rest = word.slice(start);
-    if (fits(rest)) {
-      pieces.push(rest);
-      break;
+  const points = breakPoints(word);
+  if (points.size === 0) return [word];
+  const pos = [0, ...[...points.keys()].sort((x, y) => x - y), word.length];
+  const n = pos.length;
+  const piece = (i: number, j: number) => {
+    const t = word.slice(pos[i], pos[j]);
+    return j === n - 1 ? t : withHyphen(t);
+  };
+  // best[j]: cheapest way to cover word[0, pos[j]) with fitting pieces
+  const INF = Number.POSITIVE_INFINITY;
+  const best: number[] = new Array(n).fill(INF);
+  const from: number[] = new Array(n).fill(-1);
+  best[0] = 0;
+  for (let j = 1; j < n; j++) {
+    for (let i = 0; i < j; i++) {
+      if (best[i] === INF || !fits(piece(i, j))) continue;
+      const cost = best[i] + 1000 + (j === n - 1 ? 0 : points.get(pos[j]) ?? 0);
+      if (cost < best[j]) {
+        best[j] = cost;
+        from[j] = i;
+      }
     }
-    const options = cands.filter((p) => p > start);
-    if (options.length === 0) {
-      pieces.push(rest);
-      break;
-    }
-    let chosen = options[0];
-    for (const p of options) {
-      if (fits(withHyphen(word.slice(start, p)))) chosen = p;
-      else break;
-    }
-    pieces.push(withHyphen(word.slice(start, chosen)));
-    start = chosen;
   }
+  if (best[n - 1] === INF) {
+    // Nothing fits everywhere: greedy, longest legal pieces
+    const pieces: string[] = [];
+    let i = 0;
+    while (i < n - 1) {
+      let j = i + 1;
+      while (j + 1 < n && fits(piece(i, j + 1))) j++;
+      pieces.push(piece(i, j));
+      i = j;
+    }
+    return pieces;
+  }
+  const pieces: string[] = [];
+  for (let j = n - 1; j > 0; j = from[j]) pieces.unshift(piece(from[j], j));
   return pieces;
 }
 

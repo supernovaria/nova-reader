@@ -110,6 +110,13 @@ describe('long-word splitting', () => {
     expect(pieces[pieces.length - 1].endsWith('.')).toBe(true);
   });
 
+  it('prefers fewer pieces, then hyphens and morphemes over syllable breaks', () => {
+    const fits = (p: string) => p.length <= 12;
+    expect(splitWord('uncharacteristically', fits)).toEqual(['uncharac-', 'teristically']);
+    expect(splitWord('electroencephalographically.', fits)[0]).toBe('electro-');
+    expect(splitWord('state-of-the-art', (p) => p.length <= 9)).toEqual(['state-of-', 'the-art']);
+  });
+
   it('shares time by letters', () => {
     const s = pieceShares(['counter-', 'revolu-', 'tionaries']);
     expect(s.reduce((a, b) => a + b, 0)).toBeCloseTo(1);

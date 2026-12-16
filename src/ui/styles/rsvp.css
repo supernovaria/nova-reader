@@ -156,6 +156,12 @@
   margin-left: 0.7em;
 }
 
+/* Paused: the faint surrounding words carry the real brackets and quotes, so the cues would
+   only repeat them between context and word */
+.nova-rsvp-stage.is-paused .nova-rsvp-cue {
+  display: none;
+}
+
 .nova-rsvp-cont-cue {
   font-size: 0.85em;
   margin-right: 0;
