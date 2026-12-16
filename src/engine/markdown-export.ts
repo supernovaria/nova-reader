@@ -24,7 +24,7 @@ export function exportHighlightsToMarkdown(
   doc: NovaDocument,
   highlights: ArticleHighlight[],
 ): string {
-  const title = doc.meta.title?.trim() || 'Untitled Document';
+  const title = doc.meta.title?.trim() || 'Untitled document';
   const exportDate = new Date().toISOString().slice(0, 10);
 
   const lines: string[] = [`# ${title}`, ''];

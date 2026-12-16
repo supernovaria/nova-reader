@@ -354,12 +354,12 @@ export function TopHud(props: TopHudProps) {
             onContextMenu={handleThemeContextMenu}
             aria-label={
               isSystemTheme
-                ? `Theme: Follow System (${resolvedTheme}). Click to toggle, right-click to keep system.`
+                ? `Theme: follow system (${resolvedTheme}). Click to toggle, right-click to keep following.`
                 : `Theme: ${resolvedTheme}. Click to toggle, right-click to follow system.`
             }
             title={
               isSystemTheme
-                ? `Follow System (${resolvedTheme}) — Click to toggle Light/Dark, Right-click to follow system`
+                ? `Follow system (${resolvedTheme}): click to toggle light/dark, right-click to follow the system`
                 : `Theme: ${resolvedTheme} — Click to toggle, Right-click to follow system`
             }
           >
@@ -374,7 +374,7 @@ export function TopHud(props: TopHudProps) {
               </svg>
             )}
             {isSystemTheme && (
-              <span class="nova-system-badge" title="Follow System">
+              <span class="nova-system-badge" title="Follow system">
                 Auto
               </span>
             )}

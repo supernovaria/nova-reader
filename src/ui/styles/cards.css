@@ -68,14 +68,14 @@
 .nova-hover-card-goto:focus-visible {
   outline: none;
   border-color: var(--nova-orp);
-  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  color: var(--nova-accent-text);
 }
 
 .nova-hover-card-text,
 .nova-hover-card-entry {
   white-space: pre-line;
   overflow-wrap: break-word;
-  font-size: 13.5px;
+  font-size: var(--nova-text-md);
   line-height: 1.48;
 }
 

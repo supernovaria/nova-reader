@@ -515,7 +515,7 @@ export function ingestMarkdown(
     const h1 = blocks.find((b): b is Extract<RawBlock, { type: 'heading' }> => b.type === 'heading' && b.level === 1);
     const anyH = blocks.find((b): b is Extract<RawBlock, { type: 'heading' }> => b.type === 'heading');
     const chosen = h1 ?? anyH;
-    title = chosen ? inlinesToPlainText(chosen.inlines) : 'Untitled Document';
+    title = chosen ? inlinesToPlainText(chosen.inlines) : 'Untitled document';
   }
 
   return {

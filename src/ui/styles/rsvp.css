@@ -42,7 +42,7 @@
   width: var(--nova-focus-w);
   height: var(--nova-focus-h);
   background: var(--nova-focus-line);
-  border-radius: 999px;
+  border-radius: var(--nova-radius-pill);
   pointer-events: none;
 }
 
@@ -103,7 +103,7 @@
   flex-shrink: 0;
   white-space: pre;
   color: var(--nova-text);
-  font-weight: 400;
+  font-weight: var(--nova-weight-regular);
   font-style: normal;
   opacity: 0;
   transition: opacity 140ms ease;
@@ -130,7 +130,7 @@
   position: relative;
   flex-shrink: 0;
   font-size: 0.48em;
-  font-weight: 400;
+  font-weight: var(--nova-weight-regular);
   font-style: normal;
   line-height: 1;
   color: var(--nova-text);

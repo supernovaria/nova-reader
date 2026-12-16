@@ -152,6 +152,14 @@ async function openOverlay(
 
   const showPassageOnPage = (text: string): boolean => {
     engine.pause();
+    // The button lives in the page, outside the shadow root: take the reader's theme
+    // colours with it before the reader unmounts.
+    const themed = mountEl.querySelector('[data-nova-theme]') ?? mountEl;
+    const css = getComputedStyle(themed);
+    const tok = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+    const accent = tok('--nova-orp', '#d9383a');
+    const surface = tok('--nova-bg-elevated', '#ffffff');
+    const ink = tok('--nova-text', '#1c1b19');
     render(null, mountEl);
     clearCssHighlights();
     host.style.display = 'none';
@@ -161,11 +169,12 @@ async function openOverlay(
     const btn = document.createElement('button');
     btn.id = BACK_BTN_ID;
     btn.type = 'button';
-    btn.textContent = found ? '\u21A9 Back to Reader' : 'Passage not found \u00B7 \u21A9 Back to Reader';
+    btn.textContent = found ? '\u21A9 Back to reader' : 'Passage not found \u00B7 \u21A9 Back to reader';
     btn.style.cssText =
-      'position:fixed;right:18px;bottom:18px;z-index:2147483646;padding:8px 14px;border-radius:999px;' +
-      'border:1px solid #d9383a;background:#fff;color:#9c1f21;font:600 13px/1.2 system-ui,sans-serif;' +
-      'box-shadow:0 6px 20px rgba(0,0,0,.18);cursor:pointer;';
+      'position:fixed;right:18px;bottom:18px;z-index:2147483646;padding:8px 14px;border-radius:4px;' +
+      `border:1px solid ${accent};background:${surface};` +
+      `color:color-mix(in srgb, ${accent} 65%, ${ink});font:600 13px/1.2 system-ui,sans-serif;` +
+      'box-shadow:0 1px 3px rgba(0,0,0,.18);cursor:pointer;';
     btn.addEventListener('click', restoreReader);
     (document.body || document.documentElement).appendChild(btn);
     document.addEventListener('keydown', onPageKey, true);

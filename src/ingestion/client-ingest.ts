@@ -210,7 +210,7 @@ export async function ingestPasteToDocument(input: {
     id,
     type: 'INGEST_MARKDOWN',
     text: input.text,
-    title: cleanTitle ?? 'Pasted Text',
+    title: cleanTitle ?? 'Pasted text',
     sourceType: 'paste',
   });
 }

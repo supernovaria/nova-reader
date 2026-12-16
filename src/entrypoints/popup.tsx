@@ -23,7 +23,7 @@ const SURFACE_OPTIONS: ReadonlyArray<{ id: ReaderSurface; label: string }> = [
   { id: 'overlay', label: 'Overlay' },
   { id: 'window', label: 'Window' },
   { id: 'tab', label: 'Tab' },
-  { id: 'sidepanel', label: 'Side Panel' },
+  { id: 'sidepanel', label: 'Side panel' },
 ];
 
 function getSystemPrefersDark(): boolean {
@@ -222,7 +222,7 @@ function PopupApp() {
         const doc = await ingestPasteToDocument({
           html: html || undefined,
           text,
-          title: 'Clipboard Paste',
+          title: 'Clipboard paste',
         });
         await storageClient.saveDocument(doc);
         await launchDocId(doc.id, surface, isSidePanel);
@@ -384,11 +384,11 @@ function PopupApp() {
               disabled={busy}
               onClick={() => handleReadPage(settings.preferredSurface)}
             >
-              {busy ? 'Opening…' : 'Read This Page'}
+              {busy ? 'Opening…' : 'Read this page'}
             </button>
 
             <div>
-              <div class="nova-popup-section-label">Open In Surface</div>
+              <div class="nova-popup-section-label">Open in</div>
               <div class="nova-surface-grid">
                 {SURFACE_OPTIONS.map((opt) => (
                   <button
@@ -414,7 +414,7 @@ function PopupApp() {
             </button>
 
             <div>
-              <div class="nova-popup-section-label">Recent Sessions</div>
+              <div class="nova-popup-section-label">Recent</div>
               {recentSessions.length === 0 ? (
                 <div class="nova-recent-empty">No recent reading sessions yet.</div>
               ) : (
@@ -450,7 +450,7 @@ function PopupApp() {
         {tab === 'paste' && (
           <>
             <div>
-              <div class="nova-popup-section-label">Paste Article or Markdown</div>
+              <div class="nova-popup-section-label">Paste article or Markdown</div>
               <input
                 type="text"
                 class="nova-paste-title-input"
@@ -496,7 +496,7 @@ function PopupApp() {
             </button>
 
             <div class="nova-popup-dropzone-wrap">
-              <div class="nova-popup-section-label">Or Open Local File</div>
+              <div class="nova-popup-section-label">Or open a local file</div>
               <FileDropZone
                 variant="card"
                 onFilesSelected={handleFilesSelected}

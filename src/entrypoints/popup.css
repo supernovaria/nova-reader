@@ -22,7 +22,7 @@ body {
   background: var(--nova-bg);
   color: var(--nova-text);
   font-family: var(--nova-font-active);
-  font-size: 13px;
+  font-size: var(--nova-text-sm);
   box-sizing: border-box;
   -webkit-font-smoothing: antialiased;
 }
@@ -46,8 +46,8 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-weight: 700;
-  font-size: 14px;
+  font-weight: var(--nova-weight-bold);
+  font-size: var(--nova-text-md);
   letter-spacing: -0.01em;
 }
 
@@ -59,7 +59,7 @@ body {
 }
 
 .nova-popup-version {
-  font-size: 11px;
+  font-size: var(--nova-text-2xs);
   color: var(--nova-text-faint);
   font-family: var(--nova-font-mono);
 }
@@ -80,10 +80,10 @@ body {
   background: transparent;
   color: var(--nova-text-muted);
   font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--nova-text-sm);
+  font-weight: var(--nova-weight-semibold);
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color var(--nova-dur-fast) var(--nova-ease-out), color var(--nova-dur-fast) var(--nova-ease-out);
 }
 
 .nova-popup-tab:hover {
@@ -93,7 +93,7 @@ body {
 
 .nova-popup-tab.is-active {
   background: transparent;
-  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  color: var(--nova-accent-text);
   border-color: var(--nova-orp);
 }
 
@@ -112,7 +112,7 @@ body {
   border-radius: var(--nova-radius-xs);
   background: var(--nova-bg-subtle);
   border: 1px solid var(--nova-border);
-  font-size: 12px;
+  font-size: var(--nova-text-xs);
   line-height: 1.4;
   color: var(--nova-text);
 }
@@ -120,7 +120,7 @@ body {
 .nova-popup-status.is-error {
   border-color: var(--nova-orp);
   background: transparent;
-  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  color: var(--nova-accent-text);
 }
 
 .nova-popup-primary-btn {
@@ -131,10 +131,10 @@ body {
   background: var(--nova-orp);
   color: var(--nova-bg-elevated);
   font-family: inherit;
-  font-size: 13.5px;
-  font-weight: 700;
+  font-size: var(--nova-text-md);
+  font-weight: var(--nova-weight-bold);
   cursor: pointer;
-  transition: opacity 120ms ease;
+  transition: opacity var(--nova-dur-fast) var(--nova-ease-out);
 }
 
 .nova-popup-primary-btn:hover:not(:disabled) {
@@ -154,8 +154,8 @@ body {
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
   font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--nova-text-sm);
+  font-weight: var(--nova-weight-semibold);
   cursor: pointer;
 }
 
@@ -169,8 +169,8 @@ body {
 }
 
 .nova-popup-section-label {
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--nova-text-2xs);
+  font-weight: var(--nova-weight-bold);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--nova-text-muted);
@@ -190,8 +190,8 @@ body {
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
   font-family: inherit;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: var(--nova-text-xs);
+  font-weight: var(--nova-weight-semibold);
   cursor: pointer;
   text-align: center;
 }
@@ -204,6 +204,7 @@ body {
 .nova-surface-btn.is-preferred {
   border-color: var(--nova-orp);
   background: transparent;
+  color: var(--nova-accent-text);
 }
 
 .nova-recent-list {
@@ -239,26 +240,26 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--nova-text-sm);
+  font-weight: var(--nova-weight-semibold);
 }
 
 .nova-recent-pct {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 999px;
+  border-radius: var(--nova-radius-pill);
   background: var(--nova-bg-subtle);
   color: var(--nova-text-muted);
   font-family: var(--nova-font-mono);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--nova-text-2xs);
+  font-weight: var(--nova-weight-semibold);
 }
 
 .nova-recent-empty {
   padding: 10px 8px;
   text-align: center;
   color: var(--nova-text-faint);
-  font-size: 12px;
+  font-size: var(--nova-text-xs);
   border: 1px dashed var(--nova-border);
   border-radius: var(--nova-radius-xs);
 }
@@ -273,7 +274,7 @@ body {
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: var(--nova-text-sm);
 }
 
 .nova-paste-textarea {
@@ -283,7 +284,7 @@ body {
 }
 
 .nova-paste-hint {
-  font-size: 11px;
+  font-size: var(--nova-text-2xs);
   color: var(--nova-text-faint);
 }
 
@@ -303,10 +304,10 @@ body {
 }
 
 .nova-popup-dropzone-wrap .nova-dropzone-title {
-  font-size: 14px;
+  font-size: var(--nova-text-md);
 }
 
 .nova-popup-dropzone-wrap .nova-dropzone-subtitle {
-  font-size: 12px;
+  font-size: var(--nova-text-xs);
 }
 

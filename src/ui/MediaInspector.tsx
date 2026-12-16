@@ -95,7 +95,7 @@ export function MediaInspector({ engine }: { engine: IReaderEngine }) {
       class="nova-media-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Media Inspector"
+      aria-label="Media inspector"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           engine.dismissMediaCard(false);
@@ -148,7 +148,7 @@ export function MediaInspector({ engine }: { engine: IReaderEngine }) {
                 class="nova-code-copy-btn"
                 onClick={() => handleCopyCode(block.code)}
               >
-                {copied ? 'Copied' : 'Copy Code'}
+                {copied ? 'Copied' : 'Copy code'}
               </button>
             )}
             <button

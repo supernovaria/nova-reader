@@ -147,7 +147,7 @@ export function HighlightsPopover(props: HighlightsPopoverProps) {
               disabled={!hasDoc}
               onClick={() => void handleCopyMarkdown()}
             >
-              {copied ? 'Copied!' : 'Copy Markdown'}
+              {copied ? 'Copied!' : 'Copy as Markdown'}
             </button>
             <button
               type="button"

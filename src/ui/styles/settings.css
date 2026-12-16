@@ -6,11 +6,11 @@
 :host,
 .nova-options-root,
 .nova-popup-root {
-  --nova-set-r-ctl: var(--nova-radius-xs);
-  --nova-set-r-panel: var(--nova-radius-sm);
-  --nova-set-r-chip: 3px;
+  --nova-set-r-ctl: var(--nova-radius-control);
+  --nova-set-r-panel: var(--nova-radius-panel);
+  --nova-set-r-chip: var(--nova-radius-tiny);
   --nova-set-h: 28px;
-  --nova-set-accent-text: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  --nova-set-accent-text: var(--nova-accent-text);
   --nova-set-hair: color-mix(in srgb, var(--nova-border) 55%, transparent);
 }
 
@@ -64,7 +64,7 @@
   border-radius: var(--nova-set-r-ctl);
   background: transparent;
   color: var(--nova-text-muted);
-  font-size: 14px;
+  font-size: var(--nova-text-md);
   line-height: 1;
   cursor: pointer;
 }
@@ -313,27 +313,6 @@
   text-decoration-color: var(--nova-orp);
 }
 
-.nova-set-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: var(--nova-set-h);
-  height: var(--nova-set-h);
-  padding: 0;
-  border: none;
-  border-radius: var(--nova-set-r-ctl);
-  background: transparent;
-  color: var(--nova-text-muted);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-}
-.nova-set-close:hover {
-  background: var(--nova-bg-subtle);
-  color: var(--nova-text);
-}
-
 .nova-set-hit {
   background: color-mix(in srgb, var(--nova-orp) 18%, transparent);
   color: inherit;
@@ -357,7 +336,7 @@
   color: var(--nova-text-faint);
   cursor: pointer;
   visibility: hidden;
-  font-size: 13px;
+  font-size: var(--nova-text-sm);
 }
 .nova-set-reset.is-shown {
   visibility: visible;
@@ -827,7 +806,7 @@
   background: none;
   color: var(--nova-text-faint);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--nova-text-xs);
   line-height: 1;
 }
 .nova-keyed-chip > button:hover {

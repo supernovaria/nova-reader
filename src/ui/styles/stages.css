@@ -83,7 +83,7 @@
 .nova-prose-empty {
   margin: auto;
   color: var(--nova-text-muted);
-  font-size: 15px;
+  font-size: var(--nova-text-md);
 }
 
 .nova-prose-scroller {
@@ -282,7 +282,7 @@
   margin: 0 0 0.45em;
   font-size: 1.75em;
   line-height: 1.22;
-  font-weight: 700;
+  font-weight: var(--nova-weight-bold);
   letter-spacing: -0.02em;
   color: var(--nova-text);
 }
@@ -297,7 +297,7 @@
 }
 
 .nova-prose-author {
-  font-weight: 600;
+  font-weight: var(--nova-weight-semibold);
   color: var(--nova-text);
 }
 
@@ -316,7 +316,7 @@
 .nova-prose-heading {
   margin: 1.65em 0 0.55em;
   line-height: 1.28;
-  font-weight: 700;
+  font-weight: var(--nova-weight-bold);
   letter-spacing: -0.015em;
   color: var(--nova-text);
 }
@@ -355,7 +355,7 @@
 .nova-callout {
   margin: 1.2em 0;
   padding: 0.9em 1.1em;
-  border-radius: 10px;
+  border-radius: var(--nova-radius-panel);
   background: var(--nova-bg-subtle);
   border: 1px solid var(--nova-border);
 }
@@ -363,7 +363,7 @@
 .nova-callout-label {
   margin-bottom: 0.35em;
   font-size: 0.75em;
-  font-weight: 700;
+  font-weight: var(--nova-weight-bold);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--nova-text-muted);
@@ -397,7 +397,7 @@
   font-family: var(--nova-font-mono);
   font-size: 0.88em;
   padding: 0.1em 0.35em;
-  border-radius: 4px;
+  border-radius: var(--nova-radius-tiny);
   background: var(--nova-bg-subtle);
 }
 
@@ -415,9 +415,9 @@
 .nova-footnote-ref {
   cursor: pointer;
   color: var(--nova-orp);
-  font-weight: 600;
+  font-weight: var(--nova-weight-semibold);
   padding: 0 0.12em;
-  border-radius: 3px;
+  border-radius: var(--nova-radius-tiny);
 }
 
 .nova-footnote-ref:hover,
@@ -440,14 +440,14 @@
   color: var(--nova-text-muted);
   opacity: 0.45;
   cursor: help;
-  border-radius: 3px;
+  border-radius: var(--nova-radius-tiny);
   transition: opacity 140ms ease;
 }
 
 .nova-cite-marker[data-cite-style="quiet"] {
   margin-left: 0.04em;
   font-size: 0.78em;
-  font-weight: 400;
+  font-weight: var(--nova-weight-regular);
 }
 
 .nova-cite-marker:hover,
@@ -457,14 +457,14 @@
 }
 
 .nova-bionic {
-  font-weight: 700;
+  font-weight: var(--nova-weight-bold);
 }
 
 /* Figures, Code, Tables, Math, HR */
 .nova-figure {
   margin: 1.5em 0;
   padding: 0.75em;
-  border-radius: 10px;
+  border-radius: var(--nova-radius-panel);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   cursor: zoom-in;
@@ -476,7 +476,7 @@
   max-width: 100%;
   max-height: 440px;
   margin: 0 auto;
-  border-radius: 6px;
+  border-radius: var(--nova-radius-control);
   object-fit: contain;
 }
 
@@ -489,7 +489,7 @@
 
 .nova-code-block {
   margin: 1.4em 0;
-  border-radius: 10px;
+  border-radius: var(--nova-radius-panel);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-subtle);
   overflow: hidden;
@@ -502,7 +502,7 @@
   padding: 7px 12px;
   border-bottom: 1px solid var(--nova-border);
   font-family: var(--nova-font-mono);
-  font-size: 12px;
+  font-size: var(--nova-text-xs);
   color: var(--nova-text-muted);
 }
 
@@ -512,12 +512,12 @@
 
 .nova-code-copy-btn {
   padding: 3px 9px;
-  border-radius: 6px;
+  border-radius: var(--nova-radius-control);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
   font-family: var(--nova-font-active);
-  font-size: 12px;
+  font-size: var(--nova-text-xs);
   cursor: pointer;
 }
 
@@ -544,7 +544,7 @@
 .nova-table-wrap {
   margin: 1.4em 0;
   overflow-x: auto;
-  border-radius: 10px;
+  border-radius: var(--nova-radius-panel);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
 }
@@ -564,7 +564,7 @@
 }
 
 .nova-table th {
-  font-weight: 700;
+  font-weight: var(--nova-weight-bold);
   background: var(--nova-bg-subtle);
   color: var(--nova-text);
 }
@@ -576,7 +576,7 @@
 .nova-math-block {
   margin: 1.4em 0;
   padding: 1em 1.2em;
-  border-radius: 10px;
+  border-radius: var(--nova-radius-panel);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-subtle);
   text-align: center;
@@ -608,16 +608,16 @@
 /* Floating Action Buttons in Prose Stage */
 .nova-selection-hl-btn {
   position: fixed;
-  z-index: 40;
+  z-index: var(--nova-z-popover);
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: var(--nova-radius-pill);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
   font-family: var(--nova-font-active);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  font-size: var(--nova-text-sm);
+  font-weight: var(--nova-weight-semibold);
+  box-shadow: var(--nova-shadow-2);
   cursor: pointer;
 }
 
@@ -629,16 +629,16 @@
   position: absolute;
   right: 20px;
   bottom: 18px;
-  z-index: 30;
+  z-index: var(--nova-z-rail);
   padding: 7px 14px;
-  border-radius: 999px;
+  border-radius: var(--nova-radius-pill);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
   font-family: var(--nova-font-active);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  font-size: var(--nova-text-sm);
+  font-weight: var(--nova-weight-semibold);
+  box-shadow: var(--nova-shadow-2);
   cursor: pointer;
 }
 
@@ -653,7 +653,7 @@
 .nova-media-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: var(--nova-z-palette);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -668,12 +668,12 @@
   flex-direction: column;
   width: min(860px, 100%);
   max-height: calc(100vh - 40px);
-  border-radius: 14px;
+  border-radius: var(--nova-radius-panel);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
   color: var(--nova-text);
   font-family: var(--nova-font-active);
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.34);
+  box-shadow: var(--nova-shadow-3);
   overflow: hidden;
 }
 
@@ -688,8 +688,8 @@
 }
 
 .nova-media-kind {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--nova-text-xs);
+  font-weight: var(--nova-weight-bold);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--nova-text-muted);
@@ -705,7 +705,7 @@
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--nova-border);
-  border-radius: 8px;
+  border-radius: var(--nova-radius-control);
   overflow: hidden;
   background: var(--nova-bg-elevated);
 }
@@ -716,26 +716,12 @@
   background: transparent;
   color: var(--nova-text);
   font-family: var(--nova-font-mono);
-  font-size: 12px;
+  font-size: var(--nova-text-xs);
   cursor: pointer;
 }
 
 .nova-media-icon-btn:hover {
   background: var(--nova-bg-subtle);
-}
-
-.nova-media-close-btn {
-  padding: 2px 8px;
-  border: none;
-  background: transparent;
-  color: var(--nova-text-muted);
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.nova-media-close-btn:hover {
-  color: var(--nova-text);
 }
 
 .nova-media-body {
@@ -760,7 +746,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-control);
   background: var(--nova-bg-subtle);
   cursor: zoom-in;
   touch-action: none;
@@ -784,7 +770,7 @@
 }
 
 .nova-media-caption {
-  font-size: 14px;
+  font-size: var(--nova-text-md);
   line-height: 1.5;
   color: var(--nova-text-muted);
   text-align: center;
@@ -794,10 +780,10 @@
 .nova-media-code-pre {
   margin: 0;
   padding: 16px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-control);
   background: var(--nova-bg-subtle);
   font-family: var(--nova-font-mono);
-  font-size: 14px;
+  font-size: var(--nova-text-md);
   line-height: 1.6;
   overflow-x: auto;
   color: var(--nova-text);
@@ -805,13 +791,13 @@
 
 .nova-media-table-wrap {
   overflow: auto;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-control);
   border: 1px solid var(--nova-border);
 }
 
 .nova-media-math {
   padding: 28px 20px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-control);
   background: var(--nova-bg-subtle);
   text-align: center;
   overflow-x: auto;
@@ -819,7 +805,7 @@
 
 .nova-media-math code {
   font-family: var(--nova-font-mono);
-  font-size: 20px;
+  font-size: var(--nova-text-xl);
   line-height: 1.5;
   color: var(--nova-text);
 }
@@ -835,19 +821,19 @@
 }
 
 .nova-media-hint {
-  font-size: 12.5px;
+  font-size: var(--nova-text-sm);
   color: var(--nova-text-muted);
 }
 
 .nova-media-continue {
   padding: 7px 16px;
-  border-radius: 8px;
+  border-radius: var(--nova-radius-control);
   border: 1px solid transparent;
   background: var(--nova-orp);
   color: var(--nova-bg-elevated);
   font-family: var(--nova-font-active);
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: var(--nova-text-md);
+  font-weight: var(--nova-weight-semibold);
   cursor: pointer;
 }
 
@@ -939,7 +925,7 @@ a.nova-jump-flash {
 .nova-collapsed-section-show:hover,
 .nova-collapsed-section-show:focus-visible {
   border-color: var(--nova-orp);
-  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  color: var(--nova-accent-text);
   outline: none;
 }
 

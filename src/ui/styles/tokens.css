@@ -103,6 +103,12 @@
   --nova-radius-md: 8px;
   --nova-radius-lg: 10px;
   --nova-radius-pill: 999px;
+  /* Roles (22P, squarer corners): use these, not the raw scale */
+  --nova-radius-tiny: 3px;
+  --nova-radius-control: 4px;
+  --nova-radius-panel: 6px;
+  /* The play button keeps its softer corner */
+  --nova-radius-play: 10px;
 
   --nova-text-2xs: 11px;
   --nova-text-xs: 12px;
@@ -131,6 +137,8 @@
   --nova-dur-flash: 1600ms;
   --nova-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --nova-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  /* Active state everywhere: red outline, slightly reddish text, transparent */
+  --nova-accent-text: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
 
   --nova-shadow-1: 0 1px 3px color-mix(in srgb, var(--nova-bg-backdrop) 30%, transparent);
   --nova-shadow-2: 0 12px 32px color-mix(in srgb, var(--nova-bg-backdrop) 52%, transparent);

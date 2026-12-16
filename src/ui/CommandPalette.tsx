@@ -7,6 +7,14 @@ import {
   type ThemeChoice,
 } from '../shared/types';
 import { updateSettings } from '../storage/settings-store';
+import type { ActionId } from '../shared/actions';
+import { keysText } from './feedback/key-hints';
+
+/** "On · C": state plus the current key, from the keymap */
+function onOff(on: boolean, action?: ActionId): string {
+  const key = action ? keysText(action, undefined, 1) : '';
+  return `${on ? 'On' : 'Off'}${key ? ` · ${key}` : ''}`;
+}
 
 export interface CommandPaletteProps {
   engine: IReaderEngine;
@@ -94,16 +102,16 @@ export function CommandPalette(props: CommandPaletteProps) {
     const items: PaletteItem[] = [];
 
     const modes: ReadonlyArray<{ id: ReaderMode; name: string }> = [
-      { id: 'rsvp', name: 'Focus RSVP' },
-      { id: 'guided', name: 'Guided Context' },
-      { id: 'split', name: 'Split View' },
+      { id: 'rsvp', name: 'RSVP' },
+      { id: 'guided', name: 'Guided' },
+      { id: 'split', name: 'Split' },
       { id: 'prose', name: 'Reader (self-paced)' },
     ];
     for (const m of modes) {
       items.push({
         id: `mode:${m.id}`,
         category: 'action',
-        label: `Switch Mode: ${m.name}`,
+        label: `Switch mode: ${m.name}`,
         badge: mode === m.id ? 'Active' : 'Mode',
         keywords: `mode view ${m.id} ${m.name}`,
         run: () => engine.setMode(m.id),
@@ -111,11 +119,11 @@ export function CommandPalette(props: CommandPaletteProps) {
     }
 
     const themes: ReadonlyArray<{ id: ThemeChoice; name: string }> = [
-      { id: 'system', name: 'System Auto' },
-      { id: 'light', name: 'Paper Light' },
-      { id: 'sepia', name: 'Warm Sepia' },
-      { id: 'dark', name: 'Charcoal Dark' },
-      { id: 'oled', name: 'OLED Black' },
+      { id: 'system', name: 'Follow system' },
+      { id: 'light', name: 'Light' },
+      { id: 'sepia', name: 'Sepia' },
+      { id: 'dark', name: 'Dark' },
+      { id: 'oled', name: 'OLED black' },
     ];
     for (const t of themes) {
       items.push({
@@ -132,40 +140,40 @@ export function CommandPalette(props: CommandPaletteProps) {
       {
         id: 'toggle:citations',
         category: 'action',
-        label: 'Toggle Skip Citations',
-        badge: settings.skipCitations ? 'ON (C)' : 'OFF (C)',
+        label: 'Hide citations',
+        badge: onOff(settings.skipCitations, 'toggle.citations'),
         keywords: 'citations academic brackets skip c',
         run: () => engine.toggleSkipCitations(),
       },
       {
         id: 'toggle:bionic',
         category: 'action',
-        label: 'Toggle Bionic Fixation Stems',
-        badge: settings.bionicMode ? 'ON' : 'OFF',
+        label: 'Bionic word starts',
+        badge: onOff(settings.bionicMode),
         keywords: 'bionic bold stems saccade fixation',
         run: () => updateSettings({ bionicMode: !settings.bionicMode }),
       },
       {
         id: 'toggle:spotlight',
         category: 'action',
-        label: 'Toggle Spotlight Active Paragraph',
-        badge: settings.spotlightDimming ? 'ON' : 'OFF',
+        label: 'Spotlight the active paragraph',
+        badge: onOff(settings.spotlightDimming),
         keywords: 'spotlight dimming focus paragraph',
         run: () => updateSettings({ spotlightDimming: !settings.spotlightDimming }),
       },
       {
         id: 'toggle:adaptive',
         category: 'action',
-        label: 'Toggle Adaptive Complexity Pacing',
-        badge: settings.adaptivePacing ? 'ON' : 'OFF',
+        label: 'Adaptive pacing',
+        badge: onOff(settings.adaptivePacing),
         keywords: 'adaptive complexity pacing throttle speed',
         run: () => updateSettings({ adaptivePacing: !settings.adaptivePacing }),
       },
       {
         id: 'toggle:ramp',
         category: 'action',
-        label: 'Toggle Target WPM Ramp',
-        badge: targetRampActive ? 'ON (W)' : 'OFF (W)',
+        label: 'Speed ramp to target',
+        badge: onOff(targetRampActive, 'speed.toggleRamp'),
         keywords: 'target wpm ramp speed accelerate w',
         run: () => {
           if (!targetRampActive && settings.targetWpm <= 0) {
@@ -177,8 +185,8 @@ export function CommandPalette(props: CommandPaletteProps) {
       {
         id: 'toggle:tts',
         category: 'action',
-        label: 'Toggle Read Aloud TTS Audio',
-        badge: settings.ttsEnabled ? 'ON (V)' : 'OFF (V)',
+        label: 'Read aloud',
+        badge: onOff(settings.ttsEnabled, 'toggle.tts'),
         keywords: 'tts speech audio voice read aloud v',
         run: () => engine.toggleTts(),
       },
@@ -189,8 +197,8 @@ export function CommandPalette(props: CommandPaletteProps) {
         {
           id: 'action:bookmark',
           category: 'action',
-          label: 'Bookmark Current Sentence',
-          badge: 'B',
+          label: 'Bookmark this sentence',
+          badge: keysText('bookmark.sentence', undefined, 1) || 'Bookmark',
           keywords: 'bookmark highlight save sentence b',
           run: () => {
             void engine.bookmarkCurrentSentence();

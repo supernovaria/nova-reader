@@ -1094,7 +1094,7 @@ export function ingestHtml(
   const docTitle = parsedDoc.title?.trim() || parsedDoc.querySelector('h1')?.textContent?.trim();
 
   const explicitTitle =
-    opts.title && opts.title !== 'Untitled Article' && opts.title !== 'Selected Passage'
+    opts.title && opts.title !== 'Untitled article' && opts.title !== 'Selected passage'
       ? opts.title
       : undefined;
   const title =
@@ -1102,7 +1102,7 @@ export function ingestHtml(
     extractedTitle ||
     docTitle ||
     opts.title ||
-    (opts.sourceType === 'selection' ? 'Selected Passage' : 'Untitled Article');
+    (opts.sourceType === 'selection' ? 'Selected passage' : 'Untitled article');
 
   const blocks = extractBlocksFromRoot(chosenRoot, {
     baseUrl: opts.url,

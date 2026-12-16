@@ -415,7 +415,7 @@ export function captureLiveDom(
         return {
           html: container.innerHTML,
           url,
-          title: doc.title || 'Selected Passage',
+          title: doc.title || 'Selected passage',
           isSelection: true,
           footnotes,
         };
@@ -440,7 +440,7 @@ export function captureLiveDom(
   return {
     html: clone.outerHTML,
     url,
-    title: doc.title || 'Untitled Article',
+    title: doc.title || 'Untitled article',
     isSelection: false,
     footnotes,
   };

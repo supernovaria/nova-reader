@@ -39,7 +39,7 @@
 
 .nova-section-row.is-selected {
   box-shadow: inset 0 0 0 1px var(--nova-orp);
-  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  color: var(--nova-accent-text);
 }
 
 .nova-section-row:focus-visible {
@@ -69,11 +69,11 @@
 
 .nova-stage-viewport[data-nova-blink='out'] :is(.nova-word-grid, .nova-word-pill-layer) {
   opacity: 0;
-  transition-duration: var(--nova-blink-out, 250ms);
+  transition-duration: var(--nova-blink-out, var(--nova-dur-base));
 }
 
 .nova-stage-viewport[data-nova-blink='in'] :is(.nova-word-grid, .nova-word-pill-layer) {
-  transition-duration: var(--nova-blink-in, 250ms);
+  transition-duration: var(--nova-blink-in, var(--nova-dur-base));
 }
 
 .nova-blink-hint {
@@ -83,11 +83,11 @@
   bottom: 30px;
   z-index: var(--nova-z-overlay);
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--nova-text-sm);
   color: var(--nova-text-faint);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 300ms var(--nova-ease-out);
+  transition: opacity var(--nova-dur-base) var(--nova-ease-out);
 }
 
 .nova-blink-hint.is-on {
@@ -106,7 +106,7 @@
   background: var(--nova-bg);
   color: var(--nova-text);
   font-family: var(--nova-font-active);
-  animation: nova-fade-in 300ms var(--nova-ease-out) both;
+  animation: nova-fade-in var(--nova-dur-base) var(--nova-ease-out) both;
 }
 
 @keyframes nova-fade-in {
@@ -164,12 +164,12 @@
 }
 
 .nova-rest-title {
-  font-size: 17px;
+  font-size: var(--nova-text-lg);
 }
 
 .nova-rest-sub {
   min-height: 18px;
-  font-size: 12.5px;
+  font-size: var(--nova-text-sm);
   color: var(--nova-text-faint);
 }
 
@@ -190,7 +190,7 @@
 }
 
 .nova-progress-fill.is-complete-glow {
-  animation: nova-complete-glow 600ms var(--nova-ease-in-out) 200ms 1 both;
+  animation: nova-complete-glow var(--nova-dur-slow) var(--nova-ease-in-out) var(--nova-dur-base) 1 both;
 }
 
 .nova-hud-center.is-swapped {
@@ -198,7 +198,7 @@
 }
 
 .nova-hud-center.is-swapped > :not(.nova-hud-reward-line) {
-  animation: nova-hud-hide 4s linear 300ms 1 both;
+  animation: nova-hud-hide 4s linear var(--nova-dur-base) 1 both;
 }
 
 .nova-hud-reward-line {
@@ -208,11 +208,11 @@
   align-items: center;
   justify-content: center;
   white-space: nowrap;
-  font-size: 12.5px;
-  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  font-size: var(--nova-text-sm);
+  color: var(--nova-accent-text);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
-  animation: nova-hud-line 4s linear 300ms 1 both;
+  animation: nova-hud-line 4s linear var(--nova-dur-base) 1 both;
 }
 
 @keyframes nova-hud-hide {
@@ -270,7 +270,7 @@
   height: 1px;
   background: var(--nova-orp);
   transform-origin: left center;
-  animation: nova-rule-draw 900ms var(--nova-ease-in-out) 300ms 1 both;
+  animation: nova-rule-draw 900ms var(--nova-ease-in-out) var(--nova-dur-base) 1 both;
 }
 
 @keyframes nova-rule-draw {
@@ -285,7 +285,7 @@
   line-height: 1.55;
   color: var(--nova-text-muted);
   font-variant-numeric: tabular-nums;
-  animation: nova-fade-in 500ms var(--nova-ease-out) 1000ms 1 both;
+  animation: nova-fade-in var(--nova-dur-slow) var(--nova-ease-out) 1000ms 1 both;
 }
 
 .nova-completion-text b {
@@ -297,20 +297,6 @@
   position: absolute;
   top: 12px;
   right: 0;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: none;
-  border-radius: var(--nova-radius-xs);
-  background: transparent;
-  color: var(--nova-text-faint);
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.nova-completion-close:hover {
-  color: var(--nova-text);
 }
 
 /* ===========================
