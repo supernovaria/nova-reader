@@ -115,7 +115,7 @@ export function FileDropZone(props: FileDropZoneProps) {
             class="nova-dropzone-btn"
             onClick={openFilePicker}
           >
-            Choose File
+            Choose file
           </button>
         )}
 

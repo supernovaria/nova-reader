@@ -410,7 +410,7 @@ function PopupApp() {
               disabled={busy}
               onClick={handlePasteClipboardAndRead}
             >
-              Paste Clipboard & Read
+              Paste clipboard & read
             </button>
 
             <div>
