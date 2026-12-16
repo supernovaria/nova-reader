@@ -948,3 +948,31 @@ a.nova-jump-flash {
     transition: none;
   }
 }
+
+/* ---- End of the main text (Reader): one more "line" the focus can move onto ---- */
+.nova-prose-end-marker {
+  display: flex;
+  align-items: center;
+  gap: var(--nova-space-5);
+  margin: 1.4em 0 0.6em;
+  font-size: var(--nova-text-xs);
+  line-height: 2;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--nova-text-faint);
+  cursor: pointer;
+  user-select: none;
+}
+
+.nova-prose-end-marker::before,
+.nova-prose-end-marker::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--nova-border);
+}
+
+.nova-prose-end-marker.is-focused,
+.nova-prose-end-marker:hover {
+  color: var(--nova-text-muted);
+}

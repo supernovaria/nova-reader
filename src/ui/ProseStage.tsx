@@ -1,4 +1,5 @@
 import { proseEndSlot } from './feedback/CompletionReward';
+import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { asideRuns, type AsideKind } from '../shared/asides';
 
@@ -905,6 +906,16 @@ function buildRangeFromTokens(
   }
 }
 
+/** A range over the end marker's label, for the line focus band */
+function endMarkerRange(marker: HTMLElement | null): Range | null {
+  const label = marker?.querySelector('.nova-prose-end-label');
+  const text = label?.firstChild;
+  if (!marker || !text || !marker.isConnected) return null;
+  const range = document.createRange();
+  range.selectNodeContents(label!);
+  return range;
+}
+
 /** Soft full-width band behind the visual line containing `range`. */
 function paintLineFocus(
   band: HTMLDivElement | null,
@@ -1050,6 +1061,11 @@ export function ProseStage({
 
   const [domVersion, setDomVersion] = useState(0);
   const [layoutVersion, setLayoutVersion] = useState(0);
+  // Reader: the line focus sits on the end marker after the main text (not on a token)
+  const [atEnd, setAtEnd] = useState(false);
+  const atEndRef = useRef(false);
+  atEndRef.current = atEnd;
+  const endMarkerRef = useRef<HTMLDivElement | null>(null);
   const [edgeNear, setEdgeNear] = useState<'left' | 'right' | null>(null);
   const [lineChip, setLineChip] = useState<'above' | 'below' | null>(null);
   /**
@@ -1238,7 +1254,7 @@ export function ProseStage({
     paintWordPills(wordPillLayerRef.current, articleRef.current, wordRange, domVersion * 100000 + layoutVersion);
     const lineRange =
       mode === 'prose' && settings.showSentenceHighlight
-        ? buildRangeFromTokens(anchors, clampedIdx, clampedIdx)
+        ? (atEnd && endMarkerRange(endMarkerRef.current)) || buildRangeFromTokens(anchors, clampedIdx, clampedIdx)
         : null;
     repaintOverlaysRef.current = () => {
       // Negative, ever-changing version forces a fresh white copy at the new font size
@@ -1253,13 +1269,7 @@ export function ProseStage({
       (mode === 'guided' || mode === 'split' || !playing);
 
     // Reader mode: a line focus band (reading ruler) instead of a sentence wash
-    paintLineFocus(
-      lineFocusRef.current,
-      articleRef.current,
-      mode === 'prose' && settings.showSentenceHighlight
-        ? buildRangeFromTokens(anchors, clampedIdx, clampedIdx)
-        : null,
-    );
+    paintLineFocus(lineFocusRef.current, articleRef.current, lineRange);
     if (showSentence) {
       const tok = doc.tokens[clampedIdx];
       const sentId = tok.sentenceId;
@@ -1306,7 +1316,13 @@ export function ProseStage({
     userHighlights,
     domVersion,
     layoutVersion,
+    atEnd,
   ]);
+
+  // Any move of the cursor itself takes the line focus off the end marker
+  useEffect(() => {
+    setAtEnd(false);
+  }, [currentIndex, doc?.id, mode]);
 
   // Dim asides: text in parentheses / quotes / dash asides greyed out, by nesting level.
   // Colour only (CSS highlights), so toggling never reflows; the word pill's white copy
@@ -1560,6 +1576,18 @@ export function ProseStage({
       return true;
     };
 
+    /** Minimal scroll so `r` is inside the comfortable area (as for line moves) */
+    const revealRect = (scroller: HTMLElement, r: DOMRect | null | undefined) => {
+      if (!r) return;
+      const sRect = scroller.getBoundingClientRect();
+      const margin = Math.max(r.height * 2, sRect.height * 0.12);
+      if (r.top < sRect.top + margin) {
+        smoothStepTo(scroller, scroller.scrollTop - (sRect.top + margin - r.top));
+      } else if (r.bottom > sRect.bottom - margin) {
+        smoothStepTo(scroller, scroller.scrollTop + (r.bottom - (sRect.bottom - margin)));
+      }
+    };
+
     const paragraphTarget = (scroller: HTMLElement, dir: 1 | -1): number | null => {
       const article = articleRef.current;
       if (!article) return null;
@@ -1615,6 +1643,32 @@ export function ProseStage({
         if (!scroller) return;
         handleUserScrollIntentRef.current();
         const cur = engine.currentIndex.value;
+        // Reader: one more line after the main text, the end marker
+        const marker = endMarkerRef.current;
+        if (engine.mode.value === 'prose' && marker) {
+          const bodyEnd = engine.bodyEndToken.value;
+          if (atEndRef.current) {
+            if (d === -1) {
+              setAtEnd(false);
+              revealRect(scroller, firstRectOf(cur));
+              return;
+            }
+            // On into whatever follows the main text, if it is open
+            const hidden = engine.hiddenSections.value.some((x) => bodyEnd >= x.startToken && bodyEnd < x.endToken);
+            const d0 = engine.doc.value;
+            if (d0 && bodyEnd < d0.tokens.length && !hidden) moveFocusTo(scroller, bodyEnd);
+            return;
+          }
+          if (d === 1 && cur < bodyEnd) {
+            const next = byParagraph ? adjacentParagraphToken(cur, 1) : adjacentLineToken(cur, 1);
+            if (next === null || next >= bodyEnd) {
+              setAtEnd(true);
+              revealRect(scroller, marker.getBoundingClientRect());
+              engine.reachedEnd();
+              return;
+            }
+          }
+        }
         const target = byParagraph ? adjacentParagraphToken(cur, d) : adjacentLineToken(cur, d);
         if (!moveFocusTo(scroller, target)) {
           // Focus not rendered (e.g. at a figure): fall back to plain scrolling
@@ -1812,7 +1866,16 @@ export function ProseStage({
         if (t !== null) engine.setReadingPosition(t, { user: true });
         const sc = scrollerRef.current;
         const atBottom = sc ? sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2 : false;
-        if (atBottom || (t !== null && t >= engine.bodyEndToken.value - 1)) engine.reachedEnd();
+        // The reading position reached the end marker after the main text
+        const marker = endMarkerRef.current;
+        let reached = atBottom;
+        if (marker && sc) {
+          const lineY = sc.getBoundingClientRect().top + sc.clientHeight * 0.3;
+          if (marker.getBoundingClientRect().top <= lineY) reached = true;
+        } else if (t !== null && t >= engine.bodyEndToken.value - 1) {
+          reached = true;
+        }
+        if (reached) engine.reachedEnd();
       }
       setLineChip(lineRectOnScreen());
     });
@@ -2310,6 +2373,43 @@ export function ProseStage({
   const blockSections = mapBlocksToHiddenSections(doc.blocks, hiddenSections);
   const stubbed = new Set<string>();
 
+  // End of the main text: Reader's end marker (one more "line" the focus can move onto,
+  // which marks finishing the text) and the slot for the long-tier finishing text. They
+  // sit before the first back-matter block (or its collapsed stub), or after the last block.
+  const bodyEnd = engine.bodyEndToken.value;
+  const endBeforeId =
+    bodyEnd < doc.tokens.length
+      ? (doc.blocks.find((b) => {
+          const start = 'startToken' in b ? b.startToken : 'tokenIndex' in b ? b.tokenIndex : -1;
+          return start >= bodyEnd;
+        })?.id ?? null)
+      : null;
+  const endNodes = compactStrip ? null : (
+    <div key="nova-prose-end" class="nova-prose-end">
+      {mode === 'prose' && (
+        <div
+          ref={endMarkerRef}
+          class={`nova-prose-end-marker${atEnd ? ' is-focused' : ''}`}
+          title="End of the main text"
+          onClick={() => {
+            setAtEnd(true);
+            engine.reachedEnd();
+          }}
+        >
+          <span class="nova-prose-end-label">End</span>
+        </div>
+      )}
+      {/* Finishing a long text: CompletionReward draws its rule and numbers here */}
+      <div
+        class="nova-prose-end-slot"
+        ref={(el) => {
+          if (el) proseEndSlot.value = el;
+          else if (proseEndSlot.peek()?.isConnected === false) proseEndSlot.value = null;
+        }}
+      />
+    </div>
+  );
+
   // Selection floating button coordinates clamped inside viewport
   let selectionBtnStyle: Record<string, string> | undefined;
   if (pendingSelection) {
@@ -2414,7 +2514,7 @@ export function ProseStage({
             </header>
           )}
 
-          {doc.blocks.map((block) => {
+          {doc.blocks.map((block) => [block.id === endBeforeId ? endNodes : null, ((): VNode | null => {
             // Collapsed back matter: one stub line in place of the whole section
             const hiddenIn = blockSections.get(block.id);
             if (hiddenIn) {
@@ -2566,17 +2666,8 @@ export function ProseStage({
                 data-active-block={activeAttr}
               />
             );
-          })}
-          {/* Finishing a long text: CompletionReward draws its rule and numbers here */}
-          {!compactStrip && (
-            <div
-              class="nova-prose-end-slot"
-              ref={(el) => {
-                if (el) proseEndSlot.value = el;
-                else if (proseEndSlot.peek()?.isConnected === false) proseEndSlot.value = null;
-              }}
-            />
-          )}
+          })()])}
+          {endBeforeId === null ? endNodes : null}
         </article>
       </div>
 
