@@ -8,7 +8,15 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ACTIONS, type ActionId } from '../../shared/actions';
 import type { Keymap } from '../../shared/keymap';
-import { SETTING_DESCRIPTORS, SETTING_GROUPS, searchSettings, type SettingDescriptor } from '../../shared/setting-descriptors';
+import { platform } from '../../platform';
+import {
+  SETTING_DESCRIPTORS,
+  SETTING_GROUPS,
+  searchSettings,
+  settingShownOn,
+  type PlatformKind,
+  type SettingDescriptor,
+} from '../../shared/setting-descriptors';
 import type { NovaSettings } from '../../shared/settings';
 import { StatsView } from '../feedback/StatsView';
 import { Switch } from './controls';
@@ -17,7 +25,10 @@ import { SettingRow, type SettingsPatcher } from './SettingControl';
 
 export const KEYBOARD_GROUP = 'keyboard';
 
-const VISIBLE = SETTING_DESCRIPTORS.filter((d) => d.control.type !== 'hidden');
+/** The settings this build shows (extension-only ones are left out on the web) */
+export function visibleSettings(kind: PlatformKind): SettingDescriptor[] {
+  return SETTING_DESCRIPTORS.filter((d) => settingShownOn(d, kind));
+}
 
 export interface ViewGroup {
   id: string;
@@ -26,12 +37,13 @@ export interface ViewGroup {
 }
 
 /** Groups in display order with the settings that match the query */
-export function groupSettings(query: string): ViewGroup[] {
-  const matches = new Set(searchSettings(query).map((d) => d.key));
+export function groupSettings(query: string, kind: PlatformKind = 'extension'): ViewGroup[] {
+  const matches = new Set(searchSettings(query, kind).map((d) => d.key));
+  const visible = visibleSettings(kind);
   return SETTING_GROUPS.map((g) => ({
     id: g.id,
     label: g.label,
-    items: VISIBLE.filter((d) => d.group === g.id && matches.has(d.key)),
+    items: visible.filter((d) => d.group === g.id && matches.has(d.key)),
   }));
 }
 
@@ -60,7 +72,9 @@ export function SettingsView(props: SettingsViewProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const q = query.trim();
-  const groups = useMemo(() => groupSettings(q), [q]);
+  const kind = platform().kind;
+  const visible = useMemo(() => visibleSettings(kind), [kind]);
+  const groups = useMemo(() => groupSettings(q, kind), [q, kind]);
   const keyMatches = q ? ACTIONS.filter((a) => actionMatches(a, props.keymap, q)).length : ACTIONS.length;
   const keyboardMatches = keyMatches > 0;
   const shownSettings = groups.reduce((n, g) => n + g.items.length, 0);
@@ -124,7 +138,7 @@ export function SettingsView(props: SettingsViewProps) {
           <span class="nova-allset-count" role="status">
             {q
               ? `${shownSettings} ${shownSettings === 1 ? 'setting' : 'settings'}${keyMatches ? ` · ${keyMatches} ${keyMatches === 1 ? 'shortcut' : 'shortcuts'}` : ''}`
-              : `${VISIBLE.length} settings`}
+              : `${visible.length} settings`}
           </span>
         </div>
         {props.variant === 'sheet' && (
@@ -170,7 +184,7 @@ export function SettingsView(props: SettingsViewProps) {
             let lastInfo: string | undefined;
             return (
               <section key={g.id} class={`nova-set-group${isClosed ? ' is-closed' : ''}`} data-group={g.id}>
-                {groupHead(g.id, g.label, q ? `${g.items.length} of ${VISIBLE.filter((d) => d.group === g.id).length}` : String(g.items.length))}
+                {groupHead(g.id, g.label, q ? `${g.items.length} of ${visible.filter((d) => d.group === g.id).length}` : String(g.items.length))}
                 {!isClosed && (
                   <div>
                     {g.items.map((d) => {

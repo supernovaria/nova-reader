@@ -3,12 +3,14 @@ import { useState } from 'preact/hooks';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ActionId } from '../src/shared/actions';
 import type { Keymap } from '../src/shared/keymap';
-import { DEFAULT_SETTINGS, SETTING_DESCRIPTORS } from '../src/shared/setting-descriptors';
+import { setPlatform } from '../src/platform';
+import { createWebPlatform } from '../src/platform/web';
+import { DEFAULT_SETTINGS, SETTING_DESCRIPTORS, searchSettings, settingShownOn } from '../src/shared/setting-descriptors';
 import type { NovaSettings } from '../src/shared/settings';
 import type { NovaDocument, Token } from '../src/shared/types';
 import { settingsSheetOpen } from '../src/ui/overlay-state';
 import { KeyHelpTable } from '../src/ui/settings/KeyHelp';
-import { SettingsView } from '../src/ui/settings/SettingsView';
+import { groupSettings, SettingsView } from '../src/ui/settings/SettingsView';
 import { SimplePanel } from '../src/ui/settings/SimplePanel';
 import { guardKeyDown } from '../src/ui/settings/settings-ui-state';
 import {
@@ -98,6 +100,31 @@ describe('All settings view', () => {
     expect(container.querySelectorAll('[data-setting]').length).toBe(visible.length);
     // Hidden ones never show
     expect(container.querySelector('[data-setting="lastPacedMode"]')).toBeNull();
+  });
+
+  it('the web build leaves out extension-only settings, in the list and in search', async () => {
+    setPlatform(createWebPlatform());
+    try {
+      render(<Harness />, container);
+      await flush();
+      for (const key of ['preferredSurface', 'windowWidth', 'windowHeight']) {
+        expect(container.querySelector(`[data-setting="${key}"]`), key).toBeNull();
+      }
+      expect(container.querySelector('[data-setting="defaultMode"]')).not.toBeNull();
+      const shown = SETTING_DESCRIPTORS.filter((d) => settingShownOn(d, 'web'));
+      expect(container.querySelectorAll('[data-setting]').length).toBe(shown.length);
+      expect(searchSettings('window', 'web').map((d) => d.key)).not.toContain('windowWidth');
+      expect(searchSettings('window', 'extension').map((d) => d.key)).toContain('windowWidth');
+      expect(groupSettings('', 'web').flatMap((g) => g.items.map((d) => d.key))).not.toContain('preferredSurface');
+    } finally {
+      setPlatform(null);
+    }
+  });
+
+  it('extension-only settings are marked, and none of them is in the simple panel', () => {
+    const extOnly = SETTING_DESCRIPTORS.filter((d) => d.platforms && !d.platforms.includes('web')).map((d) => d.key);
+    expect(extOnly).toEqual(expect.arrayContaining(['preferredSurface', 'windowWidth', 'windowHeight']));
+    expect(SETTING_DESCRIPTORS.filter((d) => d.simple && d.platforms && !d.platforms.includes('web'))).toEqual([]);
   });
 
   it('search filters rows, highlights the match and hides groups with nothing left', async () => {

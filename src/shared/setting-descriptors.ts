@@ -5,6 +5,9 @@
  */
 import type { NovaSettings } from './settings';
 
+/** The build a settings view runs in (matches Platform['kind'] in src/platform) */
+export type PlatformKind = 'extension' | 'web';
+
 export type SettingGroupId =
   | 'speed'
   | 'pacing'
@@ -59,6 +62,12 @@ export interface SettingDescriptor<K extends keyof NovaSettings = keyof NovaSett
   keywords?: readonly string[];
   /** Part of the simple panel */
   simple?: boolean;
+  /**
+   * Only these builds show the setting (absent: all). Filtered out (hidden, not
+   * disabled) by the settings views, their search and the simple panel; the value is
+   * still validated and kept everywhere, so a synced value survives.
+   */
+  platforms?: readonly PlatformKind[];
   enabledWhen?: (s: NovaSettings) => boolean;
   /** Value for stored settings that have no valid value under `key` (old key / old value) */
   legacy?: (raw: Record<string, unknown>) => unknown;
@@ -643,10 +652,11 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
       ],
     },
     default: 'overlay',
+    platforms: ['extension'],
     legacy: (raw) => (typeof raw.openInWindow === 'boolean' ? (raw.openInWindow === false ? 'tab' : 'window') : undefined),
   },
-  num('windowWidth', 'Window width', 'window', 880, 400, 2400, 10, { unit: 'px', number: true }),
-  num('windowHeight', 'Window height', 'window', 620, 260, 1600, 10, { unit: 'px', number: true }),
+  num('windowWidth', 'Window width', 'window', 880, 400, 2400, 10, { unit: 'px', number: true, platforms: ['extension'] }),
+  num('windowHeight', 'Window height', 'window', 620, 260, 1600, 10, { unit: 'px', number: true, platforms: ['extension'] }),
 ] as SettingDescriptor[];
 
 const DESCRIPTOR_BY_KEY = new Map<string, SettingDescriptor>(SETTING_DESCRIPTORS.map((d) => [d.key, d]));
@@ -737,10 +747,15 @@ export function validateSettings(
   return next as unknown as NovaSettings;
 }
 
-/** Settings whose label, description, keywords or group match every word of the query */
-export function searchSettings(query: string): SettingDescriptor[] {
+/** Shown in this build's settings views (not hidden, and meant for this platform) */
+export function settingShownOn(d: SettingDescriptor, kind: PlatformKind): boolean {
+  return d.control.type !== 'hidden' && (!d.platforms || d.platforms.includes(kind));
+}
+
+/** Settings shown on `kind` whose label, description, keywords or group match every word of the query */
+export function searchSettings(query: string, kind: PlatformKind = 'extension'): SettingDescriptor[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const visible = SETTING_DESCRIPTORS.filter((d) => d.control.type !== 'hidden');
+  const visible = SETTING_DESCRIPTORS.filter((d) => settingShownOn(d, kind));
   if (words.length === 0) return visible;
   return visible.filter((d) => {
     const group = SETTING_GROUPS.find((g) => g.id === d.group)?.label ?? '';
