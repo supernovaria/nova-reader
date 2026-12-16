@@ -29,7 +29,7 @@
   box-sizing: border-box;
   background: var(--nova-bg);
   color: var(--nova-text);
-  font-family: var(--nova-font-active);
+  font-family: var(--nova-font-rsvp);
   user-select: none;
   overflow: hidden;
 }

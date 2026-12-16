@@ -1,75 +1,34 @@
+import fontList from './font-list.json';
+
+/**
+ * The bundled font files (all SIL Open Font License 1.1, latin subset). font-list.json is
+ * the one list: the build copies exactly these files, fonts.css declares exactly these
+ * faces for the extension pages, and the in-page overlay injects them from here.
+ */
+export interface FontFace {
+  family: string;
+  /** @fontsource package name (also the file name prefix) */
+  package: string;
+  weight: number;
+  style: 'normal' | 'italic';
+}
+
+export const FONT_FACES = fontList as readonly FontFace[];
+
+export function fontFileName(face: FontFace): string {
+  return `${face.package}-latin-${face.weight}-${face.style}.woff2`;
+}
+
 export function buildFontFacesCss(baseUrl: string): string {
   const base = baseUrl.replace(/\/+$/, '');
-  return `
-@font-face {
-  font-family: 'Atkinson Hyperlegible';
-  font-style: normal;
-  font-weight: 400;
+  return FONT_FACES.map(
+    (face) => `@font-face {
+  font-family: '${face.family}';
+  font-style: ${face.style};
+  font-weight: ${face.weight};
   font-display: block;
-  src: url('${base}/atkinson-hyperlegible-latin-400-normal.woff2') format('woff2');
+  src: url('${base}/${fontFileName(face)}') format('woff2');
 }
-@font-face {
-  font-family: 'Atkinson Hyperlegible';
-  font-style: italic;
-  font-weight: 400;
-  font-display: block;
-  src: url('${base}/atkinson-hyperlegible-latin-400-italic.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Atkinson Hyperlegible';
-  font-style: normal;
-  font-weight: 700;
-  font-display: block;
-  src: url('${base}/atkinson-hyperlegible-latin-700-normal.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Atkinson Hyperlegible';
-  font-style: italic;
-  font-weight: 700;
-  font-display: block;
-  src: url('${base}/atkinson-hyperlegible-latin-700-italic.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Literata';
-  font-style: normal;
-  font-weight: 400;
-  font-display: block;
-  src: url('${base}/literata-latin-400-normal.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Literata';
-  font-style: italic;
-  font-weight: 400;
-  font-display: block;
-  src: url('${base}/literata-latin-400-italic.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Literata';
-  font-style: normal;
-  font-weight: 600;
-  font-display: block;
-  src: url('${base}/literata-latin-600-normal.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'Literata';
-  font-style: normal;
-  font-weight: 700;
-  font-display: block;
-  src: url('${base}/literata-latin-700-normal.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'JetBrains Mono';
-  font-style: normal;
-  font-weight: 400;
-  font-display: block;
-  src: url('${base}/jetbrains-mono-latin-400-normal.woff2') format('woff2');
-}
-@font-face {
-  font-family: 'JetBrains Mono';
-  font-style: normal;
-  font-weight: 600;
-  font-display: block;
-  src: url('${base}/jetbrains-mono-latin-600-normal.woff2') format('woff2');
-}
-`.trimStart();
+`,
+  ).join('\n');
 }

@@ -22,7 +22,9 @@
   --nova-hl-saved-bg: rgba(245, 196, 67, 0.34);
 
   /* Dynamic Typography */
-  --nova-font-active: 'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif;
+  --nova-font-active: 'Atkinson Hyperlegible Next', system-ui, -apple-system, sans-serif;
+  /* RSVP word font; follows the reading font unless one is chosen for RSVP */
+  --nova-font-rsvp: var(--nova-font-active);
   --nova-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   --nova-rsvp-size: 48px;
   --nova-prose-size: 19px;

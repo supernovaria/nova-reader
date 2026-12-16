@@ -392,6 +392,8 @@ export function ReaderApp(props: ReaderAppProps) {
 
   const shellStyle: JSX.CSSProperties & Record<string, string | number> = {
     '--nova-font-active': fontStack(settings.fontFamily),
+    '--nova-font-rsvp':
+      settings.rsvpFontFamily === 'same' ? 'var(--nova-font-active)' : fontStack(settings.rsvpFontFamily),
     '--nova-rsvp-size': `${settings.rsvpFontSize}px`,
     '--nova-prose-size': `${settings.proseFontSize}px`,
     '--nova-prose-measure': `${settings.proseMeasureCh}ch`,

@@ -1,5 +1,5 @@
 import esbuild from 'esbuild';
-import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,48 +8,11 @@ const rootDir = resolve(__dirname, '..');
 const distDir = resolve(rootDir, 'dist');
 const fontsDistDir = resolve(distDir, 'fonts');
 
-const FONT_FILES = [
-  [
-    'node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2',
-    'atkinson-hyperlegible-latin-400-normal.woff2',
-  ],
-  [
-    'node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-italic.woff2',
-    'atkinson-hyperlegible-latin-400-italic.woff2',
-  ],
-  [
-    'node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2',
-    'atkinson-hyperlegible-latin-700-normal.woff2',
-  ],
-  [
-    'node_modules/@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-italic.woff2',
-    'atkinson-hyperlegible-latin-700-italic.woff2',
-  ],
-  [
-    'node_modules/@fontsource/literata/files/literata-latin-400-normal.woff2',
-    'literata-latin-400-normal.woff2',
-  ],
-  [
-    'node_modules/@fontsource/literata/files/literata-latin-400-italic.woff2',
-    'literata-latin-400-italic.woff2',
-  ],
-  [
-    'node_modules/@fontsource/literata/files/literata-latin-600-normal.woff2',
-    'literata-latin-600-normal.woff2',
-  ],
-  [
-    'node_modules/@fontsource/literata/files/literata-latin-700-normal.woff2',
-    'literata-latin-700-normal.woff2',
-  ],
-  [
-    'node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2',
-    'jetbrains-mono-latin-400-normal.woff2',
-  ],
-  [
-    'node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff2',
-    'jetbrains-mono-latin-600-normal.woff2',
-  ],
-];
+// One list of bundled font faces, shared with src/shared/font-faces.ts and fonts.css
+const FONT_FILES = JSON.parse(readFileSync(resolve(rootDir, 'src/shared/font-list.json'), 'utf8')).map((face) => {
+  const name = `${face.package}-latin-${face.weight}-${face.style}.woff2`;
+  return [`node_modules/@fontsource/${face.package}/files/${name}`, name];
+});
 
 const STATIC_ASSETS = [
   ['src/ui/styles/fonts.css', 'fonts.css'],
@@ -65,8 +28,7 @@ async function build() {
   for (const [srcRel, destName] of FONT_FILES) {
     const srcPath = resolve(rootDir, srcRel);
     if (!existsSync(srcPath)) {
-      console.warn(`[build] Warning: font file missing: ${srcRel}`);
-      continue;
+      throw new Error(`[build] Font file missing: ${srcRel}`);
     }
     cpSync(srcPath, resolve(fontsDistDir, destName));
   }
