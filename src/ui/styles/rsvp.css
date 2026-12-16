@@ -122,30 +122,44 @@
   opacity: 0.3;
 }
 
+/* Small repeated cues beside the word: heading marker, open brackets and quotes (left), echoed
+   closing brackets (right). Same font as the word; the vertical lift (`top`, inline) comes from
+   font metrics so brackets centre on the x-height and quote marks sit at quote height.
+   Size must match CUE_SCALE in src/ui/rsvp/cues.ts. */
 .nova-rsvp-cue {
+  position: relative;
   flex-shrink: 0;
   font-size: 0.48em;
+  font-weight: 400;
+  font-style: normal;
   line-height: 1;
   color: var(--nova-text);
+  opacity: var(--nova-rsvp-cue-opacity, 0.22);
   pointer-events: none;
 }
 
 .nova-rsvp-heading-badge {
-  opacity: 0.35;
-  font-family: var(--nova-font-mono);
-  margin-right: 0.35em;
+  margin-right: 0.8em;
 }
 
 .nova-rsvp-paren-cue {
-  opacity: 0.28;
-  font-family: var(--nova-font-mono);
-  margin-right: 0.28em;
+  margin-right: 0.7em;
+}
+
+.nova-rsvp-quote-cue {
+  margin-right: 0.35em;
+}
+
+.nova-rsvp-cue--after {
+  display: inline-block;
+  margin-right: 0;
+  margin-left: 0.7em;
 }
 
 .nova-rsvp-cont-cue {
   font-size: 0.85em;
-  opacity: 0.3;
   margin-right: 0;
+  top: 0;
 }
 
 /* ============================================================================

@@ -1,20 +1,29 @@
-import { useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
+import { getTokenDelayMs } from '../engine/timing';
 import { splitMathToken } from '../shared/math-render';
 import { TokenFlag, type StageProps, type Token } from '../shared/types';
+import { CUE_SCALE, cueLift, measureContext, shiftPivot, type CueKind } from './rsvp/cues';
+import { pieceOrp, pieceShares, planLongWord, type LongWordPlan } from './rsvp/long-word';
 
 export interface RsvpStageProps extends StageProps {
   compact?: boolean;
 }
 
 /** @param dim Fade words inside parentheses; off for the pivot letter, which stays full colour */
-function getTokenTextStyle(token: Token | null, dim = true): JSX.CSSProperties {
+function getTokenTextStyle(
+  token: Token | null,
+  dim = true,
+  headingWeight: number | null = null,
+): JSX.CSSProperties {
   if (!token) return {};
 
   const style: JSX.CSSProperties = {};
   const { flags, linkUrl, parenDepth } = token;
 
-  if (flags & TokenFlag.Bold) {
+  if (headingWeight) {
+    style.fontWeight = headingWeight;
+  } else if (flags & TokenFlag.Bold) {
     style.fontWeight = 700;
   }
   if (flags & TokenFlag.Italic) {
@@ -46,48 +55,214 @@ function getTokenTextStyle(token: Token | null, dim = true): JSX.CSSProperties {
   return style;
 }
 
+/** Layout facts the long-word planner needs, read from the DOM after each resize. */
+interface StageGeometry {
+  width: number;
+  fontPx: number;
+  family: string;
+}
+
+
+interface CueSpec {
+  key: string;
+  text: string;
+  kind: CueKind;
+  cls: string;
+}
+
+function cueSpan(c: CueSpec, family: string, after = false) {
+  const lift = cueLift(c.text, c.kind, family);
+  return (
+    <span
+      key={c.key}
+      class={`nova-rsvp-cue ${c.cls}${after ? ' nova-rsvp-cue--after' : ''}`}
+      style={{ top: `${(-lift).toFixed(3)}em` }}
+      aria-hidden="true"
+    >
+      {c.text}
+    </span>
+  );
+}
+
 export function RsvpStage({ engine, compact }: RsvpStageProps) {
   const lastRewindAtRef = useRef(0);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [geometry, setGeometry] = useState<StageGeometry | null>(null);
+  const [fontsTick, setFontsTick] = useState(0);
 
   const doc = engine.doc.value;
   const chunk = engine.activeChunk.value;
   const block = engine.activeBlock.value;
   const currentIndex = engine.currentIndex.value;
+  const settings = engine.settings.value;
+  const playing = engine.playing.value;
 
   const primaryToken =
     doc && doc.tokens.length > 0
       ? doc.tokens[Math.max(0, Math.min(doc.tokens.length - 1, currentIndex))]
       : null;
 
+  // Read the stage's width, word size and resolved font once laid out, and on resize
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const read = () => {
+      const cs = getComputedStyle(grid);
+      const fontPx = parseFloat(cs.fontSize) || 0;
+      const width = grid.clientWidth;
+      const family = cs.fontFamily || 'sans-serif';
+      setGeometry((g) =>
+        g && g.width === width && g.fontPx === fontPx && g.family === family ? g : { width, fontPx, family },
+      );
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(grid);
+    return () => ro.disconnect();
+  }, [compact, settings.rsvpFontSize, settings.rsvpFontFamily, settings.fontFamily]);
+
+  // Re-measure cue lifts and word widths once web fonts finish loading
+  useEffect(() => {
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (!fonts || typeof fonts.addEventListener !== 'function') return;
+    const bump = () => setFontsTick((n) => n + 1);
+    fonts.addEventListener('loadingdone', bump);
+    void fonts.ready?.then(bump);
+    return () => fonts.removeEventListener('loadingdone', bump);
+  }, []);
+
+  const isHeading = block?.type === 'heading' || Boolean(primaryToken && primaryToken.flags & TokenFlag.HeadingWord);
+  const headingWeight = isHeading ? (settings.rsvpHeadingWeight === 'semibold' ? 600 : 700) : null;
+
   const text = chunk?.text ?? '';
-  const orpOffset = chunk ? Math.max(0, Math.min(text.length, chunk.orpOffset)) : 0;
-  const orpEnd = chunk ? Math.max(orpOffset, Math.min(text.length, orpOffset + chunk.orpLength)) : 0;
+  const isSingle = Boolean(chunk && chunk.endToken - chunk.startToken === 1);
 
   // A single formula: show it whole and centred (rendered MathML), not split at an ORP
   const mathParts =
-    primaryToken &&
-    primaryToken.flags & TokenFlag.Math &&
-    chunk &&
-    chunk.endToken - chunk.startToken === 1
+    primaryToken && primaryToken.flags & TokenFlag.Math && chunk && isSingle
       ? splitMathToken(primaryToken.raw, doc?.math)
       : null;
 
-  const beforeText = text.slice(0, orpOffset);
-  const orpText = text.slice(orpOffset, orpEnd);
-  const afterText = text.slice(orpEnd);
+  const family = geometry?.family ?? 'sans-serif';
 
-  const headingBadge = block?.type === 'heading' ? '#'.repeat(block.level) : null;
-  const parenCues =
-    primaryToken && primaryToken.parenContext.length > 0
-      ? primaryToken.parenContext.join(' ')
-      : null;
-  const continuationCue = primaryToken?.continuation ?? null;
-  const wordStyle = getTokenTextStyle(primaryToken);
-  const orpStyle = getTokenTextStyle(primaryToken, false);
+  // Cues left of the word: heading marker, then every open delimiter in nesting order
+  const leftCues: CueSpec[] = [];
+  if (block?.type === 'heading') {
+    leftCues.push({ key: 'heading', text: '#'.repeat(block.level), kind: 'mid', cls: 'nova-rsvp-heading-badge' });
+  }
+  const openers = primaryToken ? primaryToken.cueContext ?? primaryToken.parenContext : [];
+  openers.forEach((ch, i) => {
+    const isQuote = ch === '“' || ch === '‘';
+    leftCues.push({
+      key: `open-${i}`,
+      text: ch,
+      kind: isQuote ? 'quote' : 'mid',
+      cls: isQuote ? 'nova-rsvp-quote-cue' : 'nova-rsvp-paren-cue',
+    });
+  });
+  const closers: CueSpec[] = (primaryToken?.cueClose ?? []).map((ch, i) => ({
+    key: `close-${i}`,
+    text: ch,
+    kind: 'mid' as const,
+    cls: 'nova-rsvp-paren-cue',
+  }));
+
+  // Long words: shrink a little, or split into pieces shown one after another
+  const wordWeight = headingWeight ?? (primaryToken && primaryToken.flags & TokenFlag.Bold ? 700 : 400);
+  const wordItalic = Boolean(primaryToken && primaryToken.flags & TokenFlag.Italic);
+  const plan: LongWordPlan | null = useMemo(() => {
+    if (!geometry || !chunk || mathParts || !text || geometry.width <= 0 || geometry.fontPx <= 0) return null;
+    const c = measureContext();
+    if (!c || typeof c.measureText !== 'function') return null;
+    const font = `${wordItalic ? 'italic ' : ''}${wordWeight} ${geometry.fontPx}px ${geometry.family}`;
+    const cueFont = `${400} ${geometry.fontPx * CUE_SCALE}px ${geometry.family}`;
+    const width = (s: string, f: string) => {
+      c.font = f;
+      return c.measureText(s).width;
+    };
+    // Cues and their gaps take room on their side of the pivot
+    const leftCueWidth = leftCues.reduce(
+      (sum, cue) => sum + width(cue.text, cueFont) + geometry.fontPx * CUE_SCALE * 0.7,
+      0,
+    );
+    const rightCueWidth = closers.reduce(
+      (sum, cue) => sum + width(cue.text, cueFont) + geometry.fontPx * CUE_SCALE * 0.7,
+      0,
+    );
+    const measure = (t: string) => {
+      const p = shiftPivot(t, ...orpPair(t), settings.rsvpPivotOffset);
+      const orpW = width(t.slice(p.orpOffset, p.orpOffset + p.orpLength), font);
+      return {
+        before: width(t.slice(0, p.orpOffset), font) + leftCueWidth + orpW / 2,
+        after: width(t.slice(p.orpOffset + p.orpLength), font) + rightCueWidth + orpW / 2,
+      };
+    };
+    const half = geometry.width / 2;
+    return planLongWord(text, half, measure, settings.rsvpLongWordMinScale, settings.rsvpSplitLongWords && isSingle);
+    // leftCues/closers derive from primaryToken and block, both in the deps through currentIndex
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    geometry,
+    fontsTick,
+    text,
+    currentIndex,
+    isSingle,
+    Boolean(mathParts),
+    wordWeight,
+    wordItalic,
+    settings.rsvpPivotOffset,
+    settings.rsvpLongWordMinScale,
+    settings.rsvpSplitLongWords,
+    leftCues.length,
+    closers.length,
+  ]);
+
+  const pieces = plan && plan.pieces.length > 1 ? plan.pieces : null;
+  const scale = plan?.scale ?? 1;
+  const planKey = `${currentIndex}|${text}|${pieces ? pieces.join('|') : ''}`;
+  const [pieceState, setPieceState] = useState<{ key: string; index: number }>({ key: '', index: 0 });
+  const pieceIndex = pieces && pieceState.key === planKey ? Math.min(pieceState.index, pieces.length - 1) : 0;
+
+  // Advance through the pieces within the word's own time while playing
+  useEffect(() => {
+    if (!pieces || !playing || !doc) return;
+    const shares = pieceShares(pieces);
+    const total = getTokenDelayMs(doc, currentIndex, settings, engine.effectiveWpm.value);
+    if (!(total > 0)) return;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let at = 0;
+    for (let k = pieceIndex; k < pieces.length - 1; k++) {
+      at += shares[k] * total;
+      const next = k + 1;
+      timers.push(setTimeout(() => setPieceState({ key: planKey, index: next }), at));
+    }
+    return () => timers.forEach(clearTimeout);
+    // pieceIndex is deliberately read only when scheduling starts (resume continues from it)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planKey, playing]);
+
+  const shown = pieces ? pieces[pieceIndex] : text;
+  const baseOrp = pieces
+    ? orpPair(shown)
+    : ([chunk ? chunk.orpOffset : 0, chunk ? chunk.orpLength : 0] as [number, number]);
+  const pivot = shiftPivot(shown, baseOrp[0], baseOrp[1], settings.rsvpPivotOffset);
+  const orpOffset = Math.max(0, Math.min(shown.length, pivot.orpOffset));
+  const orpEnd = Math.max(orpOffset, Math.min(shown.length, orpOffset + pivot.orpLength));
+
+  const beforeText = shown.slice(0, orpOffset);
+  const orpText = shown.slice(orpOffset, orpEnd);
+  const afterText = shown.slice(orpEnd);
+
+  // Later pieces of a split word, and the later parts of hyphenated compounds, get a faint hyphen
+  const continuationCue = pieces && pieceIndex > 0 ? '-' : primaryToken?.continuation ?? null;
+  const wordStyle = getTokenTextStyle(primaryToken, true, headingWeight);
+  const orpStyle = getTokenTextStyle(primaryToken, false, headingWeight);
+  const scaleStyle: JSX.CSSProperties | undefined = scale !== 1 ? { fontSize: `${scale}em` } : undefined;
 
   // Paused: a few faint words either side of the current word, from the same block
-  const paused = !engine.playing.value;
-  const skipCitations = engine.settings.value.skipCitations;
+  const paused = !playing;
+  const skipCitations = settings.skipCitations;
   const CONTEXT_WORDS = 4;
   let contextBefore = '';
   let contextAfter = '';
@@ -122,6 +297,10 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
     }
   };
 
+  const stageStyle = {
+    '--nova-rsvp-cue-opacity': String(settings.rsvpCueOpacity),
+  } as JSX.CSSProperties;
+
   return (
     <div
       class={[
@@ -131,12 +310,13 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
       ]
         .filter(Boolean)
         .join(' ')}
+      style={stageStyle}
       onWheel={handleWheel}
     >
       <div class="nova-rsvp-focal-frame">
         <div class="nova-focus-line-top" aria-hidden="true" />
-        <div class="nova-word-grid" aria-live="off">
-          <div class="nova-word-before-cell">
+        <div class="nova-word-grid" aria-live="off" ref={gridRef}>
+          <div class="nova-word-before-cell" style={scaleStyle}>
             {/* Keyed, and null when absent: an unkeyed '' child let Preact reuse the previous
                 word's node as the context span, which then faded out showing the old word. */}
             {contextBefore ? (
@@ -144,16 +324,7 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
                 {contextBefore}
               </span>
             ) : null}
-            {headingBadge ? (
-              <span key="heading" class="nova-rsvp-cue nova-rsvp-heading-badge" aria-hidden="true">
-                {headingBadge}
-              </span>
-            ) : null}
-            {parenCues ? (
-              <span key="paren" class="nova-rsvp-cue nova-rsvp-paren-cue" aria-hidden="true">
-                {parenCues}
-              </span>
-            ) : null}
+            {leftCues.map((c) => cueSpan(c, family))}
             {continuationCue ? (
               <span key="cont" class="nova-rsvp-cue nova-rsvp-cont-cue" aria-hidden="true">
                 {continuationCue}
@@ -170,14 +341,15 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
               dangerouslySetInnerHTML={{ __html: mathParts.mathMl }}
             />
           ) : (
-            <span class="nova-word-orp" style={orpStyle}>
+            <span class="nova-word-orp" style={{ ...orpStyle, ...scaleStyle }}>
               {orpText}
             </span>
           )}
-          <span class="nova-word-after">
+          <span class="nova-word-after" style={scaleStyle}>
             <span key="word" style={wordStyle}>
               {mathParts ? mathParts.suffix : afterText}
             </span>
+            {closers.map((c) => cueSpan(c, family, true))}
             {contextAfter ? (
               <span key="context" class="nova-rsvp-context nova-rsvp-context--after" aria-hidden="true">
                 {contextAfter}
@@ -189,4 +361,10 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
       </div>
     </div>
   );
+}
+
+/** ORP of arbitrary text (pieces of a split word), as [offset, length]. */
+function orpPair(t: string): [number, number] {
+  const o = pieceOrp(t);
+  return [o.orpOffset, o.orpLength];
 }
