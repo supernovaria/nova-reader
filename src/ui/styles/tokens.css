@@ -90,3 +90,66 @@
   --nova-hl-sentence-bg: rgba(255, 107, 107, 0.09);
   --nova-hl-saved-bg: rgba(234, 179, 8, 0.28);
 }
+
+/* ============================================================================
+   v3 design tokens. Theme-independent scales, snapped to the commonest literals
+   already in use. New components use these; existing rules move over in the
+   final token sweep.
+   ============================================================================ */
+:root,
+:host {
+  --nova-radius-xs: 4px;
+  --nova-radius-sm: 6px;
+  --nova-radius-md: 8px;
+  --nova-radius-lg: 10px;
+  --nova-radius-pill: 999px;
+
+  --nova-text-2xs: 11px;
+  --nova-text-xs: 12px;
+  --nova-text-sm: 13px;
+  --nova-text-md: 14px;
+  --nova-text-lg: 16px;
+  --nova-text-xl: 20px;
+
+  --nova-weight-regular: 400;
+  --nova-weight-medium: 500;
+  --nova-weight-semibold: 600;
+  --nova-weight-bold: 700;
+
+  --nova-space-1: 2px;
+  --nova-space-2: 4px;
+  --nova-space-3: 6px;
+  --nova-space-4: 8px;
+  --nova-space-5: 12px;
+  --nova-space-6: 16px;
+  --nova-space-7: 24px;
+  --nova-space-8: 32px;
+
+  --nova-dur-fast: 120ms;
+  --nova-dur-base: 200ms;
+  --nova-dur-slow: 420ms;
+  --nova-dur-flash: 1600ms;
+  --nova-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --nova-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --nova-shadow-1: 0 1px 3px color-mix(in srgb, var(--nova-bg-backdrop) 30%, transparent);
+  --nova-shadow-2: 0 12px 32px color-mix(in srgb, var(--nova-bg-backdrop) 52%, transparent);
+  --nova-shadow-3: 0 22px 60px color-mix(in srgb, var(--nova-bg-backdrop) 75%, transparent);
+
+  --nova-z-overlay: 2;
+  --nova-z-chrome: 20;
+  --nova-z-rail: 25;
+  --nova-z-popover: 40;
+  --nova-z-card: 50;
+  --nova-z-sheet: 60;
+  --nova-z-palette: 70;
+  --nova-z-menu: 80;
+  --nova-z-toast: 90;
+
+  /* Set from settings on the reader shell (letterSpacingEm, wordSpacingEm, lineFocusBarWidth) */
+  --nova-letter-spacing: 0em;
+  --nova-word-spacing: 0em;
+  --nova-line-bar-w: 4px;
+  /* How far UI recedes while reading */
+  --nova-calm-opacity: 0.08;
+}

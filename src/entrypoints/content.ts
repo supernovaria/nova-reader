@@ -10,6 +10,11 @@ import type { RuntimeMessage } from '../shared/types';
 import { initSettingsStore } from '../storage/settings-store';
 import { storageClient } from '../storage/storage-client';
 import { ReaderApp } from '../ui/ReaderApp';
+import cardsCss from '../ui/styles/cards.css';
+import feedbackCss from '../ui/styles/feedback.css';
+import rsvpCss from '../ui/styles/rsvp.css';
+import searchCss from '../ui/styles/search.css';
+import settingsCss from '../ui/styles/settings.css';
 import shellCss from '../ui/styles/shell.css';
 import stagesCss from '../ui/styles/stages.css';
 import tokensCss from '../ui/styles/tokens.css';
@@ -73,7 +78,8 @@ async function openOverlay(docId: string, startToken?: number): Promise<{ ok: bo
   const shadowRoot = host.attachShadow({ mode: 'open' });
 
   const styleEl = document.createElement('style');
-  styleEl.textContent = `${tokensCss}\n${stagesCss}\n${shellCss}`;
+  // Same files, same order as the reader page (reader.tsx); tests/styles.test.ts checks it
+  styleEl.textContent = [tokensCss, stagesCss, rsvpCss, shellCss, cardsCss, searchCss, settingsCss, feedbackCss].join('\n');
   shadowRoot.appendChild(styleEl);
 
   const mountEl = document.createElement('div');

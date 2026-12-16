@@ -2,6 +2,10 @@ import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import '../ui/styles/tokens.css';
 import '../ui/styles/shell.css';
+import '../ui/styles/cards.css';
+import '../ui/styles/search.css';
+import '../ui/styles/settings.css';
+import '../ui/styles/feedback.css';
 import './popup.css';
 import { ingestFileToDocument, ingestPasteToDocument } from '../ingestion/client-ingest';
 import {

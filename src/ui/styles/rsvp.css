@@ -1,0 +1,201 @@
+/* RSVP and Split stages (split out of stages.css; loaded right after it) */
+
+/* ============================================================================
+   2. RSVP Stage (Zero-Reflow 3-Column CSS Grid ORP Presentation)
+   ============================================================================ */
+
+.nova-rsvp-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 24px 20px;
+  box-sizing: border-box;
+  background: var(--nova-bg);
+  color: var(--nova-text);
+  font-family: var(--nova-font-rsvp);
+  user-select: none;
+  overflow: hidden;
+}
+
+.nova-rsvp-stage--compact {
+  padding: 12px 16px;
+}
+
+.nova-rsvp-focal-frame {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: calc(var(--nova-focus-h) + 14px) 0;
+}
+
+.nova-focus-line-top,
+.nova-focus-line-bottom {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--nova-focus-w);
+  height: var(--nova-focus-h);
+  background: var(--nova-focus-line);
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.nova-focus-line-top {
+  top: 0;
+}
+
+.nova-focus-line-bottom {
+  bottom: 0;
+}
+
+.nova-word-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: baseline;
+  width: 100%;
+  font-size: var(--nova-rsvp-size);
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.nova-rsvp-stage--compact .nova-word-grid {
+  font-size: clamp(24px, calc(var(--nova-rsvp-size) * 0.88), 64px);
+}
+
+.nova-word-before-cell {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  justify-self: end;
+  max-width: 100%;
+  text-align: right;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.nova-word-before {
+  flex-shrink: 0;
+  white-space: pre;
+}
+
+.nova-word-orp {
+  color: var(--nova-orp);
+  white-space: pre;
+}
+
+.nova-word-after {
+  justify-self: start;
+  max-width: 100%;
+  text-align: left;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+/* Paused RSVP: faint surrounding words fade in/out quickly around the current word */
+.nova-rsvp-context {
+  flex-shrink: 0;
+  white-space: pre;
+  color: var(--nova-text);
+  font-weight: 400;
+  font-style: normal;
+  opacity: 0;
+  transition: opacity 140ms ease;
+  pointer-events: none;
+}
+
+.nova-rsvp-context--before {
+  margin-right: 0.3em;
+}
+
+.nova-rsvp-context--after {
+  margin-left: 0.3em;
+}
+
+.nova-rsvp-stage.is-paused .nova-rsvp-context {
+  opacity: 0.3;
+}
+
+.nova-rsvp-cue {
+  flex-shrink: 0;
+  font-size: 0.48em;
+  line-height: 1;
+  color: var(--nova-text);
+  pointer-events: none;
+}
+
+.nova-rsvp-heading-badge {
+  opacity: 0.35;
+  font-family: var(--nova-font-mono);
+  margin-right: 0.35em;
+}
+
+.nova-rsvp-paren-cue {
+  opacity: 0.28;
+  font-family: var(--nova-font-mono);
+  margin-right: 0.28em;
+}
+
+.nova-rsvp-cont-cue {
+  font-size: 0.85em;
+  opacity: 0.3;
+  margin-right: 0;
+}
+
+/* ============================================================================
+   3. Split Stage (Upper RSVP + Divider + Lower Synchronized Prose Strip)
+   ============================================================================ */
+
+.nova-split-stage {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--nova-bg);
+}
+
+.nova-split-upper {
+  flex: 0 0 52%;
+  min-height: 0;
+  display: flex;
+}
+
+.nova-split-divider {
+  flex: 0 0 1px;
+  width: 100%;
+  background: var(--nova-border);
+}
+
+.nova-split-lower {
+  flex: 1 1 48%;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Soften where paused context runs into the screen edges */
+.nova-rsvp-stage.is-paused .nova-word-before-cell {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22%);
+  mask-image: linear-gradient(to right, transparent, #000 22%);
+}
+
+.nova-rsvp-stage.is-paused .nova-word-after {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 22%);
+  mask-image: linear-gradient(to left, transparent, #000 22%);
+}
+
+/* Formulas in the RSVP word */
+.nova-rsvp-math {
+  color: var(--nova-text);
+}
+
+.nova-rsvp-math math {
+  font-size: 1em;
+}
