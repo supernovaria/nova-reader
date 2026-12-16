@@ -80,6 +80,22 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
   restore; the line shows as a red tick on the progress bar and a "Your line" button when off
   screen. Space / Play from Reader resumes the paced mode used last (`lastPacedMode`), starting at
   whichever position moved most recently.
+- **End of the main text:** Reader has an artificial last line, the quiet "End" marker (before the
+  collapsed-section stubs). The line focus moves onto it (↓ past the last line, or a click), and the
+  reading position reaching it counts too; it marks finishing (completion + stats) and offers the
+  hidden sections, once per sitting. Paced modes stop at the end on their own.
+- **Sequencing at the end:** the finishing celebration plays first; the section chooser waits for it
+  (`engine.completionShown()`, called by CelebrationLayer when the effect ends, at once for reduced
+  motion; 3.2 s fallback timer) and shows at once when there is no effect. Never both on screen. Keys
+  go to the card only once it is shown; Play during the wait skips to the chooser. Reading a collapsed
+  section to its end offers the rest without a second completion.
+- **Sections marked unread (skipped):** keyed by the heading's first token (`unreadSections`,
+  persisted in the reading session as `unread`); a section runs to the next heading of the same or a
+  higher level, so subsections are included. Their words are not counted by the sitting tracker (and
+  are taken back if already counted; stats deltas can be negative, clamped at 0), and they are left
+  out of the time left. Toggles: right-click menu, the outline row's hover button, the palette. Shown
+  as a gutter tag on the heading (attribute + CSS, no reflow), muted outline rows, and a hatched span
+  on the progress line.
 - **View-only jumps** (in-page links, outline, palette, progress bar, highlights, search, card "Go
   to"): `engine.navigate(token, reason)` peeks in Reader (view moves, line / cursor / reading position
   stay; the reading position stays frozen until you scroll yourself) and seeks in paced modes
