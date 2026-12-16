@@ -238,15 +238,25 @@
 }
 
 .nova-completion-inline {
+  /* Until the text stage offers a slot after the last paragraph, the rule and text sit
+     in a band at the foot of the reading area, the text above fading under it. */
   position: absolute;
-  left: 50%;
-  bottom: 28px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: var(--nova-z-overlay);
-  width: min(440px, calc(100% - 48px));
-  transform: translateX(-50%);
-  padding: 10px 28px 10px 0;
-  background: var(--nova-bg);
+  padding: 48px 24px 28px;
+  background: linear-gradient(to bottom, transparent, var(--nova-bg) 45%);
   font-family: var(--nova-font-active);
+  pointer-events: none;
+}
+
+.nova-completion-inner {
+  position: relative;
+  width: min(440px, 100%);
+  margin: 0 auto;
+  padding-right: 28px;
+  pointer-events: auto;
 }
 
 .nova-completion-rule {

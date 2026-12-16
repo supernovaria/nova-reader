@@ -50,6 +50,7 @@ export function CompletionReward(props: CompletionRewardProps) {
 
   return (
     <div key={`done-${event.seq}`} class="nova-completion-inline" role="status">
+      <div class="nova-completion-inner">
       <div class="nova-completion-rule" />
       <p class="nova-completion-text">
         <b>{event.words.toLocaleString()} words</b>
@@ -72,6 +73,7 @@ export function CompletionReward(props: CompletionRewardProps) {
       >
         ×
       </button>
+      </div>
     </div>
   );
 }
