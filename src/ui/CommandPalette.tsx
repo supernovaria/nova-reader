@@ -215,7 +215,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         {
           id: 'action:copy-highlights',
           category: 'action',
-          label: 'Copy Highlights as Markdown',
+          label: 'Copy highlights as Markdown',
           badge: 'Export',
           keywords: 'copy export markdown obsidian highlights',
           run: () => {
