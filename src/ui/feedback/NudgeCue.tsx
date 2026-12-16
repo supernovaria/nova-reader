@@ -107,7 +107,7 @@ export function NudgeCue(props: NudgeCueProps) {
   }, [rest?.seq]);
 
   // Registered at mount, before the key dispatcher, so Space never reaches play/pause
-  // while the rest card is up. Only a hold of the full length skips.
+  // while the rest card is up. Only Esc or a hold of the full length skips.
   useLayoutEffect(() => {
     if (typeof window === 'undefined') return;
     let holdTimer: ReturnType<typeof setTimeout> | null = null;
@@ -121,6 +121,12 @@ export function NudgeCue(props: NudgeCueProps) {
       if (!active || e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        if (holdTimer) clearTimeout(holdTimer);
+        holdTimer = null;
+        finish('skipped');
+        return;
+      }
       if (e.key !== ' ' || e.repeat || holdTimer) return;
       setHolding(true);
       holdTimer = setTimeout(() => {
@@ -173,7 +179,7 @@ export function NudgeCue(props: NudgeCueProps) {
             </span>
           </div>
           <div class="nova-rest-title">Look far away</div>
-          <div class="nova-rest-sub">{holding ? 'Keep holding' : `Hold Space for ${holdSeconds} s to skip`}</div>
+          <div class="nova-rest-sub">{holding ? 'Keep holding' : `Hold Space for ${holdSeconds} s or press Esc to skip`}</div>
         </div>
       )}
     </>

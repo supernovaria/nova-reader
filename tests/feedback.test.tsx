@@ -202,7 +202,7 @@ describe('bar and feedback (S4)', () => {
     const card = () => container.querySelector('.nova-rest-card');
     expect(card()).not.toBeNull();
     expect(card()!.textContent).toContain('Look far away');
-    expect(card()!.textContent).toContain('Hold Space for 5 s to skip');
+    expect(card()!.textContent).toContain('Hold Space for 5 s or press Esc to skip');
     expect(container.querySelector('.nova-rest-count')?.textContent).toBe('20');
 
     // Tap
@@ -227,6 +227,20 @@ describe('bar and feedback (S4)', () => {
     expect(resolveNudge).toHaveBeenCalledWith('skipped');
     press(' ', 'keyup');
     expect(toggle).not.toHaveBeenCalled();
+  });
+
+  it('rest card: Esc closes it as a skip', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    const finishRest = vi.fn();
+    (engine as unknown as { finishRest: typeof finishRest }).finishRest = finishRest;
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    setNudge(engine, { seq: 1, kind: 'rest', holdMs: 5000 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(container.querySelector('.nova-rest-card')).not.toBeNull();
+    press('Escape');
+    await vi.advanceTimersByTimeAsync(20);
+    expect(container.querySelector('.nova-rest-card')).toBeNull();
+    expect(finishRest).toHaveBeenCalledWith('skipped');
   });
 
   it('rest card ends by itself after the countdown', async () => {

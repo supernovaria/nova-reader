@@ -954,12 +954,12 @@
 .nova-keyhelp td.is-focus {
   background: color-mix(in srgb, var(--nova-orp) 4%, transparent);
 }
-.nova-keyhelp td.is-applies.is-focus,
-.nova-keyhelp td.nova-keyhelp-all {
-  color: var(--nova-set-accent-text);
+/* Actions with a binding in the focused mode are red; the rest recede. Keys stay neutral. */
+.nova-keyhelp td.nova-keyhelp-action {
+  color: var(--nova-text-faint);
 }
-.nova-keyhelp td.is-applies.is-focus .nova-set-kbd {
-  border-color: color-mix(in srgb, var(--nova-orp) 55%, transparent);
+.nova-keyhelp td.nova-keyhelp-action.is-applies {
+  color: var(--nova-set-accent-text);
 }
 .nova-keyhelp td.nova-keyhelp-all {
   text-align: center;

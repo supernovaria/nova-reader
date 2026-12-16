@@ -93,8 +93,8 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
   Reader); a link or search hit into a section expands it.
 - **Nudges (paced modes):** the blink nudge fades the word out and back at a sentence end every
   `blinkNudgeIntervalSec`; the rest card ("Look far away", whole-second countdown) appears at a
-  paragraph end every `restNudgeIntervalMin` and swallows all keys; only holding Space for
-  `restNudgeHoldToSkipMs` skips it. Back-step on resume steps back a word or two after a pause of a
+  paragraph end every `restNudgeIntervalMin` and swallows all other keys; Esc or holding Space for
+  `restNudgeHoldToSkipMs` skips it (a Space tap does nothing). Back-step on resume steps back a word or two after a pause of a
   few seconds (also after `.`).
 - **Finishing:** reward tiers by words read *this sitting* (glow / HUD line / inline rule after the
   last paragraph), plus a canvas effect (`completionEffect`: `burn` default, `confetti`, `off`) drawn

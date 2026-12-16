@@ -108,18 +108,18 @@ export function KeyHelpTable(props: { mode: ReaderMode; keymap: Keymap; onEdit?:
               </tr>,
               ...g.rows.map((r) => (
                 <tr key={`${g.group}-${r.label}-${r.note}`}>
-                  <td>
+                  <td class={r.all || r.perMode?.[focus] ? 'nova-keyhelp-action is-applies' : 'nova-keyhelp-action'}>
                     {r.label}
                     {r.note && <small>{r.note}</small>}
                   </td>
                   {r.all ? (
-                    <td colSpan={4} class="nova-keyhelp-all is-applies">
+                    <td colSpan={4} class="nova-keyhelp-all">
                       <Keys def={r.all} keymap={props.keymap} />
                     </td>
                   ) : (
                     ALL_MODES.map((m) => {
                       const def = r.perMode![m];
-                      const cls = m === focus ? (def ? 'is-focus is-applies' : 'is-focus') : '';
+                      const cls = m === focus ? 'is-focus' : '';
                       return (
                         <td key={m} class={cls}>
                           {def ? <Keys def={def} keymap={props.keymap} /> : <span class="nova-keyhelp-none">–</span>}

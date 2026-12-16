@@ -260,8 +260,9 @@ describe('`?` shortcut table', () => {
     render(<KeyHelpTable mode="prose" keymap={{}} />, container);
     await flush();
     expect(container.querySelector('th.is-focus')!.textContent).toContain('Reader');
-    // "Line up" works in Reader (accent), not in RSVP
-    expect(rowCells('Line up')[4].className).toContain('is-applies');
+    // "Line up" works in Reader, so its action label is in the accent; keys stay neutral
+    expect(rowCells('Line up')[0].className).toContain('is-applies');
+    expect(rowCells('Line up')[4].className).toBe('is-focus');
     expect(rowCells('Line up')[1].textContent).toBe('–');
 
     [...container.querySelectorAll<HTMLButtonElement>('th button')].find((b) => b.textContent?.startsWith('RSVP'))!.click();
@@ -269,8 +270,11 @@ describe('`?` shortcut table', () => {
     expect(container.querySelector('th.is-focus')!.textContent).toContain('RSVP');
     expect(rowCells('Line up')[1].className).toBe('is-focus');
     expect(rowCells('Line up')[4].className).toBe('');
+    expect(rowCells('Line up')[0].className).not.toContain('is-applies');
+    expect(rowCells('Previous paragraph')[0]?.className ?? 'is-applies').toContain('is-applies');
     // Actions for every mode span the columns and always apply
     expect((rowCells("Play / pause")[1] as HTMLTableCellElement).colSpan).toBe(4);
+    expect(rowCells('Play / pause')[0].className).toContain('is-applies');
   });
 
   it('shows the keys as currently bound', async () => {
