@@ -12,6 +12,7 @@ import { tokensToText } from '../src/ui/ContextMenu';
 import { ReaderApp } from '../src/ui/ReaderApp';
 import { closeSearch, searchState } from '../src/ui/search/search-state';
 import { RsvpStage } from '../src/ui/RsvpStage';
+import { installContractPeek } from './helpers/contract-peek';
 import { TypographyPopover } from '../src/ui/TypographyPopover';
 
 function buildArticleDocument(): NovaDocument {
@@ -179,6 +180,7 @@ describe('ReaderApp full integration', () => {
       ${filler}</article></body></html>`;
     const linkDoc = assembleDocument(ingestHtml(html, { url: 'https://example.com/p', title: 'P', sourceType: 'webpage' }));
     await engine.loadDocument(linkDoc, 0);
+    installContractPeek(engine);
     engine.setMode('prose');
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     await flushUi();

@@ -4,6 +4,14 @@ import type { StageHandle } from './stage-handle';
 import { sameDocumentUrl } from '../shared/find-on-page';
 import { buildMathElement, splitMathToken } from '../shared/math-render';
 import { updateSettings } from '../storage/settings-store';
+import { searchState } from './search/search-state';
+import type { HoverContent } from './cards/HoverCard';
+import {
+  CollapsedSectionStub,
+  blockFirstToken,
+  hiddenSectionAt,
+  mapBlocksToHiddenSections,
+} from './prose/collapsed-section';
 
 import {
   TokenFlag,
@@ -11,6 +19,7 @@ import {
   type NovaDocument,
   type StageProps,
   type Token,
+  type ViewRequest,
 } from '../shared/types';
 
 export interface ProseStageProps extends StageProps {
@@ -1042,10 +1051,16 @@ export function ProseStage({
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [edgeNear, setEdgeNear] = useState<'left' | 'right' | null>(null);
   const [lineChip, setLineChip] = useState<'above' | 'below' | null>(null);
-  /** Scroll positions to return to after section / figure link jumps */
-  const backStackRef = useRef<Array<{ top: number; from: HTMLElement | null }>>([]);
-  const [backCount, setBackCount] = useState(0);
-  const goBackRef = useRef<() => void>(() => {});
+  /**
+   * After a view-only jump (link, search, outline…) the passive reading position stays
+   * where it was until you scroll or move the line yourself.
+   */
+  const readingFrozenRef = useRef(false);
+  /** Last engine view request this stage handled (requests made before mount are ignored) */
+  const lastViewSeqRef = useRef<number>(engine.viewRequest.value?.seq ?? 0);
+  /** A request whose target is not rendered yet (its section is still expanding) */
+  const pendingViewRef = useRef<ViewRequest | null>(null);
+  const peekFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const jumpToLineRef = useRef<() => void>(() => {});
   const [edgeDragging, setEdgeDragging] = useState(false);
   const edgeDragRef = useRef<{
@@ -1071,6 +1086,9 @@ export function ProseStage({
   const activeBlock = engine.activeBlock.value;
   const userHighlights = engine.highlights.value;
   const totalMs = engine.totalMs.value;
+  const hiddenSections = engine.hiddenSections.value;
+  const canGoBack = engine.backStack.value.length > 0;
+  const search = searchState.value;
 
   if (doc && builtDocIdRef.current !== doc.id) {
     builtDocIdRef.current = doc.id;
@@ -1092,12 +1110,16 @@ export function ProseStage({
       if (detachTimerRef.current !== null) {
         clearTimeout(detachTimerRef.current);
       }
+      if (peekFlashTimerRef.current !== null) clearTimeout(peekFlashTimerRef.current);
       onShowPreview?.(null);
       const registry = getHighlightRegistry();
       if (registry) {
         registry.delete('nova-active-word');
         registry.delete('nova-active-sentence');
         registry.delete('nova-user-highlights');
+        registry.delete('nova-search-hit');
+        registry.delete('nova-search-active');
+        registry.delete('nova-peek-target');
       }
     };
   }, []);
@@ -1117,6 +1139,10 @@ export function ProseStage({
     settings.bionicMode ? settings.bionicStrength : 0,
     settings.skipCitations,
     settings.skipCitations ? settings.citationMarker : '',
+    settings.letterSpacingEm,
+    settings.wordSpacingEm,
+    // Expanding / collapsing a back-matter section above the view must not move it
+    hiddenSections.map((s) => s.id).join(','),
   ].join('|');
   const typoSigRef = useRef(typoSignature);
   useLayoutEffect(() => {
@@ -1135,7 +1161,18 @@ export function ProseStage({
     '--nova-prose-size': `${settings.proseFontSize}px`,
     '--nova-prose-measure': `${settings.proseMeasureCh}ch`,
     '--nova-prose-lh': String(settings.proseLineHeight),
+    '--nova-letter-spacing': `${settings.letterSpacingEm}em`,
+    '--nova-word-spacing': `${settings.wordSpacingEm}em`,
+    '--nova-line-bar-w': `${settings.lineFocusBarWidth}px`,
   };
+
+  // The edge fades stop short of the scrollbar so it keeps its full contrast
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    const stage = scroller?.parentElement;
+    if (!scroller || !stage) return;
+    stage.style.setProperty('--nova-scrollbar-w', `${Math.max(0, scroller.offsetWidth - scroller.clientWidth)}px`);
+  }, [layoutVersion, doc?.id]);
 
   // Re-measure the word pill when the article reflows (width drag, font size, window resize)
   useEffect(() => {
@@ -1265,6 +1302,33 @@ export function ProseStage({
     domVersion,
     layoutVersion,
   ]);
+
+  // Search matches (the search stream owns the query and hits; the stage paints them)
+  useLayoutEffect(() => {
+    const registry = getHighlightRegistry();
+    if (!registry) return;
+    if (compactStrip || !doc || !search.open || search.hits.length === 0) {
+      registry.delete('nova-search-hit');
+      registry.delete('nova-search-active');
+      return;
+    }
+    const rangesFor = (hit: (typeof search.hits)[number]): Range[] => {
+      if (hit.kind === 'text' || hit.kind === 'footnote') {
+        const r = buildRangeFromTokens(tokenAnchorsRef.current, hit.startToken, hit.endToken);
+        return r ? [r] : [];
+      }
+      return stageHandleRef.current.rangesInBlock(hit.blockId, hit.snippet.match);
+    };
+    const MAX_PAINTED = 600;
+    const all: Range[] = [];
+    for (const hit of search.hits.slice(0, MAX_PAINTED)) all.push(...rangesFor(hit));
+    if (all.length > 0) registry.set('nova-search-hit', new Highlight(...all));
+    else registry.delete('nova-search-hit');
+    const active = search.hits[search.active];
+    const activeRanges = active ? rangesFor(active) : [];
+    if (activeRanges.length > 0) registry.set('nova-search-active', new Highlight(...activeRanges));
+    else registry.delete('nova-search-active');
+  }, [doc, search, compactStrip, domVersion, layoutVersion, hiddenSections]);
 
   const scrollToActiveBand = (forceImmediate = false) => {
     const scroller = scrollerRef.current;
@@ -1710,10 +1774,18 @@ export function ProseStage({
     if (mode !== 'prose' || playing || compactStrip || !doc) return;
     cancelAnimationFrame(scrollRafRef.current);
     scrollRafRef.current = requestAnimationFrame(() => {
-      const t = tokenAtReadingLine();
-      if (t !== null) engine.setReadingPosition(t);
+      // A view-only jump (or its Go back) moved the view, not you
+      if (!readingFrozenRef.current) {
+        const t = tokenAtReadingLine();
+        if (t !== null) engine.setReadingPosition(t);
+      }
       setLineChip(lineRectOnScreen());
     });
+  };
+
+  /** You scrolled or moved the line yourself: the reading position follows the view again. */
+  const unfreezeReading = () => {
+    readingFrozenRef.current = false;
   };
 
   const jumpToLine = () => {
@@ -1761,11 +1833,26 @@ export function ProseStage({
       const entries = textNodeMapRef.current.get(caret.node);
       return entries ? lookupTokenInEntries(entries, caret.offset) : null;
     },
-    moveLine: (d, byParagraph) => stageOpsRef.current?.moveLine(d, byParagraph),
-    jumpToLine: () => jumpToLineRef.current(),
-    glide: (d) => stageOpsRef.current?.glide(d),
-    scrollByViewport: (fraction) => stageOpsRef.current?.scrollByViewport(fraction),
-    scrollToEdge: (edge) => stageOpsRef.current?.scrollToEdge(edge),
+    moveLine: (d, byParagraph) => {
+      unfreezeReading();
+      stageOpsRef.current?.moveLine(d, byParagraph);
+    },
+    jumpToLine: () => {
+      unfreezeReading();
+      jumpToLineRef.current();
+    },
+    glide: (d) => {
+      if (d !== 0) unfreezeReading();
+      stageOpsRef.current?.glide(d);
+    },
+    scrollByViewport: (fraction) => {
+      unfreezeReading();
+      stageOpsRef.current?.scrollByViewport(fraction);
+    },
+    scrollToEdge: (edge) => {
+      unfreezeReading();
+      stageOpsRef.current?.scrollToEdge(edge);
+    },
   };
   const stageHandleRef = useRef(stageHandle);
   stageHandleRef.current = stageHandle;
@@ -1788,6 +1875,14 @@ export function ProseStage({
     };
   }, [compactStrip, handleRef]);
 
+  // Go back returns to a token (not a pixel offset), so it survives reflows in between
+  useEffect(() => {
+    if (compactStrip) return;
+    const provider = () => stageHandleRef.current.viewAnchor();
+    engine.registerViewAnchorProvider(provider);
+    return () => engine.registerViewAnchorProvider(null);
+  }, [compactStrip, engine]);
+
   useEffect(() => {
     setLineChip(mode === 'prose' && !compactStrip ? lineRectOnScreen() : null);
   }, [currentIndex, mode, domVersion, layoutVersion, compactStrip]);
@@ -1798,13 +1893,15 @@ export function ProseStage({
     onLineNavChange?.({
       dir: lineChip,
       jump: () => jumpToLineRef.current(),
-      canGoBack: backCount > 0,
-      goBack: () => goBackRef.current(),
+      canGoBack,
+      goBack: () => {
+        engine.goBack();
+      },
     });
-  }, [lineChip, backCount, compactStrip]);
+  }, [lineChip, canGoBack, compactStrip]);
   useEffect(() => {
-    backStackRef.current = [];
-    setBackCount(0);
+    readingFrozenRef.current = false;
+    pendingViewRef.current = null;
   }, [doc?.id]);
   useEffect(() => () => onLineNavChange?.(null), []);
 
@@ -1915,6 +2012,7 @@ export function ProseStage({
             rect: footnoteEl.getBoundingClientRect(),
             title: fn.label ? `Footnote ${fn.label}` : `Footnote ${fnId}`,
             body: fn.text,
+            content: { kind: 'footnote', label: fn.label || fnId, text: fn.text },
           });
         }
       }
@@ -1927,7 +2025,8 @@ export function ProseStage({
       if (internal) {
         e.preventDefault();
         onShowPreview?.(null);
-        jumpToBlock(internal, linkEl as HTMLElement);
+        const to = blockFirstToken(internal);
+        if (to !== null) engine.peek(to, 'link', { fromToken: tokenOfElement(linkEl) ?? undefined });
       }
       return;
     }
@@ -1946,6 +2045,7 @@ export function ProseStage({
     if (tokenIdx !== null) {
       // A click on a visible word never scrolls: remember where the engine landed
       // (past a hidden citation run this is not the clicked token).
+      unfreezeReading();
       engine.seekToToken(tokenIdx);
       selfSeekTargetRef.current = engine.currentIndex.value;
     }
@@ -2000,54 +2100,145 @@ export function ProseStage({
     return id === undefined ? null : doc.blocks.find((b) => b.id === id) ?? null;
   };
 
-  /** Flash `el` once the smooth scroll has arrived (not while it is still travelling). */
-  const flashAfterScroll = (el: HTMLElement, willScroll = true) => {
+  /** Brief highlight on where a jump landed (or the link it came from, on Go back). */
+  const flashElement = (el: HTMLElement) => {
+    el.classList.remove('nova-jump-flash');
+    void el.offsetWidth;
+    el.classList.add('nova-jump-flash');
+    setTimeout(() => el.classList.remove('nova-jump-flash'), 2300);
+  };
+
+  /** Token of the first word inside `el` (a link, a marker), if it maps to one. */
+  const tokenOfElement = (el: Element): number | null => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const entries = textNodeMapRef.current.get(node as Text);
+      if (entries && entries.length > 0) return entries[0].tokenIndex;
+    }
+    return null;
+  };
+
+  /** Element that stands for token `t` when it is flashed: its block (or its link, for Go back). */
+  const blockElementOfToken = (t: number): HTMLElement | null => {
+    const blockId = doc?.tokens[t]?.blockId;
+    if (blockId === undefined) return null;
+    return articleRef.current?.querySelector<HTMLElement>(`[data-block-id="${blockId}"]`) ?? null;
+  };
+
+  const linkElementOfToken = (t: number): HTMLElement | null => {
+    const a = tokenAnchorsRef.current[t];
+    const el = a?.startNode.parentElement?.closest<HTMLElement>('a[href]');
+    return el && articleRef.current?.contains(el) ? el : null;
+  };
+
+  /** Paint tokens start..end as the peek target for a moment (search hits, sentences). */
+  const flashTokens = (start: number, end: number) => {
+    const registry = getHighlightRegistry();
+    const range = buildRangeFromTokens(tokenAnchorsRef.current, start, end);
+    if (!registry || !range) return;
+    registry.set('nova-peek-target', new Highlight(range));
+    if (peekFlashTimerRef.current !== null) clearTimeout(peekFlashTimerRef.current);
+    peekFlashTimerRef.current = setTimeout(() => {
+      peekFlashTimerRef.current = null;
+      registry.delete('nova-peek-target');
+    }, 1600);
+  };
+
+  /** Runs `fire` once the smooth scroll has arrived (not while it is still travelling). */
+  const afterScroll = (fire: () => void, willScroll: boolean) => {
     const scroller = scrollerRef.current;
     let done = false;
-    const fire = () => {
+    const once = () => {
       if (done) return;
       done = true;
-      scroller?.removeEventListener('scrollend', fire);
-      el.classList.remove('nova-jump-flash');
-      void el.offsetWidth;
-      el.classList.add('nova-jump-flash');
-      setTimeout(() => el.classList.remove('nova-jump-flash'), 2300);
-    };
-    if (!willScroll) {
+      scroller?.removeEventListener('scrollend', once);
       fire();
+    };
+    if (!willScroll || !scroller) {
+      once();
       return;
     }
-    scroller?.addEventListener('scrollend', fire, { once: true });
-    setTimeout(fire, 1500); // fallback for browsers without scrollend
+    scroller.addEventListener('scrollend', once, { once: true });
+    setTimeout(once, 1500); // fallback for browsers without scrollend
   };
 
-  /** Link jumps only move the view: your line / reading cursor stays where it was. */
-  const jumpToBlock = (block: Block, from: HTMLElement | null) => {
+  /**
+   * View-only jumps (links, search, outline…) and their Go back. They move the view and
+   * flash where they landed; line focus, the cursor and the reading position stay put.
+   * Returns false when the target is not rendered yet (a collapsed section expanding).
+   */
+  const applyViewRequest = (req: ViewRequest): boolean => {
     const scroller = scrollerRef.current;
-    const el = articleRef.current?.querySelector<HTMLElement>(`[data-block-id="${block.id}"]`);
-    if (!scroller || !el) return;
-    if (playing) handleUserScrollIntent(); // pause auto-follow while you look
-    backStackRef.current.push({ top: scroller.scrollTop, from });
-    setBackCount(backStackRef.current.length);
+    if (!scroller || !doc) return false;
     const sRect = scroller.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    const target = Math.max(0, scroller.scrollTop + (r.top - sRect.top) - sRect.height * 0.2);
-    scroller.scrollTo({ top: target, behavior: 'smooth' });
-    flashAfterScroll(el, Math.abs(target - scroller.scrollTop) > 2);
-  };
 
-  const goBack = () => {
-    const scroller = scrollerRef.current;
-    const entry = backStackRef.current.pop();
-    setBackCount(backStackRef.current.length);
-    if (!scroller || !entry) return;
-    if (playing) handleUserScrollIntent();
-    const willScroll = Math.abs(entry.top - scroller.scrollTop) > 2;
-    scroller.scrollTo({ top: entry.top, behavior: 'smooth' });
-    // Show which link you came from
-    if (entry.from?.isConnected) flashAfterScroll(entry.from, willScroll);
+    if (req.type === 'restore') {
+      const anchor = req.anchor;
+      const r = anchor ? tokenRect(anchor.token) ?? blockElementOfToken(anchor.token)?.getBoundingClientRect() : null;
+      if (anchor && !r) {
+        const sec = hiddenSectionAt(engine.hiddenSections.value, anchor.token);
+        if (sec) {
+          engine.expandSection(sec.id);
+          return false;
+        }
+      }
+      readingFrozenRef.current = true;
+      if (playing) handleUserScrollIntent();
+      let target = scroller.scrollTop;
+      if (anchor && r) target = scroller.scrollTop + (r.top - sRect.top) - anchor.offsetPx;
+      target = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, target));
+      const willScroll = Math.abs(target - scroller.scrollTop) > 2;
+      scroller.scrollTo({ top: target, behavior: 'smooth' });
+      const from = req.flashToken;
+      if (from !== undefined) {
+        afterScroll(() => {
+          const link = linkElementOfToken(from);
+          if (link) flashElement(link);
+          else flashTokens(from, from);
+        }, willScroll);
+      }
+      return true;
+    }
+
+    // peek
+    const sec = hiddenSectionAt(engine.hiddenSections.value, req.token);
+    if (sec) {
+      engine.expandSection(sec.id);
+      return false;
+    }
+    const tokenLevel = req.endToken !== undefined;
+    const el = tokenLevel ? null : blockElementOfToken(req.token);
+    const r =
+      el?.getBoundingClientRect() ?? tokenRect(req.token) ?? blockElementOfToken(req.token)?.getBoundingClientRect();
+    if (!r) return false;
+    readingFrozenRef.current = true;
+    if (playing) handleUserScrollIntent(); // pause auto-follow while you look
+    const target = Math.max(
+      0,
+      Math.min(scroller.scrollHeight - scroller.clientHeight, scroller.scrollTop + (r.top - sRect.top) - sRect.height * 0.3),
+    );
+    const willScroll = Math.abs(target - scroller.scrollTop) > 2;
+    scroller.scrollTo({ top: target, behavior: 'smooth' });
+    afterScroll(() => {
+      if (el) flashElement(el);
+      else flashTokens(req.token, req.endToken ?? req.token);
+    }, willScroll);
+    return true;
   };
-  goBackRef.current = goBack;
+  const applyViewRequestRef = useRef(applyViewRequest);
+  applyViewRequestRef.current = applyViewRequest;
+
+  const viewRequest = engine.viewRequest.value;
+  useEffect(() => {
+    if (compactStrip) return;
+    if (viewRequest && viewRequest.seq !== lastViewSeqRef.current) {
+      lastViewSeqRef.current = viewRequest.seq;
+      pendingViewRef.current = viewRequest;
+    }
+    const pending = pendingViewRef.current;
+    if (!pending) return;
+    if (applyViewRequestRef.current(pending)) pendingViewRef.current = null;
+  }, [viewRequest, domVersion, hiddenSections, compactStrip]);
 
   const blockPreviewText = (block: Block): string => {
     if (block.type === 'figure') return block.captionText || block.alt || '';
@@ -2064,11 +2255,17 @@ export function ProseStage({
     const internal = el.matches('a[href]') ? internalTargetBlock(el.getAttribute('href')) : null;
     if (internal) {
       const text = blockPreviewText(internal);
+      const excerpt = text.length > 320 ? `${text.slice(0, 317)}\u2026` : text;
+      const content: HoverContent =
+        internal.type === 'figure'
+          ? { kind: 'figure', src: internal.src, caption: internal.captionText || internal.alt || '', blockId: internal.id }
+          : { kind: 'section', title: internal.type === 'heading' ? excerpt : '', excerpt, blockId: internal.id };
       onShowPreview({
         rect: el.getBoundingClientRect(),
         title: internal.type === 'heading' ? 'Section' : undefined,
-        body: text.length > 320 ? `${text.slice(0, 317)}\u2026` : text,
+        body: excerpt,
         imageSrc: internal.type === 'figure' ? internal.src : undefined,
+        content,
       });
       return;
     }
@@ -2076,9 +2273,12 @@ export function ProseStage({
     const citeText = el.getAttribute('data-cite-text');
     if (citeText) {
       const inner = citeText.trim().replace(/^[([]+/, '').replace(/[)\]]+$/, '').trim();
+      const parts = inner.split(/\s*;\s*/).filter(Boolean);
       onShowPreview({
         rect: el.getBoundingClientRect(),
-        body: inner.split(/\s*;\s*/).filter(Boolean).join('\n'),
+        body: parts.join('\n'),
+        // Reference entry text is looked up by the card (engine/references.ts)
+        content: { kind: 'citation', entries: parts.map((label) => ({ label, text: '' })) },
       });
       return;
     }
@@ -2091,6 +2291,7 @@ export function ProseStage({
           rect: el.getBoundingClientRect(),
           title: fn.label ? `Footnote ${fn.label}` : `Footnote ${fnId}`,
           body: fn.text,
+          content: { kind: 'footnote', label: fn.label || fnId, text: fn.text },
         });
       }
       return;
@@ -2110,12 +2311,14 @@ export function ProseStage({
         title,
         body: el.textContent?.trim() || href,
         url: href,
+        content: { kind: 'link', url: href },
       });
     }
   };
 
   const handleMouseOver = (e: MouseEvent) => {
-    if (!onShowPreview) return;
+    // Preview cards can be switched off; clicks and keyboard focus still open them
+    if (!onShowPreview || !settings.hoverCards) return;
     const trigger = (e.target as Element | null)?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
     if (trigger === lastPreviewTargetRef.current) return;
     lastPreviewTargetRef.current = trigger;
@@ -2205,6 +2408,8 @@ export function ProseStage({
 
   const spotlightActive = mode === 'guided' && settings.spotlightDimming && playing;
   const activeBlockId = activeBlock?.id ?? -1;
+  const blockSections = mapBlocksToHiddenSections(doc.blocks, hiddenSections);
+  const stubbed = new Set<string>();
 
   // Selection floating button coordinates clamped inside viewport
   let selectionBtnStyle: Record<string, string> | undefined;
@@ -2225,14 +2430,26 @@ export function ProseStage({
     <div
       class={compactStrip ? 'nova-prose-stage nova-prose-stage--compact' : 'nova-prose-stage'}
       style={stageStyle}
+      data-edge-fade={settings.readerEdgeFade && !compactStrip ? 'true' : undefined}
+      data-line-style={settings.lineFocusStyle}
     >
       <div
         ref={scrollerRef}
         class={
           compactStrip ? 'nova-prose-scroller nova-prose-scroller--compact' : 'nova-prose-scroller'
         }
-        onWheel={handleUserScrollIntent}
-        onTouchStart={handleUserScrollIntent}
+        onWheel={() => {
+          unfreezeReading();
+          handleUserScrollIntent();
+        }}
+        onTouchStart={() => {
+          unfreezeReading();
+          handleUserScrollIntent();
+        }}
+        onPointerDown={(e) => {
+          // Dragging the scrollbar (the scroller itself, not its text) is scrolling yourself
+          if (e.target === e.currentTarget) unfreezeReading();
+        }}
         onScroll={handleScroll}
         onPointerMove={handleScrollerPointerMove}
         onPointerLeave={() => {
@@ -2303,6 +2520,20 @@ export function ProseStage({
           )}
 
           {doc.blocks.map((block) => {
+            // Collapsed back matter: one stub line in place of the whole section
+            const hiddenIn = blockSections.get(block.id);
+            if (hiddenIn) {
+              if (stubbed.has(hiddenIn.id)) return null;
+              stubbed.add(hiddenIn.id);
+              return (
+                <CollapsedSectionStub
+                  key={`${doc.id}-stub-${hiddenIn.id}`}
+                  doc={doc}
+                  section={hiddenIn}
+                  onShow={(id) => engine.expandSection(id)}
+                />
+              );
+            }
             const isActiveBlock = block.id === activeBlockId;
             const activeAttr = isActiveBlock ? 'true' : undefined;
 
