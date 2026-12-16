@@ -1,1 +1,186 @@
-/* In-document search: bar, result list, match marks. Loaded after shell.css on every surface. */
+/* In-document search: results panel, match marks. Loaded after shell.css on every surface. */
+
+/* Matches in the text (CSS Custom Highlight API: background-color, color, text-decoration only) */
+::highlight(nova-search-hit) {
+  background-color: color-mix(in srgb, var(--nova-text) 13%, transparent);
+}
+
+::highlight(nova-search-active) {
+  background-color: color-mix(in srgb, var(--nova-orp) 24%, transparent);
+  color: var(--nova-hl-word-fg);
+  text-decoration: underline 2px var(--nova-orp);
+}
+
+/* Right-hand results panel, between the top bar and the bottom bar */
+.nova-search-panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--nova-z-popover);
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  background: var(--nova-bg-elevated);
+  border-left: 1px solid var(--nova-border);
+  color: var(--nova-text);
+  font-family: var(--nova-font-active);
+  animation: nova-search-in var(--nova-dur-base) var(--nova-ease-out);
+}
+
+@keyframes nova-search-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+.nova-search-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--nova-space-1);
+  height: 40px;
+  padding: 0 var(--nova-space-2) 0 var(--nova-space-5);
+  border-bottom: 1px solid var(--nova-border);
+}
+
+.nova-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--nova-text);
+  font: var(--nova-text-md) var(--nova-font-active);
+}
+
+.nova-search-input::placeholder {
+  color: var(--nova-text-faint);
+}
+
+.nova-search-count {
+  flex: none;
+  min-width: 58px;
+  padding-right: var(--nova-space-2);
+  text-align: right;
+  white-space: nowrap;
+  font-size: var(--nova-text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--nova-text-muted);
+}
+
+.nova-search-count.is-none {
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+}
+
+.nova-search-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--nova-radius-sm);
+  background: transparent;
+  color: var(--nova-text-muted);
+  cursor: pointer;
+}
+
+.nova-search-btn:hover:not(:disabled),
+.nova-search-btn:focus-visible {
+  outline: none;
+  color: var(--nova-text);
+  background: var(--nova-bg-subtle);
+}
+
+.nova-search-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.nova-search-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.nova-search-row {
+  display: block;
+  width: 100%;
+  padding: var(--nova-space-4) var(--nova-space-5);
+  border: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--nova-border) 45%, transparent);
+  border-radius: 0;
+  background: none;
+  color: var(--nova-text);
+  text-align: left;
+  cursor: pointer;
+  font: var(--nova-text-sm) / 1.4 var(--nova-font-active);
+  box-shadow: inset 0 0 0 1px transparent;
+}
+
+.nova-search-row:hover {
+  background: var(--nova-bg-subtle);
+}
+
+.nova-search-row:focus-visible {
+  outline: none;
+  background: var(--nova-bg-subtle);
+}
+
+.nova-search-row.is-active {
+  border-radius: var(--nova-radius-xs);
+  box-shadow: inset 0 0 0 1px var(--nova-orp);
+}
+
+.nova-search-snippet {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.nova-search-snippet b {
+  font-weight: var(--nova-weight-bold);
+  color: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+}
+
+.nova-search-where {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--nova-text-2xs);
+  color: var(--nova-text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Too little room beside the text column (side panel, half-screen windows): dock under
+   the top bar instead of covering the column (SearchPanel measures and sets is-docked) */
+.nova-search-panel.is-docked {
+  left: 0;
+  bottom: auto;
+  width: auto;
+  max-height: 45%;
+  border-left: none;
+  border-bottom: 1px solid var(--nova-border);
+  box-shadow: var(--nova-shadow-1);
+  animation-name: nova-search-in-docked;
+}
+
+@keyframes nova-search-in-docked {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-search-panel {
+    animation: none;
+  }
+}

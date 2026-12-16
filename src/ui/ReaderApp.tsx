@@ -18,13 +18,13 @@ import { FileDropZone } from './FileDropZone';
 import { HighlightsPopover } from './HighlightsPopover';
 import { MediaInspector } from './MediaInspector';
 import { OutlineRail } from './OutlineRail';
-import { PreviewCard, type PreviewInfo } from './PreviewCard';
 import { ProseStage } from './ProseStage';
 import { RsvpStage } from './RsvpStage';
 import { SplitStage } from './SplitStage';
 import { TopHud } from './TopHud';
 import { TypographyPopover } from './TypographyPopover';
 import { HoverCardLayer } from './cards/HoverCardLayer';
+import { closeHoverCard, toggleNearestCard } from './cards/hover-state';
 import { CompletionReward } from './feedback/CompletionReward';
 import { NudgeCue } from './feedback/NudgeCue';
 import { SectionCard } from './feedback/SectionCard';
@@ -72,7 +72,6 @@ export function ReaderApp(props: ReaderAppProps) {
   const [typoOpen, setTypoOpen] = useState(false);
   const [highlightsOpen, setHighlightsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [preview, setPreview] = useState<PreviewInfo | null>(null);
   const [fileDragActive, setFileDragActive] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ProseContextMenuRequest | null>(null);
@@ -143,11 +142,6 @@ export function ReaderApp(props: ReaderAppProps) {
     mq.addEventListener?.('change', onChange);
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
-
-  // Clear stale preview card on mode switch or document change
-  useEffect(() => {
-    setPreview(null);
-  }, [doc?.id, mode]);
 
   // Window-level file drag overlay when a document is already loaded
   useEffect(() => {
@@ -239,6 +233,7 @@ export function ReaderApp(props: ReaderAppProps) {
       setContextMenu(null);
       return true;
     }
+    if (closeHoverCard()) return true;
     if (paletteOpen) {
       setPaletteOpen(false);
       return true;
@@ -266,10 +261,6 @@ export function ReaderApp(props: ReaderAppProps) {
     if (typoOpen || highlightsOpen) {
       setTypoOpen(false);
       setHighlightsOpen(false);
-      return true;
-    }
-    if (preview) {
-      setPreview(null);
       return true;
     }
     if (fileDragActive) {
@@ -365,8 +356,7 @@ export function ReaderApp(props: ReaderAppProps) {
     'help.keys': () => {
       keyHelpOpen.value = !keyHelpOpen.value;
     },
-    // Filled in by the hover card layer
-    'hover.show': () => false,
+    'hover.show': () => toggleNearestCard(engine, stageHandleRef.current),
     'card.prev': () => moveCard(-1),
     'card.next': () => moveCard(1),
     'card.confirm': () => {
@@ -429,7 +419,7 @@ export function ReaderApp(props: ReaderAppProps) {
   };
 
   const handleContextMenuRequest = (req: ProseContextMenuRequest) => {
-    setPreview(null);
+    closeHoverCard();
     setContextMenu(req);
   };
 
@@ -454,7 +444,6 @@ export function ReaderApp(props: ReaderAppProps) {
       <ProseStage
         engine={engine}
         rootNode={rootNode}
-        onShowPreview={setPreview}
         onContextMenuRequest={handleContextMenuRequest}
         onLineNavChange={setLineNav}
         handleRef={stageHandleRef}
@@ -466,7 +455,6 @@ export function ReaderApp(props: ReaderAppProps) {
     stageContent = <SplitStage
         engine={engine}
         rootNode={rootNode}
-        onShowPreview={setPreview}
         onContextMenuRequest={handleContextMenuRequest}
         onLineNavChange={setLineNav}
         handleRef={stageHandleRef}
@@ -476,7 +464,6 @@ export function ReaderApp(props: ReaderAppProps) {
     stageContent = <ProseStage
         engine={engine}
         rootNode={rootNode}
-        onShowPreview={setPreview}
         onContextMenuRequest={handleContextMenuRequest}
         onLineNavChange={setLineNav}
         handleRef={stageHandleRef}
@@ -544,7 +531,6 @@ export function ReaderApp(props: ReaderAppProps) {
           />
         )}
 
-        <PreviewCard info={preview} onClose={() => setPreview(null)} />
         <ContextMenu
           engine={engine}
           request={contextMenu}
