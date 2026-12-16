@@ -7,8 +7,20 @@ import {
   type IReaderEngine,
   type MediaPolicy,
   type NovaDocument,
+  type BackEntry,
+  type CompletionEvent,
+  type DocSection,
+  type FlashEvent,
+  type FlashKind,
+  type JumpReason,
+  type NudgeEvent,
   type PhraseChunk,
+  type ReadFilter,
   type ReaderMode,
+  type SectionPrompt,
+  type SittingStats,
+  type ViewAnchor,
+  type ViewRequest,
 } from '../shared/types';
 import { settingsSignal, updateSettings } from '../storage/settings-store';
 import { storageClient } from '../storage/storage-client';
@@ -52,28 +64,43 @@ function findChunkAt(chunks: PhraseChunk[], tokenIndex: number): PhraseChunk | n
   return null;
 }
 
-function nextReadableIndex(
-  doc: NovaDocument,
-  fromIndex: number,
-  skipCitations: boolean,
-): number {
+function hiddenSectionAt(f: ReadFilter, idx: number): DocSection | null {
+  for (const sec of f.hidden) {
+    if (idx >= sec.startToken && idx < sec.endToken) return sec;
+  }
+  return null;
+}
+
+/** First index at or after `fromIndex` that is read: not a hidden citation, not in a collapsed section */
+export function nextReadableIndex(doc: NovaDocument, fromIndex: number, f: ReadFilter): number {
   let idx = Math.max(0, fromIndex);
-  if (!skipCitations) return idx;
-  while (idx < doc.tokens.length && (doc.tokens[idx].flags & TokenFlag.Citation)) {
-    idx++;
+  if (!f.skipCitations && f.hidden.length === 0) return idx;
+  while (idx < doc.tokens.length) {
+    const hidden = hiddenSectionAt(f, idx);
+    if (hidden) {
+      idx = hidden.endToken;
+    } else if (f.skipCitations && (doc.tokens[idx].flags & TokenFlag.Citation)) {
+      idx++;
+    } else {
+      break;
+    }
   }
   return idx;
 }
 
-function prevReadableIndex(
-  doc: NovaDocument,
-  fromIndex: number,
-  skipCitations: boolean,
-): number {
+/** Last index at or before `fromIndex` that is read */
+export function prevReadableIndex(doc: NovaDocument, fromIndex: number, f: ReadFilter): number {
   let idx = Math.min(doc.tokens.length - 1, fromIndex);
-  if (!skipCitations) return Math.max(0, idx);
-  while (idx > 0 && (doc.tokens[idx].flags & TokenFlag.Citation)) {
-    idx--;
+  if (!f.skipCitations && f.hidden.length === 0) return Math.max(0, idx);
+  while (idx > 0) {
+    const hidden = hiddenSectionAt(f, idx);
+    if (hidden) {
+      idx = hidden.startToken - 1;
+    } else if (f.skipCitations && (doc.tokens[idx].flags & TokenFlag.Citation)) {
+      idx--;
+    } else {
+      break;
+    }
   }
   return Math.max(0, idx);
 }
@@ -166,6 +193,41 @@ export class ReaderEngine implements IReaderEngine {
   readonly targetRampActive = signal<boolean>(false);
   readonly activeMediaBlock = signal<Block | null>(null);
   readonly highlights = signal<ArticleHighlight[]>([]);
+
+  // ---- v3 foundations: the signals exist, the behaviour arrives with the engine stream ----
+  private readonly _backStack = signal<readonly BackEntry[]>([]);
+  readonly backStack: ReadonlySignal<readonly BackEntry[]> = this._backStack;
+  private readonly _viewRequest = signal<ViewRequest | null>(null);
+  readonly viewRequest: ReadonlySignal<ViewRequest | null> = this._viewRequest;
+  private viewAnchorProvider: (() => ViewAnchor | null) | null = null;
+
+  private readonly _backSections = signal<readonly DocSection[]>([]);
+  readonly backSections: ReadonlySignal<readonly DocSection[]> = this._backSections;
+  /** Sections expanded by hand (ids), on top of the collapse* settings */
+  private readonly expandedSections = signal<ReadonlySet<string>>(new Set());
+  readonly hiddenSections = computed<readonly DocSection[]>(() => {
+    const s = this.settings.value;
+    const expanded = this.expandedSections.value;
+    const active = this._activeSection.value;
+    return this._backSections.value.filter((sec) => {
+      if (expanded.has(sec.id) || active?.id === sec.id) return false;
+      if (sec.kind === 'references') return s.collapseReferences;
+      if (sec.kind === 'comments') return s.collapseComments;
+      return s.collapseAppendix;
+    });
+  });
+  private readonly _activeSection = signal<DocSection | null>(null);
+  readonly activeSection: ReadonlySignal<DocSection | null> = this._activeSection;
+  readonly sectionPrompt = signal<SectionPrompt | null>(null);
+
+  private flashSeq = 0;
+  private readonly _flash = signal<FlashEvent | null>(null);
+  readonly flash: ReadonlySignal<FlashEvent | null> = this._flash;
+  private readonly _nudge = signal<NudgeEvent | null>(null);
+  readonly nudge: ReadonlySignal<NudgeEvent | null> = this._nudge;
+  private readonly _sitting = signal<SittingStats>({ words: 0, activeMs: 0 });
+  readonly sitting: ReadonlySignal<SittingStats> = this._sitting;
+  readonly completion = signal<CompletionEvent | null>(null);
 
   private readonly prefixMs = computed<Float32Array>(() => {
     const d = this.doc.value;
@@ -358,11 +420,11 @@ export class ReaderEngine implements IReaderEngine {
       this.currentIndex.value = 0;
     } else {
       const clamped = Math.max(0, Math.min(doc.tokens.length - 1, restoredIndex));
-      const readable = nextReadableIndex(doc, clamped, this.settings.value.skipCitations);
+      const readable = nextReadableIndex(doc, clamped, this.readFilter());
       this.currentIndex.value =
         readable < doc.tokens.length
           ? readable
-          : prevReadableIndex(doc, clamped, this.settings.value.skipCitations);
+          : prevReadableIndex(doc, clamped, this.readFilter());
     }
 
     this.pausedAtTime = 0;
@@ -397,7 +459,7 @@ export class ReaderEngine implements IReaderEngine {
       this.currentIndex.value = 0;
     }
 
-    const startIdx = nextReadableIndex(d, this.currentIndex.value, this.settings.value.skipCitations);
+    const startIdx = nextReadableIndex(d, this.currentIndex.value, this.readFilter());
     if (startIdx >= d.tokens.length) {
       this.currentIndex.value = 0;
     } else {
@@ -477,9 +539,9 @@ export class ReaderEngine implements IReaderEngine {
     this.lastDismissedMediaToken = null;
 
     const clamped = Math.max(0, Math.min(d.tokens.length - 1, Math.round(index)));
-    let target = nextReadableIndex(d, clamped, this.settings.value.skipCitations);
+    let target = nextReadableIndex(d, clamped, this.readFilter());
     if (target >= d.tokens.length) {
-      target = prevReadableIndex(d, clamped, this.settings.value.skipCitations);
+      target = prevReadableIndex(d, clamped, this.readFilter());
     }
     this.currentIndex.value = target;
     this.readingPosition.value = null;
@@ -515,12 +577,12 @@ export class ReaderEngine implements IReaderEngine {
     if (delta === 1) {
       const chunk = s.chunkSize > 1 ? this.activeChunk.value : null;
       const baseNext = chunk ? chunk.endToken : cur + 1;
-      const next = nextReadableIndex(d, baseNext, s.skipCitations);
-      target = next < d.tokens.length ? next : prevReadableIndex(d, d.tokens.length - 1, s.skipCitations);
+      const next = nextReadableIndex(d, baseNext, this.readFilter());
+      target = next < d.tokens.length ? next : prevReadableIndex(d, d.tokens.length - 1, this.readFilter());
     } else {
       const chunk = s.chunkSize > 1 ? this.activeChunk.value : null;
       const basePrev = chunk ? chunk.startToken - 1 : cur - 1;
-      const prev = prevReadableIndex(d, Math.max(0, basePrev), s.skipCitations);
+      const prev = prevReadableIndex(d, Math.max(0, basePrev), this.readFilter());
       if (s.chunkSize > 1) {
         const pool = s.chunkSize === 2 ? d.chunks2 : d.chunks3;
         const prevChunk = findChunkAt(pool, prev);
@@ -577,7 +639,7 @@ export class ReaderEngine implements IReaderEngine {
       if (found >= 0) {
         this.currentIndex.value = found;
       } else {
-        this.currentIndex.value = prevReadableIndex(d, d.tokens.length - 1, s.skipCitations);
+        this.currentIndex.value = prevReadableIndex(d, d.tokens.length - 1, this.readFilter());
       }
     }
 
@@ -610,9 +672,9 @@ export class ReaderEngine implements IReaderEngine {
       rawTarget = sentStart;
     }
 
-    let target = nextReadableIndex(d, rawTarget, s.skipCitations);
+    let target = nextReadableIndex(d, rawTarget, this.readFilter());
     if (target >= d.tokens.length) {
-      target = prevReadableIndex(d, rawTarget, s.skipCitations);
+      target = prevReadableIndex(d, rawTarget, this.readFilter());
     }
 
     this.currentIndex.value = target;
@@ -771,10 +833,60 @@ export class ReaderEngine implements IReaderEngine {
         if (cur + 1 >= d.tokens.length) {
           return;
         }
-        this.currentIndex.value = nextReadableIndex(d, cur + 1, this.settings.value.skipCitations);
+        this.currentIndex.value = nextReadableIndex(d, cur + 1, this.readFilter());
       }
       this.play();
     }
+  }
+
+  /** What stepping and playback skip: hidden citations and collapsed sections */
+  private readFilter(): ReadFilter {
+    return { skipCitations: this.settings.value.skipCitations, hidden: this.hiddenSections.value };
+  }
+
+  registerViewAnchorProvider(fn: (() => ViewAnchor | null) | null): void {
+    this.viewAnchorProvider = fn;
+  }
+
+  /** Foundations stub: view-only jumps arrive with the engine stream */
+  peek(_token: number, _reason: JumpReason, _opts?: { endToken?: number; fromToken?: number }): void {
+    void this.viewAnchorProvider;
+  }
+
+  /** Foundations stub: behaves like seekToToken until peek exists */
+  navigate(token: number, _reason: JumpReason): void {
+    this.seekToToken(token);
+  }
+
+  /** Foundations stub */
+  goBack(): BackEntry | null {
+    return null;
+  }
+
+  expandSection(id: string): void {
+    if (this.expandedSections.value.has(id)) return;
+    this.expandedSections.value = new Set([...this.expandedSections.value, id]);
+  }
+
+  collapseSection(id: string): void {
+    if (!this.expandedSections.value.has(id)) return;
+    const next = new Set(this.expandedSections.value);
+    next.delete(id);
+    this.expandedSections.value = next;
+  }
+
+  /** Foundations stub: reading a collapsed section arrives with the engine stream */
+  playSection(_id: string): void {
+    this.sectionPrompt.value = null;
+  }
+
+  dismissSectionPrompt(): void {
+    this.sectionPrompt.value = null;
+  }
+
+  signalFlash(kind: FlashKind, source: 'key' | 'pointer'): void {
+    this.flashSeq += 1;
+    this._flash.value = { seq: this.flashSeq, kind, source };
   }
 
   dispose(): void {
@@ -871,13 +983,13 @@ export class ReaderEngine implements IReaderEngine {
 
     if (this.firstTickPending) {
       this.firstTickPending = false;
-      idx = nextReadableIndex(d, idx, s.skipCitations);
+      idx = nextReadableIndex(d, idx, this.readFilter());
     } else {
       const prevChunk = s.chunkSize > 1 ? this.activeChunk.value : null;
       const stepEnd = prevChunk && prevChunk.startToken <= idx && idx < prevChunk.endToken
         ? prevChunk.endToken
         : idx + 1;
-      idx = nextReadableIndex(d, stepEnd, s.skipCitations);
+      idx = nextReadableIndex(d, stepEnd, this.readFilter());
     }
 
     // Handle media tokens during RSVP / Split playback
@@ -888,13 +1000,13 @@ export class ReaderEngine implements IReaderEngine {
         const block = findBlockById(d, tok.blockId);
         const policy = block ? getMediaPolicy(block, s) : 'skip';
         if (policy === 'skip') {
-          idx = nextReadableIndex(d, idx + 1, s.skipCitations);
+          idx = nextReadableIndex(d, idx + 1, this.readFilter());
           continue;
         }
         if (policy === 'pause-card' && block && this.lastDismissedMediaToken !== idx) {
           this.lastDismissedMediaToken = idx;
           this.activeMediaBlock.value = block;
-          const afterMedia = nextReadableIndex(d, idx + 1, s.skipCitations);
+          const afterMedia = nextReadableIndex(d, idx + 1, this.readFilter());
           this.currentIndex.value =
             afterMedia < d.tokens.length ? afterMedia : idx;
           this.pause();
@@ -905,7 +1017,7 @@ export class ReaderEngine implements IReaderEngine {
     }
 
     if (idx >= d.tokens.length) {
-      this.currentIndex.value = prevReadableIndex(d, d.tokens.length - 1, s.skipCitations);
+      this.currentIndex.value = prevReadableIndex(d, d.tokens.length - 1, this.readFilter());
       this.pause();
       return null;
     }

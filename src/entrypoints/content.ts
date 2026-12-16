@@ -3,6 +3,7 @@ import { ReaderEngine } from '../engine/reader-engine';
 import { assembleDocument } from '../ingestion/assemble';
 import { captureLiveDom } from '../ingestion/dom-capture';
 import { ingestHtml } from '../ingestion/html-ingestor';
+import { HIGHLIGHT_NAMES } from '../shared/constants';
 import { buildFontFacesCss } from '../shared/font-faces';
 import { revealTextInPage, sameDocumentUrl } from '../shared/find-on-page';
 import type { RuntimeMessage } from '../shared/types';
@@ -32,9 +33,7 @@ function ensureFontFacesInjected(): void {
 function clearCssHighlights(): void {
   if (typeof CSS === 'undefined' || !('highlights' in CSS)) return;
   const registry = (CSS as unknown as { highlights?: { delete: (k: string) => boolean } }).highlights;
-  registry?.delete('nova-active-word');
-  registry?.delete('nova-active-sentence');
-  registry?.delete('nova-user-highlights');
+  for (const name of HIGHLIGHT_NAMES) registry?.delete(name);
 }
 
 function removeBackButton(): void {
@@ -54,7 +53,7 @@ function closeOverlay(): void {
   clearCssHighlights();
 }
 
-async function openOverlay(docId: string): Promise<{ ok: boolean; error?: string }> {
+async function openOverlay(docId: string, startToken?: number): Promise<{ ok: boolean; error?: string }> {
   closeOverlay();
 
   const doc = await storageClient.getDocument(docId);
@@ -97,6 +96,10 @@ async function openOverlay(docId: string): Promise<{ ok: boolean; error?: string
   }
 
   await engine.loadDocument(doc, fallbackIndex);
+  // "Read from here": start at the given word instead of the saved place
+  if (typeof startToken === 'number' && startToken >= 0 && startToken < doc.tokens.length) {
+    engine.seekToToken(startToken);
+  }
 
   const handleClose = () => {
     closeOverlay();
@@ -227,7 +230,7 @@ if (!winRecord[CONTENT_LOADED_KEY]) {
     }
 
     if (message.type === 'NOVA_OPEN_OVERLAY') {
-      void openOverlay(message.docId)
+      void openOverlay(message.docId, message.startToken)
         .then((res) => sendResponse(res))
         .catch((err: unknown) =>
           sendResponse({

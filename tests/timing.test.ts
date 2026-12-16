@@ -78,7 +78,8 @@ describe('migrateV1Settings', () => {
     const stored = { ...v2Defaults, wpm: 420, skipCitations: true, proseFontSize: 21, keyPause: 'p' };
 
     const migrated = migrateV1Settings(stored);
-    expect(migrated).toEqual({ ...DEFAULT_SETTINGS, wpm: 420, skipCitations: true, proseFontSize: 21, keyPause: 'p' });
+    // The v2 key settings are consumed (they live in the keymap now)
+    expect(migrated).toEqual({ ...DEFAULT_SETTINGS, wpm: 420, skipCitations: true, proseFontSize: 21 });
     expect(migrated.settingsVersion).toBe(SETTINGS_VERSION);
 
     // New keys are validated, kept, and stable through store -> load
@@ -139,7 +140,7 @@ describe('migrateV1Settings', () => {
     expect(custom.customOrpColor).toBe('#ff00aa');
 
     expect(migrateV1Settings({ fontFamily: 'Segoe UI, sans-serif' }).fontFamily).toBe('system');
-    expect(migrateV1Settings({ fontFamily: 'Georgia, sans-serif' }).fontFamily).toBe('atkinson');
+    expect(migrateV1Settings({ fontFamily: 'Georgia, sans-serif' }).fontFamily).toBe('atkinson-next');
   });
 });
 
@@ -386,6 +387,9 @@ describe('settings-store debounce and migration', () => {
     expect(loaded.targetWpmRampMinutes).toBe(5);
     expect(loaded.theme).toBe('dark');
 
+    // The legacy settings were stored under the v3 key on load
+    expect((await chrome.storage.sync.get('novaSettingsV3')).novaSettingsV3).toMatchObject({ wpm: 420, theme: 'dark' });
+
     const setSpy = vi.spyOn(chrome.storage.sync, 'set');
     updateSettings({ wpm: 430 });
     updateSettings({ wpm: 440 });
@@ -402,8 +406,7 @@ describe('settings-store debounce and migration', () => {
     expect(setSpy).toHaveBeenCalledTimes(1);
     expect(setSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        novaSettings: expect.objectContaining({ wpm: 450 }),
-        rsvpSettings: expect.objectContaining({ wpm: 450 }),
+        novaSettingsV3: expect.objectContaining({ wpm: 450 }),
       }),
     );
 

@@ -71,3 +71,28 @@ export const SHORT_UNITS = new Set<string>([
 export const UNIT_PREFIX_LABELS = new Set<string>([
   'fig.', 'figs.', 'eq.', 'eqs.', 'sec.', 'ch.', 'p.', 'pp.', 'vol.', 'no.',
 ]);
+
+/** chrome.storage keys. v2 wrote the settings to both legacy keys; v3 only reads them once. */
+export const STORAGE_KEYS = {
+  /** sync: flat settings, without key bindings */
+  settings: 'novaSettingsV3',
+  /** sync: { v: 1, overrides: Keymap } */
+  keymap: 'novaKeymap',
+  /** sync, v2 and older: read once for migration, never written */
+  legacySettings: ['novaSettings', 'rsvpSettings'],
+  /** local: reading statistics; the background worker is the only writer */
+  stats: 'novaStats',
+  /** local: small UI state (advanced toggle, collapsed groups) */
+  uiState: 'novaUiState',
+} as const;
+
+/** Every CSS highlight the reader registers; the overlay clears them all on close */
+export const HIGHLIGHT_NAMES = [
+  'nova-active-word',
+  'nova-active-sentence',
+  'nova-user-highlights',
+  'nova-search-hit',
+  'nova-search-active',
+  'nova-peek-target',
+] as const;
+export type HighlightName = (typeof HIGHLIGHT_NAMES)[number];

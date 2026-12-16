@@ -1,52 +1,102 @@
 import { signal, type ReadonlySignal } from '@preact/signals';
-import {
-  DEFAULT_SETTINGS,
-  migrateV1Settings,
-  type NovaSettings,
-} from '../shared/settings';
+import { STORAGE_KEYS } from '../shared/constants';
+import { migrateLegacyKeys, sanitizeKeymap, type Keymap } from '../shared/keymap';
+import { DEFAULT_SETTINGS, validateSettings, type NovaSettings } from '../shared/settings';
+import type { ActionId } from '../shared/actions';
 
 const SYNC_DEBOUNCE_MS = 500;
+const KEYMAP_VERSION = 1;
 
 const _settings = signal<NovaSettings>({ ...DEFAULT_SETTINGS });
+const _keymap = signal<Keymap>({});
 
 export const settingsSignal: ReadonlySignal<NovaSettings> = _settings;
+/** Key overrides (see shared/keymap.ts); empty means every action has its default keys */
+export const keymapSignal: ReadonlySignal<Keymap> = _keymap;
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let listenerAttached = false;
 let lastWrittenJson = '';
+let settingsDirty = false;
+let keymapDirty = false;
 
-function extractRawSettings(stored: Record<string, unknown> | undefined): Record<string, unknown> | null {
-  if (!stored) return null;
-  const candidate = stored.novaSettings ?? stored.rsvpSettings;
-  if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
-    return candidate as Record<string, unknown>;
-  }
-  return null;
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
+
+export interface LoadedSettings {
+  settings: NovaSettings;
+  keymap: Keymap;
+  /** Came from the v2 keys: store it under the v3 keys */
+  migrated: boolean;
+}
+
+/**
+ * Settings and keymap from whatever chrome.storage.sync holds. The v3 keys win; the
+ * v2 keys are only used while no v3 settings exist (first run after the update).
+ * A v2 install on another synced machine keeps rewriting the v2 keys and drops what
+ * it doesn't know, which is why v3 never reads them again once it has its own.
+ */
+export function readStoredSettings(stored: Record<string, unknown> | undefined): LoadedSettings {
+  const v3 = asRecord(stored?.[STORAGE_KEYS.settings]);
+  const storedKeymap = asRecord(stored?.[STORAGE_KEYS.keymap]);
+  if (v3) {
+    return { settings: validateSettings(v3), keymap: sanitizeKeymap(storedKeymap?.overrides), migrated: false };
+  }
+  const legacy = asRecord(stored?.[STORAGE_KEYS.legacySettings[0]]) ?? asRecord(stored?.[STORAGE_KEYS.legacySettings[1]]);
+  if (legacy) {
+    return {
+      settings: validateSettings(legacy),
+      keymap: storedKeymap ? sanitizeKeymap(storedKeymap.overrides) : migrateLegacyKeys(legacy),
+      migrated: true,
+    };
+  }
+  return { settings: { ...DEFAULT_SETTINGS }, keymap: sanitizeKeymap(storedKeymap?.overrides), migrated: false };
+}
+
+export const SETTINGS_STORAGE_KEYS: string[] = [
+  STORAGE_KEYS.settings,
+  STORAGE_KEYS.keymap,
+  ...STORAGE_KEYS.legacySettings,
+];
 
 function handleStorageChanged(
   changes: Record<string, chrome.storage.StorageChange>,
   areaName: string,
 ): void {
   if (areaName !== 'sync') return;
-  const change = changes.novaSettings ?? changes.rsvpSettings;
-  if (!change || !change.newValue || typeof change.newValue !== 'object') return;
-  const migrated = migrateV1Settings(change.newValue as Record<string, unknown>);
-  const json = JSON.stringify(migrated);
-  if (json === lastWrittenJson && json === JSON.stringify(_settings.value)) {
-    return;
+  const change = changes[STORAGE_KEYS.settings];
+  const next = asRecord(change?.newValue);
+  if (next) {
+    const validated = validateSettings(next);
+    const json = JSON.stringify(validated);
+    if (!(json === lastWrittenJson && json === JSON.stringify(_settings.value))) {
+      _settings.value = validated;
+    }
   }
-  _settings.value = migrated;
+  const keymapChange = changes[STORAGE_KEYS.keymap];
+  if (keymapChange) {
+    const overrides = sanitizeKeymap(asRecord(keymapChange.newValue)?.overrides);
+    const json = JSON.stringify(overrides);
+    if (json !== JSON.stringify(_keymap.value)) _keymap.value = overrides;
+  }
 }
 
 export async function initSettingsStore(): Promise<NovaSettings> {
   if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
     try {
-      const stored = await chrome.storage.sync.get(['novaSettings', 'rsvpSettings']);
-      const raw = extractRawSettings(stored);
-      _settings.value = raw ? migrateV1Settings(raw) : { ...DEFAULT_SETTINGS };
+      const stored = await chrome.storage.sync.get(SETTINGS_STORAGE_KEYS);
+      const loaded = readStoredSettings(stored);
+      _settings.value = loaded.settings;
+      _keymap.value = loaded.keymap;
+      if (loaded.migrated) {
+        settingsDirty = true;
+        keymapDirty = true;
+        await flushSettingsSync();
+      }
     } catch {
       _settings.value = { ...DEFAULT_SETTINGS };
+      _keymap.value = {};
     }
 
     if (!listenerAttached && chrome.storage.onChanged) {
@@ -65,15 +115,22 @@ export function flushSettingsSync(): Promise<void> {
   if (typeof chrome === 'undefined' || !chrome.storage?.sync) {
     return Promise.resolve();
   }
-  const snapshot = _settings.value;
-  lastWrittenJson = JSON.stringify(snapshot);
-  return chrome.storage.sync
-    .set({ novaSettings: snapshot, rsvpSettings: snapshot })
-    .catch(() => undefined);
+  // Only the v3 keys are ever written; the v2 keys stay as the old build left them
+  const items: Record<string, unknown> = {};
+  if (settingsDirty || !keymapDirty) {
+    const snapshot = _settings.value;
+    lastWrittenJson = JSON.stringify(snapshot);
+    items[STORAGE_KEYS.settings] = snapshot;
+  }
+  if (keymapDirty) {
+    items[STORAGE_KEYS.keymap] = { v: KEYMAP_VERSION, overrides: _keymap.value };
+  }
+  settingsDirty = false;
+  keymapDirty = false;
+  return chrome.storage.sync.set(items).catch(() => undefined);
 }
 
-export function updateSettings(patch: Partial<NovaSettings>): void {
-  _settings.value = { ..._settings.value, ...patch };
+function scheduleFlush(): void {
   if (debounceTimer !== null) {
     clearTimeout(debounceTimer);
   }
@@ -81,6 +138,27 @@ export function updateSettings(patch: Partial<NovaSettings>): void {
     debounceTimer = null;
     void flushSettingsSync();
   }, SYNC_DEBOUNCE_MS);
+}
+
+export function updateSettings(patch: Partial<NovaSettings>): void {
+  _settings.value = { ..._settings.value, ...patch };
+  settingsDirty = true;
+  scheduleFlush();
+}
+
+/** Replaces all key overrides */
+export function setKeymap(next: Keymap): void {
+  _keymap.value = sanitizeKeymap(next);
+  keymapDirty = true;
+  scheduleFlush();
+}
+
+/** Sets the keys of one action; null goes back to its default keys, [] unbinds it */
+export function setActionKeys(id: ActionId, keys: string[] | null): void {
+  const next: Keymap = { ..._keymap.value };
+  if (keys === null) delete next[id];
+  else next[id] = keys;
+  setKeymap(next);
 }
 
 export function disposeSettingsStore(): void {
@@ -92,4 +170,21 @@ export function disposeSettingsStore(): void {
     chrome.storage.onChanged.removeListener(handleStorageChanged);
     listenerAttached = false;
   }
+}
+
+/** Small per-device UI state (which settings groups are open, the advanced toggle) */
+export async function readUiState(): Promise<Record<string, unknown>> {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return {};
+  try {
+    const stored = await chrome.storage.local.get(STORAGE_KEYS.uiState);
+    return asRecord(stored[STORAGE_KEYS.uiState]) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export async function writeUiState(patch: Record<string, unknown>): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+  const current = await readUiState();
+  await chrome.storage.local.set({ [STORAGE_KEYS.uiState]: { ...current, ...patch } }).catch(() => undefined);
 }

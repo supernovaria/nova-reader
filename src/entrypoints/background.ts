@@ -1,9 +1,11 @@
 import { assembleDocument } from '../ingestion/assemble';
 import { ingestMarkdown } from '../ingestion/markdown-ingestor';
-import { DEFAULT_SETTINGS, migrateV1Settings, type NovaSettings } from '../shared/settings';
+import { STORAGE_KEYS } from '../shared/constants';
+import { DEFAULT_SETTINGS, validateSettings, type NovaSettings } from '../shared/settings';
 import type { ReaderSurface, RuntimeMessage } from '../shared/types';
 import { saveDocument } from '../storage/idb-store';
 import { buildTextFragmentUrl } from '../shared/find-on-page';
+import { readStoredSettings, SETTINGS_STORAGE_KEYS } from '../storage/settings-store';
 import { handleDbRpc } from '../storage/storage-client';
 
 const MENU_READ_SELECTION = 'nova-read-selection';
@@ -22,9 +24,8 @@ let settingsLoaded = false;
 
 async function refreshCachedSettings(): Promise<NovaSettings> {
   try {
-    const stored = await chrome.storage.sync.get(['novaSettings', 'rsvpSettings']);
-    const raw = (stored.novaSettings ?? stored.rsvpSettings) as Record<string, unknown> | undefined;
-    cachedSettings = raw && typeof raw === 'object' ? migrateV1Settings(raw) : { ...DEFAULT_SETTINGS };
+    const stored = await chrome.storage.sync.get(SETTINGS_STORAGE_KEYS);
+    cachedSettings = readStoredSettings(stored).settings;
   } catch {
     cachedSettings = { ...DEFAULT_SETTINGS };
   }
@@ -36,9 +37,9 @@ void refreshCachedSettings();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'sync') return;
-  const change = changes.novaSettings ?? changes.rsvpSettings;
+  const change = changes[STORAGE_KEYS.settings];
   if (change?.newValue && typeof change.newValue === 'object') {
-    cachedSettings = migrateV1Settings(change.newValue as Record<string, unknown>);
+    cachedSettings = validateSettings(change.newValue as Record<string, unknown>);
     settingsLoaded = true;
   }
 });
@@ -346,6 +347,13 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
       );
     return true;
+  }
+
+  // v3 foundations: accepted and acknowledged; the menu and statistics streams fill these in.
+  // (This worker stays the only writer of STORAGE_KEYS.stats.)
+  if (message.type === 'NOVA_MENU_CONTEXT' || message.type === 'NOVA_STATS_ADD') {
+    sendResponse({ ok: true });
+    return false;
   }
 
   return false;

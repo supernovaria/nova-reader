@@ -10,6 +10,7 @@ import { resetDbConnectionForTest } from '../src/storage/idb-store';
 import { disposeSettingsStore, updateSettings } from '../src/storage/settings-store';
 import { tokensToText } from '../src/ui/ContextMenu';
 import { ReaderApp } from '../src/ui/ReaderApp';
+import { closeSearch, searchState } from '../src/ui/search/search-state';
 import { RsvpStage } from '../src/ui/RsvpStage';
 import { TypographyPopover } from '../src/ui/TypographyPopover';
 
@@ -534,6 +535,53 @@ describe('ReaderApp full integration', () => {
     expect(hostBubbleListener).not.toHaveBeenCalled();
 
     window.removeEventListener('keydown', hostBubbleListener);
+  });
+
+  it('overlay: Ctrl+F is claimed before the page or the browser sees it; Escape closes search first', async () => {
+    closeSearch();
+    const onClose = vi.fn();
+    const pageHandler = vi.fn();
+    document.body.addEventListener('keydown', pageHandler);
+    engine.setMode('rsvp');
+    engine.play();
+    render(<ReaderApp engine={engine} rootNode={document} surface="overlay" onClose={onClose} />, container);
+    await flushUi();
+
+    const find = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(find);
+    expect(find.defaultPrevented).toBe(true);
+    expect(pageHandler).not.toHaveBeenCalled();
+    expect(searchState.value.open).toBe(true);
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(searchState.value.open).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    document.body.removeEventListener('keydown', pageHandler);
+  });
+
+  it('keys that belong to the text stage do nothing while RSVP is on screen, and work in Reader', async () => {
+    engine.setMode('rsvp');
+    engine.play();
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    const j = new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(j);
+    expect(j.defaultPrevented).toBe(false);
+
+    engine.pause();
+    engine.setMode('prose');
+    await flushUi();
+    const before = engine.currentIndex.value;
+    const down = new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    await flushUi();
+    // Shift+Down moves the focus line to the next paragraph
+    expect(engine.currentIndex.value).toBeGreaterThan(before);
+    const j2 = new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(j2);
+    expect(j2.defaultPrevented).toBe(true);
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'j', code: 'KeyJ' }));
   });
 
   it('supports client-ingest fallback for local Markdown files and rich HTML pastes', async () => {

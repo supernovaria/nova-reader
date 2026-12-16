@@ -6,6 +6,7 @@ import './popup.css';
 import { ingestFileToDocument, ingestPasteToDocument } from '../ingestion/client-ingest';
 import {
   DEFAULT_SETTINGS,
+  FONT_CHOICES,
   resolveTheme,
   type FontFamilyChoice,
   type NovaSettings,
@@ -20,43 +21,34 @@ import type {
 } from '../shared/types';
 import {
   initSettingsStore,
+  keymapSignal,
+  setActionKeys,
+  setKeymap,
   settingsSignal,
   updateSettings,
 } from '../storage/settings-store';
+import { actionDef, type ActionId } from '../shared/actions';
+import { eventToChord, formatKey, keysFor } from '../shared/keymap';
 import { storageClient } from '../storage/storage-client';
 import { FileDropZone } from '../ui/FileDropZone';
 
 type PopupTab = 'read' | 'paste' | 'settings';
 
-type KeybindField =
-  | 'keyPause'
-  | 'keySlower'
-  | 'keyFaster'
-  | 'keyWordBack'
-  | 'keyWordForward'
-  | 'keyParagraphBack'
-  | 'keyParagraphForward'
-  | 'keyRewindSentence'
-  | 'keyToggleMode'
-  | 'keyBookmark'
-  | 'keyToggleTts'
-  | 'keyToggleTargetRamp'
-  | 'keyToggleCitations';
-
-const KEYBIND_LABELS: ReadonlyArray<{ field: KeybindField; label: string }> = [
-  { field: 'keyPause', label: 'Play / Pause' },
-  { field: 'keySlower', label: 'Slower WPM' },
-  { field: 'keyFaster', label: 'Faster WPM' },
-  { field: 'keyWordBack', label: 'Word Back' },
-  { field: 'keyWordForward', label: 'Word Forward' },
-  { field: 'keyParagraphBack', label: 'Paragraph Back' },
-  { field: 'keyParagraphForward', label: 'Paragraph Forward' },
-  { field: 'keyRewindSentence', label: 'Rewind Sentence' },
-  { field: 'keyToggleMode', label: 'Cycle Mode' },
-  { field: 'keyBookmark', label: 'Bookmark Sentence' },
-  { field: 'keyToggleTts', label: 'Toggle TTS' },
-  { field: 'keyToggleTargetRamp', label: 'Toggle Target Ramp' },
-  { field: 'keyToggleCitations', label: 'Toggle Citations' },
+/** The actions the popup lets you rebind (the full editor lives in All settings) */
+const KEYBIND_ACTIONS: readonly ActionId[] = [
+  'playback.toggle',
+  'speed.slower',
+  'speed.faster',
+  'nav.wordBack',
+  'nav.wordForward',
+  'nav.paragraphBack',
+  'nav.paragraphForward',
+  'nav.rewindSentence',
+  'mode.cycle',
+  'bookmark.sentence',
+  'toggle.tts',
+  'speed.toggleRamp',
+  'toggle.citations',
 ];
 
 const SURFACE_OPTIONS: ReadonlyArray<{ id: ReaderSurface; label: string }> = [
@@ -71,11 +63,6 @@ function getSystemPrefersDark(): boolean {
     return false;
   }
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
-function formatKeyLabel(key: string): string {
-  if (key === ' ') return 'Space';
-  return key;
 }
 
 function openSidePanelSynchronously(windowId: number | undefined): void {
@@ -118,6 +105,7 @@ function clamp(val: number, min: number, max: number): number {
 
 function PopupApp() {
   const settings = settingsSignal.value;
+  const keymap = keymapSignal.value;
 
   const [tab, setTab] = useState<PopupTab>('read');
   const [prefersDark, setPrefersDark] = useState<boolean>(getSystemPrefersDark);
@@ -129,7 +117,7 @@ function PopupApp() {
   const [pasteTitle, setPasteTitle] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [pasteHtml, setPasteHtml] = useState('');
-  const [recordingKey, setRecordingKey] = useState<KeybindField | null>(null);
+  const [recordingKey, setRecordingKey] = useState<ActionId | null>(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -164,17 +152,18 @@ function PopupApp() {
         setRecordingKey(null);
         return;
       }
-      if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') {
-        return;
-      }
-      updateSettings({ [recordingKey]: e.key } as Partial<NovaSettings>);
+      const chord = eventToChord(e);
+      if (!chord) return;
+      // Replaces the first key; the action's other keys stay
+      const rest = keysFor(recordingKey, keymapSignal.value).slice(1).filter((k) => k !== chord);
+      setActionKeys(recordingKey, [chord, ...rest]);
       setRecordingKey(null);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [recordingKey]);
 
-  const resolvedTheme = resolveTheme(settings.theme, prefersDark);
+  const resolvedTheme = resolveTheme(settings.theme, prefersDark, settings.customThemeBg);
 
   const launchDocId = async (docId: string, surface: ReaderSurface, sidePanelAlreadyOpen = false) => {
     if (surface === 'sidepanel') {
@@ -834,27 +823,27 @@ function PopupApp() {
                     })
                   }
                 >
-                  <option value="atkinson">Atkinson Hyperlegible</option>
-                  <option value="literata">Literata Serif</option>
-                  <option value="system">System Sans</option>
-                  <option value="mono">JetBrains Mono</option>
+                  {FONT_CHOICES.map((f) => (
+                    <option key={f.id} value={f.id}>{f.label}</option>
+                  ))}
                 </select>
               </div>
             </div>
 
             <div class="nova-settings-group">
               <div class="nova-popup-section-label">Keybindings</div>
-              {KEYBIND_LABELS.map(({ field, label }) => {
-                const isRec = recordingKey === field;
+              {KEYBIND_ACTIONS.map((id) => {
+                const isRec = recordingKey === id;
+                const keys = keysFor(id, keymap);
                 return (
-                  <div key={field} class="nova-settings-row">
-                    <span>{label}</span>
+                  <div key={id} class="nova-settings-row">
+                    <span>{actionDef(id).label}</span>
                     <button
                       type="button"
                       class={`nova-keybind-btn${isRec ? ' is-recording' : ''}`}
-                      onClick={() => setRecordingKey(isRec ? null : field)}
+                      onClick={() => setRecordingKey(isRec ? null : id)}
                     >
-                      {isRec ? 'Press key…' : formatKeyLabel(settings[field])}
+                      {isRec ? 'Press key…' : keys.length > 0 ? formatKey(keys[0]) : 'None'}
                     </button>
                   </div>
                 );
@@ -864,7 +853,10 @@ function PopupApp() {
             <button
               type="button"
               class="nova-reset-btn"
-              onClick={() => updateSettings({ ...DEFAULT_SETTINGS })}
+              onClick={() => {
+                updateSettings({ ...DEFAULT_SETTINGS });
+                setKeymap({});
+              }}
             >
               Reset Defaults
             </button>

@@ -75,7 +75,7 @@ export function TopHud(props: TopHudProps) {
     doc && activeHeadingIndex >= 0 ? doc.headings[activeHeadingIndex] ?? null : null;
   const docTitle = doc?.meta.title?.trim() || 'Nova Reader';
 
-  const resolvedTheme = resolveTheme(settings.theme, prefersDark);
+  const resolvedTheme = resolveTheme(settings.theme, prefersDark, settings.customThemeBg);
   const currentlyDark = resolvedTheme === 'dark' || resolvedTheme === 'oled';
   const isSystemTheme = settings.theme === 'system';
 

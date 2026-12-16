@@ -1,6 +1,7 @@
 import type { JSX } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
-import { FONT_STACK_MAP, resolveTheme } from '../shared/settings';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { ActionId } from '../shared/actions';
+import { fontStack, resolveTheme } from '../shared/settings';
 import type {
   IReaderEngine,
   LineNav,
@@ -23,6 +24,17 @@ import { RsvpStage } from './RsvpStage';
 import { SplitStage } from './SplitStage';
 import { TopHud } from './TopHud';
 import { TypographyPopover } from './TypographyPopover';
+import { HoverCardLayer } from './cards/HoverCardLayer';
+import { CompletionReward } from './feedback/CompletionReward';
+import { NudgeCue } from './feedback/NudgeCue';
+import { SectionCard } from './feedback/SectionCard';
+import { useKeyDispatcher, type ActionHandler } from './keys/useKeyDispatcher';
+import { keyHelpOpen, settingsSheetOpen } from './overlay-state';
+import { SearchPanel } from './search/SearchPanel';
+import { closeSearch, openSearch, searchState, stepSearch } from './search/search-state';
+import { KeyHelp } from './settings/KeyHelp';
+import { SettingsSheet } from './settings/SettingsSheet';
+import type { StageHandle } from './stage-handle';
 
 export interface ReaderAppProps {
   engine: IReaderEngine;
@@ -46,40 +58,6 @@ function getSystemPrefersDark(): boolean {
 
 function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
-}
-
-function isEditableTarget(e: KeyboardEvent): boolean {
-  const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-  const rawTarget = (path[0] ?? e.target) as Node | null;
-  if (!rawTarget || !(rawTarget instanceof Element)) return false;
-
-  const tag = rawTarget.tagName.toLowerCase();
-  if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-    return true;
-  }
-  if ((rawTarget as HTMLElement).isContentEditable) {
-    return true;
-  }
-  return Boolean(rawTarget.closest('[contenteditable=""], [contenteditable="true"]'));
-}
-
-function matchesBinding(eventKey: string, binding: string): boolean {
-  if (!binding) return false;
-  if (binding === ' ') {
-    return eventKey === ' ' || eventKey === 'Spacebar';
-  }
-  if (binding.length === 1 && eventKey.length === 1) {
-    return eventKey.toLowerCase() === binding.toLowerCase();
-  }
-  return eventKey === binding;
-}
-
-function stopEvent(e: KeyboardEvent): void {
-  e.preventDefault();
-  e.stopPropagation();
-  if (typeof e.stopImmediatePropagation === 'function') {
-    e.stopImmediatePropagation();
-  }
 }
 
 export function ReaderApp(props: ReaderAppProps) {
@@ -223,227 +201,197 @@ export function ReaderApp(props: ReaderAppProps) {
     };
   }, [onFilesSelected, doc]);
 
-  // Keyboard Capture Controller
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const capture = surface === 'overlay';
+  // Keyboard: every shortcut is an action (shared/actions.ts) resolved by the dispatcher
+  const stageHandleRef = useRef<StageHandle | null>(null);
+  /** The text stage's own keys stay out of the way of menus, palettes and dialogs */
+  const stage = (): StageHandle | null =>
+    rootNode.querySelector('.nova-context-menu, .nova-command-palette, [role="dialog"]')
+      ? null
+      : stageHandleRef.current;
+  const withStage = (fn: (h: StageHandle) => void) => (): boolean => {
+    const h = stage();
+    if (!h) return false;
+    fn(h);
+    return true;
+  };
+  const changeTextSize = (dir: 1 | -1) => {
+    // Only the reading text changes, never the UI; ProseStage keeps your place while it reflows.
+    const s = engine.settings.value;
+    const curMode = engine.mode.value;
+    const rsvpVisible =
+      curMode === 'split' ||
+      (curMode === 'rsvp' && (engine.playing.value || !s.showProseOnPause));
+    if (rsvpVisible) {
+      updateSettings({ rsvpFontSize: clamp(s.rsvpFontSize + dir * 4, 24, 110) });
+    } else {
+      updateSettings({ proseFontSize: clamp(s.proseFontSize + dir * 1, 14, 32) });
+    }
+  };
+  const moveCard = (delta: 1 | -1) => {
+    const prompt = engine.sectionPrompt.value;
+    if (!prompt || prompt.sections.length === 0) return false;
+    const n = prompt.sections.length;
+    engine.sectionPrompt.value = { ...prompt, selected: (prompt.selected + delta + n) % n };
+    return true;
+  };
+  const closeTopmost = (): boolean => {
+    if (contextMenu) {
+      setContextMenu(null);
+      return true;
+    }
+    if (paletteOpen) {
+      setPaletteOpen(false);
+      return true;
+    }
+    if (keyHelpOpen.value) {
+      keyHelpOpen.value = false;
+      return true;
+    }
+    if (settingsSheetOpen.value) {
+      settingsSheetOpen.value = false;
+      return true;
+    }
+    if (searchState.value.open) {
+      closeSearch();
+      return true;
+    }
+    if (engine.sectionPrompt.value) {
+      engine.dismissSectionPrompt();
+      return true;
+    }
+    if (engine.activeMediaBlock.value) {
+      engine.dismissMediaCard(false);
+      return true;
+    }
+    if (typoOpen || highlightsOpen) {
+      setTypoOpen(false);
+      setHighlightsOpen(false);
+      return true;
+    }
+    if (preview) {
+      setPreview(null);
+      return true;
+    }
+    if (fileDragActive) {
+      setFileDragActive(false);
+      return true;
+    }
+    if (onClose) {
+      onClose();
+      return true;
+    }
+    return false;
+  };
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      // Cmd/Ctrl + K toggles Command Palette regardless of focus target
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
-        stopEvent(e);
-        setTypoOpen(false);
-        setHighlightsOpen(false);
-        setPaletteOpen((prev) => !prev);
-        return;
+  const handlers: Partial<Record<ActionId, ActionHandler>> = {
+    'playback.toggle': () => {
+      if (engine.activeMediaBlock.value) engine.dismissMediaCard(true);
+      else engine.togglePause();
+    },
+    // Pauses in place: RSVP keeps showing the current word (with faint context)
+    // instead of switching to the full text like Space does.
+    'playback.toggleInPlace': () => {
+      if (engine.activeMediaBlock.value) {
+        engine.dismissMediaCard(true);
+      } else if (engine.playing.value) {
+        setPausedInPlace(true);
+        engine.pause();
+      } else {
+        // The word is already on screen: a short beat (just past the 140 ms context
+        // fade-out), counted from this keypress, then continue.
+        engine.play(pausedInPlace ? { resumeHoldMs: 220 } : undefined);
       }
+    },
+    'speed.slower': () => engine.adjustSpeed(-engine.settings.value.wpmStep),
+    'speed.faster': () => engine.adjustSpeed(engine.settings.value.wpmStep),
+    'speed.toggleRamp': () => engine.toggleTargetRamp(),
+    'nav.wordBack': () => engine.stepWord(-1),
+    'nav.wordForward': () => engine.stepWord(1),
+    'nav.paragraphBack': () => engine.stepParagraph(-1),
+    'nav.paragraphForward': () => engine.stepParagraph(1),
+    'reader.lineUp': withStage((h) => h.moveLine(-1, false)),
+    'reader.lineDown': withStage((h) => h.moveLine(1, false)),
+    'reader.paragraphBack': withStage((h) => h.moveLine(-1, true)),
+    'reader.paragraphForward': withStage((h) => h.moveLine(1, true)),
+    'reader.jumpToLine': withStage((h) => h.jumpToLine()),
+    'nav.rewindSentence': () => engine.rewindSentence(),
+    'nav.goBack': () => {
+      if (!stage() || !lineNav?.canGoBack) return false;
+      lineNav.goBack();
+      return true;
+    },
+    'scroll.glideDown': () => {
+      const h = stage();
+      if (!h) return false;
+      h.glide(1);
+      return () => stageHandleRef.current?.glide(0);
+    },
+    'scroll.glideUp': () => {
+      const h = stage();
+      if (!h) return false;
+      h.glide(-1);
+      return () => stageHandleRef.current?.glide(0);
+    },
+    'scroll.halfPageDown': withStage((h) => h.scrollByViewport(0.5)),
+    'scroll.halfPageUp': withStage((h) => h.scrollByViewport(-0.5)),
+    'scroll.top': withStage((h) => h.scrollToEdge('top')),
+    'scroll.bottom': withStage((h) => h.scrollToEdge('bottom')),
+    'mode.cycle': () => {
+      const curIdx = MODE_CYCLE.indexOf(engine.mode.value);
+      engine.setMode(MODE_CYCLE[(curIdx + 1) % MODE_CYCLE.length]);
+    },
+    'mode.rsvp': () => engine.setMode('rsvp'),
+    'mode.guided': () => engine.setMode('guided'),
+    'mode.split': () => engine.setMode('split'),
+    'mode.reader': () => engine.setMode('prose'),
+    'text.smaller': () => changeTextSize(-1),
+    'text.larger': () => changeTextSize(1),
+    'toggle.citations': () => engine.toggleSkipCitations(),
+    'toggle.tts': () => engine.toggleTts(),
+    'bookmark.sentence': () => void engine.bookmarkCurrentSentence(),
+    'palette.open': () => {
+      setTypoOpen(false);
+      setHighlightsOpen(false);
+      setPaletteOpen((prev) => !prev);
+    },
+    'search.open': () => openSearch(),
+    'search.next': () => stepSearch(1),
+    'search.prev': () => stepSearch(-1),
+    'search.stepNext': () => stepSearch(1),
+    'search.stepPrev': () => stepSearch(-1),
+    'settings.open': () => {
+      settingsSheetOpen.value = !settingsSheetOpen.value;
+    },
+    'help.keys': () => {
+      keyHelpOpen.value = !keyHelpOpen.value;
+    },
+    // Filled in by the hover card layer
+    'hover.show': () => false,
+    'card.prev': () => moveCard(-1),
+    'card.next': () => moveCard(1),
+    'card.confirm': () => {
+      const prompt = engine.sectionPrompt.value;
+      const picked = prompt?.sections[prompt.selected];
+      if (!picked) return false;
+      engine.playSection(picked.id);
+      return true;
+    },
+    'ui.close': closeTopmost,
+  };
 
-      if (e.key === 'Escape') {
-        if (contextMenu) {
-          stopEvent(e);
-          setContextMenu(null);
-          return;
-        }
-        if (paletteOpen) {
-          stopEvent(e);
-          setPaletteOpen(false);
-          return;
-        }
-        if (engine.activeMediaBlock.value) {
-          stopEvent(e);
-          engine.dismissMediaCard(false);
-          return;
-        }
-        if (typoOpen || highlightsOpen) {
-          stopEvent(e);
-          setTypoOpen(false);
-          setHighlightsOpen(false);
-          return;
-        }
-        if (preview) {
-          stopEvent(e);
-          setPreview(null);
-          return;
-        }
-        if (fileDragActive) {
-          stopEvent(e);
-          setFileDragActive(false);
-          return;
-        }
-        if (onClose) {
-          stopEvent(e);
-          onClose();
-          return;
-        }
-        return;
-      }
+  useKeyDispatcher({
+    engine,
+    getScope: () => (engine.sectionPrompt.value ? 'card' : searchState.value.open ? 'search' : 'reader'),
+    isModalOpen: () => paletteOpen || Boolean(contextMenu),
+    handlers,
+  });
 
-      // Let CommandPalette / context menu handle arrow navigation, Enter, and typing when open
-      if (paletteOpen || contextMenu) {
-        return;
-      }
-
-      // Allow normal typing / slider interaction inside inputs and editable elements
-      if (isEditableTarget(e)) {
-        return;
-      }
-
-      // Do not hijack browser shortcuts with modifier keys
-      if (e.ctrlKey || e.metaKey || e.altKey) {
-        return;
-      }
-
-      const s = engine.settings.value;
-
-      // Reader mode: ProseStage owns Up/Down (line) and Shift+Up/Down (paragraph) scrolling
-      if (engine.mode.value === 'prose' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyPause)) {
-        stopEvent(e);
-        if (engine.activeMediaBlock.value) {
-          engine.dismissMediaCard(true);
-        } else {
-          engine.togglePause();
-        }
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keySlower)) {
-        stopEvent(e);
-        engine.adjustSpeed(-s.wpmStep);
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyFaster)) {
-        stopEvent(e);
-        engine.adjustSpeed(s.wpmStep);
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyWordBack)) {
-        stopEvent(e);
-        engine.stepWord(-1);
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyWordForward)) {
-        stopEvent(e);
-        engine.stepWord(1);
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyParagraphBack)) {
-        stopEvent(e);
-        engine.stepParagraph(-1);
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyParagraphForward)) {
-        stopEvent(e);
-        engine.stepParagraph(1);
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyRewindSentence)) {
-        stopEvent(e);
-        engine.rewindSentence();
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyToggleMode)) {
-        stopEvent(e);
-        const curIdx = MODE_CYCLE.indexOf(engine.mode.value);
-        const nextMode = MODE_CYCLE[(curIdx + 1) % MODE_CYCLE.length];
-        engine.setMode(nextMode);
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyBookmark)) {
-        stopEvent(e);
-        void engine.bookmarkCurrentSentence();
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyToggleTts)) {
-        stopEvent(e);
-        engine.toggleTts();
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyToggleTargetRamp)) {
-        stopEvent(e);
-        engine.toggleTargetRamp();
-        return;
-      }
-
-      if (matchesBinding(e.key, s.keyToggleCitations)) {
-        stopEvent(e);
-        engine.toggleSkipCitations();
-        return;
-      }
-
-      // 1-4 switch mode, in bottom-bar order: RSVP, Guided, Split, Reader
-      const modeByDigit: Record<string, ReaderMode> = { '1': 'rsvp', '2': 'guided', '3': 'split', '4': 'prose' };
-      if (modeByDigit[e.key]) {
-        stopEvent(e);
-        engine.setMode(modeByDigit[e.key]);
-        return;
-      }
-
-      // Alternate keys: ',' slower, '.' play / pause, '/' faster
-      if (e.key === ',' || e.key === '/') {
-        stopEvent(e);
-        engine.adjustSpeed(e.key === '/' ? s.wpmStep : -s.wpmStep);
-        return;
-      }
-      // '.' pauses in place: RSVP keeps showing the current word (with faint context)
-      // instead of switching to the full text like Space does.
-      if (e.key === '.') {
-        stopEvent(e);
-        if (engine.activeMediaBlock.value) {
-          engine.dismissMediaCard(true);
-        } else if (engine.playing.value) {
-          setPausedInPlace(true);
-          engine.pause();
-        } else {
-          // The word is already on screen: a short beat (just past the 140 ms context
-          // fade-out), counted from this keypress, then continue.
-          engine.play(pausedInPlace ? { resumeHoldMs: 220 } : undefined);
-        }
-        return;
-      }
-
-      // Text size: '-' / '=' (no modifiers) and '[' / ']'. Only the reading text
-      // changes, never the UI; ProseStage keeps your place while it reflows.
-      if (e.key === '[' || e.key === ']' || e.key === '-' || e.key === '=') {
-        stopEvent(e);
-        const dir = e.key === '[' || e.key === '-' ? -1 : 1;
-        const curMode = engine.mode.value;
-        const isPlaying = engine.playing.value;
-        const rsvpVisible =
-          curMode === 'split' ||
-          (curMode === 'rsvp' && (isPlaying || !s.showProseOnPause));
-
-        if (rsvpVisible) {
-          updateSettings({ rsvpFontSize: clamp(s.rsvpFontSize + dir * 4, 24, 110) });
-        } else {
-          updateSettings({ proseFontSize: clamp(s.proseFontSize + dir * 1, 14, 32) });
-        }
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown, { capture });
-    return () => window.removeEventListener('keydown', onKeyDown, { capture });
-  }, [surface, engine, paletteOpen, typoOpen, highlightsOpen, preview, fileDragActive, onClose, contextMenu]);
-
-  const resolvedTheme = resolveTheme(settings.theme, systemPrefersDark);
+  const resolvedTheme = resolveTheme(settings.theme, systemPrefersDark, settings.customThemeBg);
   const anyOverlayOpen = typoOpen || highlightsOpen || paletteOpen || Boolean(contextMenu);
   const calm = Boolean(doc) && !anyOverlayOpen && !nearChrome && (playing || pointerIdle);
 
   const shellStyle: JSX.CSSProperties & Record<string, string | number> = {
-    '--nova-font-active': FONT_STACK_MAP[settings.fontFamily] ?? FONT_STACK_MAP.atkinson,
+    '--nova-font-active': fontStack(settings.fontFamily),
     '--nova-rsvp-size': `${settings.rsvpFontSize}px`,
     '--nova-prose-size': `${settings.proseFontSize}px`,
     '--nova-prose-measure': `${settings.proseMeasureCh}ch`,
@@ -507,6 +455,7 @@ export function ReaderApp(props: ReaderAppProps) {
         onShowPreview={setPreview}
         onContextMenuRequest={handleContextMenuRequest}
         onLineNavChange={setLineNav}
+        handleRef={stageHandleRef}
       />
     ) : (
       <RsvpStage engine={engine} rootNode={rootNode} />
@@ -518,6 +467,7 @@ export function ReaderApp(props: ReaderAppProps) {
         onShowPreview={setPreview}
         onContextMenuRequest={handleContextMenuRequest}
         onLineNavChange={setLineNav}
+        handleRef={stageHandleRef}
       />;
   } else {
     // 'guided' and 'prose' both use ProseStage
@@ -527,6 +477,7 @@ export function ReaderApp(props: ReaderAppProps) {
         onShowPreview={setPreview}
         onContextMenuRequest={handleContextMenuRequest}
         onLineNavChange={setLineNav}
+        handleRef={stageHandleRef}
       />;
   }
 
@@ -599,6 +550,11 @@ export function ReaderApp(props: ReaderAppProps) {
           onShowOnPage={handleShowOnPage}
         />
         <MediaInspector engine={engine} />
+        <HoverCardLayer engine={engine} stageRef={stageHandleRef} />
+        <SectionCard engine={engine} />
+        <NudgeCue engine={engine} />
+        <CompletionReward engine={engine} />
+        <SearchPanel engine={engine} stageRef={stageHandleRef} />
       </main>
 
       <ControlBar
@@ -616,6 +572,8 @@ export function ReaderApp(props: ReaderAppProps) {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
       />
+      <SettingsSheet engine={engine} />
+      <KeyHelp engine={engine} />
     </div>
   );
 }

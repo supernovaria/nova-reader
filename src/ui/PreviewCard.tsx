@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { HoverContent } from './cards/HoverCard';
 
 export interface PreviewInfo {
   rect: DOMRect;
@@ -7,6 +8,8 @@ export interface PreviewInfo {
   url?: string;
   /** Figure preview (in-page links to figures) */
   imageSrc?: string;
+  /** Typed content for the shared hover card (ui/cards); optional until it replaces this card */
+  content?: HoverContent;
 }
 
 export function PreviewCard({

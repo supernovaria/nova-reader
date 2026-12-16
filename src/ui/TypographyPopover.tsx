@@ -1,5 +1,5 @@
 import { useEffect } from 'preact/hooks';
-import type { FontFamilyChoice } from '../shared/settings';
+import { FONT_CHOICES, FONT_STACK_MAP, type FontFamilyChoice } from '../shared/settings';
 import type { IReaderEngine, ThemeChoice } from '../shared/types';
 import { updateSettings } from '../storage/settings-store';
 
@@ -17,12 +17,8 @@ const THEME_OPTIONS: ReadonlyArray<{ id: ThemeChoice; label: string; swatchClass
   { id: 'oled', label: 'OLED Black', swatchClass: 'is-oled' },
 ];
 
-const FONT_OPTIONS: ReadonlyArray<{ id: FontFamilyChoice; label: string; previewStyle: string }> = [
-  { id: 'atkinson', label: 'Atkinson Hyperlegible', previewStyle: "'Atkinson Hyperlegible', sans-serif" },
-  { id: 'literata', label: 'Literata Serif', previewStyle: "'Literata', Georgia, serif" },
-  { id: 'system', label: 'System Sans', previewStyle: 'system-ui, -apple-system, sans-serif' },
-  { id: 'mono', label: 'JetBrains Mono', previewStyle: "'JetBrains Mono', monospace" },
-];
+const FONT_OPTIONS: ReadonlyArray<{ id: FontFamilyChoice; label: string; previewStyle: string }> =
+  FONT_CHOICES.map((f) => ({ ...f, previewStyle: FONT_STACK_MAP[f.id] }));
 
 const MEASURE_OPTIONS: ReadonlyArray<{ ch: number; label: string }> = [
   { ch: 54, label: 'Narrow 54ch' },

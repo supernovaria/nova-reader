@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { CITATION_MARKER_GLYPHS, FONT_STACK_MAP, type CitationMarkerStyle } from '../shared/settings';
+import { CITATION_MARKER_GLYPHS, fontStack, type CitationMarkerStyle } from '../shared/settings';
+import type { StageHandle } from './stage-handle';
 import { sameDocumentUrl } from '../shared/find-on-page';
 import { buildMathElement, splitMathToken } from '../shared/math-render';
 import { updateSettings } from '../storage/settings-store';
@@ -1019,6 +1020,7 @@ export function ProseStage({
   onShowPreview,
   onContextMenuRequest,
   onLineNavChange,
+  handleRef,
   compactStrip,
 }: ProseStageProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -1129,7 +1131,7 @@ export function ProseStage({
     setLayoutVersion((v) => v + 1);
   }, [typoSignature]);
   const stageStyle: Record<string, string> = {
-    '--nova-font-active': FONT_STACK_MAP[settings.fontFamily] ?? FONT_STACK_MAP.atkinson,
+    '--nova-font-active': fontStack(settings.fontFamily),
     '--nova-prose-size': `${settings.proseFontSize}px`,
     '--nova-prose-measure': `${settings.proseMeasureCh}ch`,
     '--nova-prose-lh': String(settings.proseLineHeight),
@@ -1359,11 +1361,11 @@ export function ProseStage({
     });
   }, [currentIndex]);
 
-  // Vim-style smooth scrolling: hold j/k to glide, Ctrl+d/u half page, gg/G ends.
+  // Line focus moves and vim-style smooth scrolling (glide, half page, ends); the keys
+  // themselves are resolved by the key dispatcher and arrive through the stage handle.
+  const stageOpsRef = useRef<Pick<StageHandle, 'moveLine' | 'glide' | 'scrollByViewport' | 'scrollToEdge'> | null>(null);
   const handleUserScrollIntentRef = useRef<() => void>(() => {});
-  const modeRef = useRef(mode);
   const scrollRafRef = useRef(0);
-  modeRef.current = mode;
   useEffect(() => {
     if (compactStrip || typeof window === 'undefined') return;
     const MAX_SPEED = 1150; // px/s while held
@@ -1372,7 +1374,6 @@ export function ProseStage({
     let velocity = 0;
     let raf = 0;
     let lastT = 0;
-    let lastG = 0;
     let stepTarget: number | null = null;
     let stepTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1485,13 +1486,6 @@ export function ProseStage({
       return prev === null ? 0 : prev - readingLineOffset(scroller);
     };
 
-    const isEditable = (e: KeyboardEvent): boolean => {
-      const t = ((typeof e.composedPath === 'function' ? e.composedPath()[0] : null) ?? e.target) as Element | null;
-      if (!t || !(t instanceof Element)) return false;
-      const tag = t.tagName.toLowerCase();
-      return tag === 'input' || tag === 'textarea' || tag === 'select' || (t as HTMLElement).isContentEditable;
-    };
-
     const tick = (now: number) => {
       const scroller = scrollerRef.current;
       if (!scroller) {
@@ -1519,42 +1513,17 @@ export function ProseStage({
       }
     };
 
-    const consume = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      handleUserScrollIntentRef.current();
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey || e.metaKey || isEditable(e)) return;
-      // Menus and palettes own the keyboard while open
-      if (rootNode.querySelector('.nova-context-menu, .nova-command-palette, [role="dialog"]')) return;
-
-      // Backspace: undo the last section / figure link jump
-      if (!e.ctrlKey && e.key === 'Backspace' && backStackRef.current.length > 0) {
-        consume(e);
-        goBackRef.current();
-        return;
-      }
-
-      // Reader mode: ' jumps back to your focus line (vim's "jump back")
-      if (modeRef.current === 'prose' && !e.ctrlKey && e.key === "'") {
-        consume(e);
-        jumpToLineRef.current();
-        return;
-      }
-
-      // Reader mode: arrows move by line, Shift+arrows by paragraph
-      if (modeRef.current === 'prose' && !e.ctrlKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    // The key dispatcher (ui/keys) drives these through the stage handle
+    stageOpsRef.current = {
+      moveLine(d, byParagraph) {
         const scroller = scrollerRef.current;
         if (!scroller) return;
-        consume(e);
-        const d: 1 | -1 = e.key === 'ArrowDown' ? 1 : -1;
+        handleUserScrollIntentRef.current();
         const cur = engine.currentIndex.value;
-        const target = e.shiftKey ? adjacentParagraphToken(cur, d) : adjacentLineToken(cur, d);
+        const target = byParagraph ? adjacentParagraphToken(cur, d) : adjacentLineToken(cur, d);
         if (!moveFocusTo(scroller, target)) {
           // Focus not rendered (e.g. at a figure): fall back to plain scrolling
-          if (e.shiftKey) {
+          if (byParagraph) {
             const t = paragraphTarget(scroller, d);
             if (t !== null) smoothStepTo(scroller, t);
           } else {
@@ -1562,69 +1531,37 @@ export function ProseStage({
             smoothStepTo(scroller, (stepTarget ?? scroller.scrollTop) + d * s.proseFontSize * s.proseLineHeight);
           }
         }
-        return;
-      }
-
-      // Never shadow a key the user has bound to a reader action
-      if (!e.ctrlKey) {
-        const st = engine.settings.value as unknown as Record<string, unknown>;
-        const bound = Object.keys(st).some(
-          (key) => key.startsWith('key') && typeof st[key] === 'string' && st[key] === e.key,
-        );
-        if (bound) return;
-      }
-      const scroller = scrollerRef.current;
-      if (!scroller) return;
-
-      if (e.ctrlKey) {
-        const k = e.key.toLowerCase();
-        if (k === 'd' || k === 'u') {
-          consume(e);
-          const delta = (k === 'd' ? 1 : -1) * scroller.clientHeight * 0.5;
-          scroller.scrollTo({ top: scroller.scrollTop + delta, behavior: 'smooth' });
+      },
+      glide(d) {
+        if (d === 0) {
+          dir = 0;
+          return;
         }
-        return;
-      }
-
-      if (e.key === 'j' || e.key === 'k') {
-        consume(e);
-        if (!e.repeat || dir === 0) startGlide(e.key === 'j' ? 1 : -1);
-        return;
-      }
-      if (e.key === 'G') {
-        consume(e);
-        scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
-        return;
-      }
-      if (e.key === 'g') {
-        consume(e);
-        const now = performance.now();
-        if (now - lastG < 500) {
-          scroller.scrollTo({ top: 0, behavior: 'smooth' });
-          lastG = 0;
-        } else {
-          lastG = now;
-        }
-      }
+        handleUserScrollIntentRef.current();
+        startGlide(d);
+      },
+      scrollByViewport(fraction) {
+        const scroller = scrollerRef.current;
+        if (!scroller) return;
+        handleUserScrollIntentRef.current();
+        scroller.scrollTo({ top: scroller.scrollTop + fraction * scroller.clientHeight, behavior: 'smooth' });
+      },
+      scrollToEdge(edge) {
+        const scroller = scrollerRef.current;
+        if (!scroller) return;
+        handleUserScrollIntentRef.current();
+        scroller.scrollTo({ top: edge === 'top' ? 0 : scroller.scrollHeight, behavior: 'smooth' });
+      },
     };
 
-    const onKeyUp = (e: KeyboardEvent) => {
-      if ((e.key === 'j' && dir === 1) || (e.key === 'k' && dir === -1) || e.key === 'J' || e.key === 'K') {
-        dir = 0;
-      }
-    };
     const onBlur = () => {
       dir = 0;
     };
-
-    window.addEventListener('keydown', onKeyDown, { capture: true });
-    window.addEventListener('keyup', onKeyUp, { capture: true });
     window.addEventListener('blur', onBlur);
     return () => {
+      stageOpsRef.current = null;
       cancelAnimationFrame(raf);
       if (stepTimer !== null) clearTimeout(stepTimer);
-      window.removeEventListener('keydown', onKeyDown, { capture: true });
-      window.removeEventListener('keyup', onKeyUp, { capture: true });
       window.removeEventListener('blur', onBlur);
     };
   }, [compactStrip]);
@@ -1790,6 +1727,66 @@ export function ProseStage({
     });
   };
   jumpToLineRef.current = jumpToLine;
+
+  // Register the stage handle (full-size stage only)
+  const stageHandle: StageHandle = {
+    viewAnchor() {
+      const scroller = scrollerRef.current;
+      const t = tokenAtReadingLine();
+      if (!scroller || t === null) return null;
+      const r = tokenRect(t);
+      return { token: t, offsetPx: r ? r.top - scroller.getBoundingClientRect().top : scroller.clientHeight * 0.3 };
+    },
+    rangeForTokens: (start, end) => buildRangeFromTokens(tokenAnchorsRef.current, start, end),
+    rangesInBlock(blockId, needle) {
+      const el = articleRef.current?.querySelector<HTMLElement>(`[data-block-id="${blockId}"]`);
+      const q = needle.toLowerCase();
+      if (!el || !q) return [];
+      const out: Range[] = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = (node.nodeValue ?? '').toLowerCase();
+        for (let at = text.indexOf(q); at !== -1; at = text.indexOf(q, at + q.length)) {
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + q.length);
+          out.push(range);
+        }
+      }
+      return out;
+    },
+    tokenAtPoint(x, y) {
+      const caret = resolveCaretPoint({ clientX: x, clientY: y } as MouseEvent, rootNode);
+      if (!caret || !(caret.node instanceof Text)) return null;
+      const entries = textNodeMapRef.current.get(caret.node);
+      return entries ? lookupTokenInEntries(entries, caret.offset) : null;
+    },
+    moveLine: (d, byParagraph) => stageOpsRef.current?.moveLine(d, byParagraph),
+    jumpToLine: () => jumpToLineRef.current(),
+    glide: (d) => stageOpsRef.current?.glide(d),
+    scrollByViewport: (fraction) => stageOpsRef.current?.scrollByViewport(fraction),
+    scrollToEdge: (edge) => stageOpsRef.current?.scrollToEdge(edge),
+  };
+  const stageHandleRef = useRef(stageHandle);
+  stageHandleRef.current = stageHandle;
+  useEffect(() => {
+    if (compactStrip || !handleRef) return;
+    const proxy: StageHandle = {
+      viewAnchor: () => stageHandleRef.current.viewAnchor(),
+      rangeForTokens: (a, b) => stageHandleRef.current.rangeForTokens(a, b),
+      rangesInBlock: (id, needle) => stageHandleRef.current.rangesInBlock(id, needle),
+      tokenAtPoint: (x, y) => stageHandleRef.current.tokenAtPoint(x, y),
+      moveLine: (d, byParagraph) => stageHandleRef.current.moveLine(d, byParagraph),
+      jumpToLine: () => stageHandleRef.current.jumpToLine(),
+      glide: (d) => stageHandleRef.current.glide(d),
+      scrollByViewport: (fraction) => stageHandleRef.current.scrollByViewport(fraction),
+      scrollToEdge: (edge) => stageHandleRef.current.scrollToEdge(edge),
+    };
+    handleRef.current = proxy;
+    return () => {
+      if (handleRef.current === proxy) handleRef.current = null;
+    };
+  }, [compactStrip, handleRef]);
 
   useEffect(() => {
     setLineChip(mode === 'prose' && !compactStrip ? lineRectOnScreen() : null);

@@ -1,5 +1,8 @@
 import type { ReadonlySignal, Signal } from '@preact/signals';
+import type { FlashKind } from './actions';
 import type { NovaSettings } from './settings';
+
+export type { FlashKind } from './actions';
 
 // Use `as const` object (NEVER `const enum`, which breaks esbuild isolatedModules)
 export const TokenFlag = {
@@ -24,7 +27,7 @@ export type TokenFlagMask = number;
 
 export type ReaderMode = 'rsvp' | 'guided' | 'split' | 'prose';
 export type ReaderSurface = 'overlay' | 'window' | 'tab' | 'sidepanel';
-export type ThemeChoice = 'system' | 'light' | 'sepia' | 'dark' | 'oled';
+export type ThemeChoice = 'system' | 'light' | 'sepia' | 'dark' | 'oled' | 'custom';
 export type ResolvedTheme = 'light' | 'sepia' | 'dark' | 'oled';
 export type MediaPolicy = 'pause-card' | 'brief-prose' | 'skip';
 export type SourceType = 'webpage' | 'selection' | 'paste' | 'pdf' | 'epub' | 'markdown';
@@ -163,6 +166,89 @@ export interface ArticleHighlight {
   createdAt: number;
 }
 
+/** Why the view (or cursor) jumped somewhere; names the way back ("Back to before search") */
+export type JumpReason = 'link' | 'outline' | 'palette' | 'progress' | 'search' | 'highlight' | 'section';
+
+/** A place in the view: a token and how far below the view's top edge it sits */
+export interface ViewAnchor {
+  token: number;
+  offsetPx: number;
+}
+
+/** One step of "Go back" */
+export interface BackEntry {
+  /** Where the view was */
+  anchor: ViewAnchor;
+  reason: JumpReason;
+  /** Token of the link / control the jump started from (flashed on return) */
+  fromToken?: number;
+  /** Paced modes: the cursor position to return to */
+  restoreIndex?: number;
+}
+
+/** Engine -> stage: show a place without moving the cursor (peek), or return from one */
+export interface ViewRequest {
+  seq: number;
+  type: 'peek' | 'restore';
+  token: number;
+  endToken?: number;
+  anchor?: ViewAnchor;
+  flashToken?: number;
+}
+
+/** appendix covers all other back matter (acknowledgements, supplementary material) */
+export type SectionKind = 'references' | 'appendix' | 'comments';
+
+/** A back-matter section that can be collapsed and read on request */
+export interface DocSection {
+  id: string;
+  kind: SectionKind;
+  title: string;
+  startToken: number;
+  /** exclusive */
+  endToken: number;
+  words: number;
+}
+
+/** What playback and stepping skip over */
+export interface ReadFilter {
+  skipCitations: boolean;
+  hidden: readonly DocSection[];
+}
+
+/** End-of-text chooser: the collapsed sections on offer and the selected one */
+export interface SectionPrompt {
+  sections: DocSection[];
+  selected: number;
+}
+
+export interface FlashEvent {
+  seq: number;
+  kind: FlashKind;
+  source: 'key' | 'pointer';
+}
+
+/** blink: the word fades out and back at a sentence end; rest: the rest card */
+export interface NudgeEvent {
+  seq: number;
+  kind: 'blink' | 'rest';
+  /** blink: how long progression waits in total; rest: how long Space must be held to skip */
+  holdMs: number;
+}
+
+/** Reading done since this sitting began */
+export interface SittingStats {
+  words: number;
+  activeMs: number;
+}
+
+/** Finished the text; tier scales with the words read this sitting (0 = too little to mark) */
+export interface CompletionEvent {
+  seq: number;
+  words: number;
+  tier: 0 | 1 | 2 | 3;
+}
+
 /** Shared Reactive Engine Interface consumed by all WP-3A & WP-3B UI components */
 export interface IReaderEngine {
   readonly doc: ReadonlySignal<NovaDocument | null>;
@@ -186,6 +272,36 @@ export interface IReaderEngine {
   readonly progressRatio: ReadonlySignal<number>;
   /** End of the counted main text (exclusive); tokens.length unless back matter is excluded */
   readonly bodyEndToken: ReadonlySignal<number>;
+
+  // ---- View-only jumps and Go back ----
+  readonly backStack: ReadonlySignal<readonly BackEntry[]>;
+  readonly viewRequest: ReadonlySignal<ViewRequest | null>;
+  /** The text stage tells the engine where the view is (for BackEntry.anchor) */
+  registerViewAnchorProvider(fn: (() => ViewAnchor | null) | null): void;
+  /** Show a place without moving the cursor or the reading position */
+  peek(token: number, reason: JumpReason, opts?: { endToken?: number; fromToken?: number }): void;
+  /** Reader: peek. Paced modes: seek, remembering where the cursor was */
+  navigate(token: number, reason: JumpReason): void;
+  goBack(): BackEntry | null;
+
+  // ---- Collapsed sections ----
+  readonly backSections: ReadonlySignal<readonly DocSection[]>;
+  /** Collapsed right now: by setting, minus the ones expanded by hand */
+  readonly hiddenSections: ReadonlySignal<readonly DocSection[]>;
+  /** The collapsed section being read, if any */
+  readonly activeSection: ReadonlySignal<DocSection | null>;
+  readonly sectionPrompt: Signal<SectionPrompt | null>;
+  expandSection(id: string): void;
+  collapseSection(id: string): void;
+  playSection(id: string): void;
+  dismissSectionPrompt(): void;
+
+  // ---- Transient feedback, nudges, statistics ----
+  readonly flash: ReadonlySignal<FlashEvent | null>;
+  signalFlash(kind: FlashKind, source: 'key' | 'pointer'): void;
+  readonly nudge: ReadonlySignal<NudgeEvent | null>;
+  readonly sitting: ReadonlySignal<SittingStats>;
+  readonly completion: Signal<CompletionEvent | null>;
 
   loadDocument(doc: NovaDocument, initialIndex?: number): Promise<void>;
   play(opts?: { resumeHoldMs?: number }): void;
@@ -213,6 +329,8 @@ export interface IReaderEngine {
 export interface StageProps {
   engine: IReaderEngine;
   rootNode: Document | ShadowRoot;
+  /** The full-size text stage registers its StageHandle here (see ui/stage-handle.ts) */
+  handleRef?: { current: import('../ui/stage-handle').StageHandle | null };
   onShowPreview?: (
     info: { rect: DOMRect; title?: string; body: string; url?: string; imageSrc?: string } | null,
   ) => void;
@@ -262,8 +380,13 @@ export type DbRpcCall =
   | { method: 'deleteHighlight'; args: [id: string] };
 
 export type RuntimeMessage =
-  | { type: 'NOVA_EXTRACT_PAGE'; onlySelection?: boolean }
-  | { type: 'NOVA_OPEN_OVERLAY'; docId: string }
+  /** locate: also report the token at the selection start / the right-clicked word (response.startToken) */
+  | { type: 'NOVA_EXTRACT_PAGE'; onlySelection?: boolean; locate?: 'selection' | 'pointer' }
+  | { type: 'NOVA_OPEN_OVERLAY'; docId: string; startToken?: number }
+  /** Content script -> background, on right mouse down: what the context menu can offer here */
+  | { type: 'NOVA_MENU_CONTEXT'; hasSelection: boolean; hasWord: boolean }
+  /** Reader -> background (the only writer of the statistics): words read since the last report */
+  | { type: 'NOVA_STATS_ADD'; day: string; words: number; activeMs: number; finished?: boolean }
   | { type: 'NOVA_DB_RPC'; call: DbRpcCall }
   | { type: 'NOVA_LAUNCH_DOC'; docId: string; surface: ReaderSurface }
   /** Reader -> background: reveal this passage on the document's original page */
