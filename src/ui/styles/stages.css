@@ -22,6 +22,18 @@
   background-color: color-mix(in srgb, var(--nova-orp) 30%, transparent);
 }
 
+/* Dim asides: text in parentheses / quotes / dash asides, deeper nesting fainter.
+   The keep shares are set on the stage from the strength setting. */
+::highlight(nova-aside-1) {
+  color: color-mix(in srgb, var(--nova-text) var(--nova-aside-keep-1, 65%), var(--nova-bg));
+}
+::highlight(nova-aside-2) {
+  color: color-mix(in srgb, var(--nova-text) var(--nova-aside-keep-2, 56%), var(--nova-bg));
+}
+::highlight(nova-aside-3) {
+  color: color-mix(in srgb, var(--nova-text) var(--nova-aside-keep-3, 49%), var(--nova-bg));
+}
+
 /* Where a view-only jump landed (search hit, sentence), briefly */
 ::highlight(nova-peek-target) {
   background-color: color-mix(in srgb, var(--nova-orp) 18%, transparent);

@@ -156,6 +156,10 @@ export function SimplePanel(props: SimplePanelProps) {
           <Switch checked={s.skipCitations} label="Hide citations" onChange={(v) => onChange({ skipCitations: v })} />
         </div>
         <div class="nova-simple-inline">
+          <span>Dim asides</span>
+          <Switch checked={s.dimAsides} label="Dim asides" onChange={(v) => onChange({ dimAsides: v })} />
+        </div>
+        <div class="nova-simple-inline">
           <span>Hide references, appendix, comments</span>
           <Switch
             checked={backMatterHidden(s)}

@@ -1,5 +1,8 @@
 import { proseEndSlot } from './feedback/CompletionReward';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { asideRuns, type AsideKind } from '../shared/asides';
+
+const ASIDE_HIGHLIGHTS = ['nova-aside-1', 'nova-aside-2', 'nova-aside-3'] as const;
 import { CITATION_MARKER_GLYPHS, fontStack, type CitationMarkerStyle } from '../shared/settings';
 import type { StageHandle } from './stage-handle';
 import { sameDocumentUrl } from '../shared/find-on-page';
@@ -1117,6 +1120,7 @@ export function ProseStage({
         registry.delete('nova-search-hit');
         registry.delete('nova-search-active');
         registry.delete('nova-peek-target');
+        for (const name of ASIDE_HIGHLIGHTS) registry.delete(name);
       }
     };
   }, []);
@@ -1161,6 +1165,10 @@ export function ProseStage({
     '--nova-letter-spacing': `${settings.letterSpacingEm}em`,
     '--nova-word-spacing': `${settings.wordSpacingEm}em`,
     '--nova-line-bar-w': `${settings.lineFocusBarWidth}px`,
+    // Share of the text colour kept for each aside nesting level (the rest is background)
+    '--nova-aside-keep-1': `${Math.round((1 - settings.dimAsidesStrength) * 100)}%`,
+    '--nova-aside-keep-2': `${Math.round((1 - Math.min(0.8, settings.dimAsidesStrength * 1.25)) * 100)}%`,
+    '--nova-aside-keep-3': `${Math.round((1 - Math.min(0.85, settings.dimAsidesStrength * 1.45)) * 100)}%`,
   };
 
   // The edge fades stop short of the scrollbar so it keeps its full contrast
@@ -1299,6 +1307,32 @@ export function ProseStage({
     domVersion,
     layoutVersion,
   ]);
+
+  // Dim asides: text in parentheses / quotes / dash asides greyed out, by nesting level.
+  // Colour only (CSS highlights), so toggling never reflows; the word pill's white copy
+  // sits above, so the active word is never dimmed.
+  const asideTargetsKey = settings.dimAsides ? settings.dimAsidesTargets.join(',') : '';
+  const asideRunsMemo = useMemo(() => {
+    if (!doc || !asideTargetsKey) return [];
+    const targets = new Set(asideTargetsKey.split(',') as AsideKind[]);
+    return asideRuns(doc.tokens, 0, doc.tokens.length, targets, ASIDE_HIGHLIGHTS.length);
+  }, [doc, asideTargetsKey]);
+  useLayoutEffect(() => {
+    const registry = getHighlightRegistry();
+    if (!registry) return;
+    const byLevel: Range[][] = ASIDE_HIGHLIGHTS.map(() => []);
+    for (const run of asideRunsMemo) {
+      const r = buildRangeFromTokens(tokenAnchorsRef.current, run.start, run.end);
+      if (r) byLevel[run.level - 1].push(r);
+    }
+    ASIDE_HIGHLIGHTS.forEach((name, k) => {
+      if (byLevel[k].length > 0) {
+        const hl = new Highlight(...byLevel[k]);
+        hl.priority = -1;
+        registry.set(name, hl);
+      } else registry.delete(name);
+    });
+  }, [asideRunsMemo, domVersion, hiddenSections]);
 
   // Search matches (the search stream owns the query and hits; the stage paints them)
   useLayoutEffect(() => {
