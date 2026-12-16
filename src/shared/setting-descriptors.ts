@@ -68,7 +68,7 @@ export interface SettingDescriptor<K extends keyof NovaSettings = keyof NovaSett
  * Version of the stored settings shape. Stored settings without one count as 0.
  * Bump it when adding a step to SETTINGS_STEPS.
  */
-export const SETTINGS_VERSION = 3;
+export const SETTINGS_VERSION = 4;
 
 /**
  * One-time change of a default for existing installs: applied once, when the stored
@@ -82,7 +82,12 @@ export interface SettingsStep {
   to: unknown;
 }
 
-export const SETTINGS_STEPS: readonly SettingsStep[] = [];
+export const SETTINGS_STEPS: readonly SettingsStep[] = [
+  // 3.0: the slower blink fade the owner picked (19D)
+  { version: 4, key: 'blinkNudgeFadeOutMs', from: 150, to: 250 },
+  { version: 4, key: 'blinkNudgeHoldMs', from: 300, to: 400 },
+  { version: 4, key: 'blinkNudgeFadeInMs', from: 150, to: 250 },
+];
 
 /** The 13 single-key settings of v2; they live in the keymap now (see keymap.ts) */
 export const LEGACY_KEY_FIELDS = [
@@ -290,9 +295,9 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
     unit: 's',
     enabledWhen: (s) => s.blinkNudge,
   }),
-  num('blinkNudgeFadeOutMs', 'Blink fade out', 'pacing', 150, 50, 1000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
-  num('blinkNudgeHoldMs', 'Blink hold', 'pacing', 300, 0, 2000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
-  num('blinkNudgeFadeInMs', 'Blink fade in', 'pacing', 150, 50, 1000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
+  num('blinkNudgeFadeOutMs', 'Blink fade out', 'pacing', 250, 50, 1000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
+  num('blinkNudgeHoldMs', 'Blink hold', 'pacing', 400, 0, 2000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
+  num('blinkNudgeFadeInMs', 'Blink fade in', 'pacing', 250, 50, 1000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
   toggle('restNudge', 'Rest reminder', 'pacing', true, {
     description: 'Suggests looking into the distance at a paragraph end. Hold Space to skip.',
     keywords: ['break', 'eyes', '20-20-20'],

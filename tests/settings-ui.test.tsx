@@ -5,7 +5,7 @@ import type { ActionId } from '../src/shared/actions';
 import type { Keymap } from '../src/shared/keymap';
 import { DEFAULT_SETTINGS, SETTING_DESCRIPTORS } from '../src/shared/setting-descriptors';
 import type { NovaSettings } from '../src/shared/settings';
-import type { Token } from '../src/shared/types';
+import type { NovaDocument, Token } from '../src/shared/types';
 import { settingsSheetOpen } from '../src/ui/overlay-state';
 import { KeyHelpTable } from '../src/ui/settings/KeyHelp';
 import { SettingsView } from '../src/ui/settings/SettingsView';
@@ -19,7 +19,7 @@ import {
   MENU_READ_PAGE,
   MENU_READ_SELECTION,
 } from '../src/entrypoints/context-menu';
-import { locateTextInDoc, normalizeForMatch } from '../src/entrypoints/menu-locate';
+import { locateTextInDoc } from '../src/shared/locate-text';
 
 async function flush(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -336,12 +336,11 @@ describe('context menu', () => {
   it('finds the clicked word in the document, using the words around it', () => {
     const words = 'The agent avoids side effects. Side effects are hard to define, so side effects need care.'.split(' ');
     const tokens = words.map((w, index) => ({ index, display: w, raw: w }) as unknown as Token);
-    const doc = { tokens };
+    const doc = { tokens } as unknown as NovaDocument;
     // Third "side": the one followed by "effects need"
     expect(locateTextInDoc(doc, { text: 'side', before: 'hard to define, so ', after: ' effects need care.' })).toBe(12);
     // Second one (capitalised, sentence start)
     expect(locateTextInDoc(doc, { text: 'Side effects', before: 'avoids side effects. ', after: ' are hard' })).toBe(5);
     expect(locateTextInDoc(doc, { text: 'missing', before: '', after: '' })).toBeNull();
-    expect(normalizeForMatch('“Don’t—stop”')).toBe('"don\'t-stop"');
   });
 });

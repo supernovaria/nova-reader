@@ -4,6 +4,7 @@ import { resolveTheme } from '../shared/settings';
 import type { IReaderEngine } from '../shared/types';
 import { keymapSignal, updateSettings } from '../storage/settings-store';
 import { hintsVisible, KeyCaps, withKeys } from './feedback/key-hints';
+import { searchMarks } from './search/search-state';
 
 export interface TopHudProps {
   engine: IReaderEngine;
@@ -160,6 +161,8 @@ export function TopHud(props: TopHudProps) {
   const handleTrackPointerEnd = (e: PointerEvent) => {
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
+    // The drag was one jump: the next click on the bar gets its own Go back
+    engine.endJumpRun();
     try {
       trackRef.current?.releasePointerCapture?.(e.pointerId);
     } catch {
@@ -237,6 +240,13 @@ export function TopHud(props: TopHudProps) {
             key={h.headingIndex}
             class={`nova-progress-tick nova-progress-tick-h${h.level}`}
             style={{ left: `${(h.startToken / totalTokens) * 100}%` }}
+          />
+        ))}
+        {searchMarks.value.ratios.map((r, i) => (
+          <span
+            key={`s${i}`}
+            class={`nova-progress-search-mark${searchMarks.value.active === r ? ' is-active' : ''}`}
+            style={{ left: `${Math.max(0, Math.min(1, r)) * 100}%` }}
           />
         ))}
         {showLineTick && totalTokens > 0 && (

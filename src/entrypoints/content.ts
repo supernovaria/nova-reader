@@ -8,7 +8,8 @@ import { buildFontFacesCss } from '../shared/font-faces';
 import { revealTextInPage, sameDocumentUrl } from '../shared/find-on-page';
 import type { ReaderMode, RuntimeMessage } from '../shared/types';
 import { initSettingsStore } from '../storage/settings-store';
-import { locateTextInDoc, selectionProbe, wordProbeAt, type TextProbe } from './menu-locate';
+import { locateTextInDoc } from '../shared/locate-text';
+import { selectionProbe, wordProbeAt, type TextProbe } from './menu-locate';
 import { storageClient } from '../storage/storage-client';
 import { ReaderApp } from '../ui/ReaderApp';
 import cardsCss from '../ui/styles/cards.css';
@@ -58,15 +59,6 @@ function closeOverlay(): void {
   existing?.remove();
   clearCssHighlights();
 }
-
-/**
- * NOVA_OPEN_OVERLAY as the context menu sends it: `mode` / `play` are extra fields for
- * "Read from here" (plays in the last paced mode) and "Open page at selection" (Reader).
- */
-type OpenOverlayMessage = Extract<RuntimeMessage, { type: 'NOVA_OPEN_OVERLAY' }> & {
-  mode?: ReaderMode;
-  play?: boolean;
-};
 
 async function openOverlay(
   docId: string,
@@ -297,8 +289,7 @@ if (!winRecord[CONTENT_LOADED_KEY]) {
     }
 
     if (message.type === 'NOVA_OPEN_OVERLAY') {
-      const open = message as OpenOverlayMessage;
-      void openOverlay(open.docId, open.startToken, { mode: open.mode, play: open.play })
+      void openOverlay(message.docId, message.startToken, { mode: message.mode, play: message.play })
         .then((res) => sendResponse(res))
         .catch((err: unknown) =>
           sendResponse({

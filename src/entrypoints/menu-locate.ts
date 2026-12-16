@@ -1,12 +1,8 @@
 /**
  * Context menu helpers for the content script: what was right-clicked (a selection,
- * a word under the pointer), and where that text is in the extracted document.
- *
- * The search stream owns the full `locateTextInDoc` (src/shared/locate-text.ts); this
- * is the minimal version the menu needs: normalized text, the first word of the
- * selection, disambiguated by the words around it.
+ * a word under the pointer). Finding that text in the extracted document is
+ * `locateTextInDoc` in src/shared/locate-text.ts.
  */
-import type { NovaDocument } from '../shared/types';
 
 export interface TextProbe {
   /** The selected text, or the clicked word */
@@ -17,69 +13,6 @@ export interface TextProbe {
 }
 
 const CONTEXT_CHARS = 80;
-
-export function normalizeForMatch(s: string): string {
-  return s
-    .normalize('NFKC')
-    .replace(/[­​-‍﻿]/g, '')
-    .replace(/[‘’‛′]/g, "'")
-    .replace(/[“”„″]/g, '"')
-    .replace(/[‐‑‒–—―]/g, '-')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}'"-]+/gu, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-function words(s: string): string[] {
-  const n = normalizeForMatch(s);
-  return n ? n.split(' ') : [];
-}
-
-/**
- * Token index of the probe's first word in the document, or null. Every token whose
- * text equals that word is a candidate; the one whose neighbours best match the page
- * text before and after wins (ties: the first).
- */
-export function locateTextInDoc(doc: Pick<NovaDocument, 'tokens'>, probe: TextProbe): number | null {
-  const target = words(probe.text);
-  if (target.length === 0) return null;
-  const tokenWords = doc.tokens.map((t) => normalizeForMatch(t.display || t.raw));
-  const before = words(probe.before).reverse();
-  const after = [...target.slice(1), ...words(probe.after)];
-
-  let best: number | null = null;
-  let bestScore = -1;
-  for (let i = 0; i < tokenWords.length; i++) {
-    if (!tokenWords[i] || !sameWord(tokenWords[i], target[0])) continue;
-    let score = 0;
-    // Walk outwards over non-empty tokens; stop at the first mismatch on each side
-    for (let k = 0, j = i - 1; k < before.length && j >= 0; j--) {
-      if (!tokenWords[j]) continue;
-      if (!sameWord(tokenWords[j], before[k])) break;
-      score++;
-      k++;
-    }
-    for (let k = 0, j = i + 1; k < after.length && j < tokenWords.length; j++) {
-      if (!tokenWords[j]) continue;
-      if (!sameWord(tokenWords[j], after[k])) break;
-      score++;
-      k++;
-    }
-    if (score > bestScore) {
-      best = i;
-      bestScore = score;
-    }
-  }
-  return best;
-}
-
-/** A token may carry punctuation the page text split differently ("effects," vs "effects") */
-function sameWord(token: string, word: string): boolean {
-  if (token === word) return true;
-  const strip = (s: string) => s.replace(/^['"-]+|['"-]+$/g, '');
-  return strip(token) === strip(word);
-}
 
 /** The probe for the current selection, or null */
 export function selectionProbe(doc: Document = document): TextProbe | null {

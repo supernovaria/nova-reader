@@ -1,3 +1,5 @@
+import { setPendingPlay } from '../storage/pending-play';
+import { writeStatsDelta } from '../storage/stats-store';
 import { assembleDocument } from '../ingestion/assemble';
 import { ingestMarkdown } from '../ingestion/markdown-ingestor';
 import { STORAGE_KEYS } from '../shared/constants';
@@ -197,6 +199,7 @@ async function launchDoc(
 ): Promise<void> {
   const settings = settingsLoaded ? cachedSettings : await refreshCachedSettings();
   if (start) await saveStartSession(docId, start).catch(() => undefined);
+  if (start?.play && surface !== 'overlay') await setPendingPlay(docId).catch(() => undefined);
 
   if (surface === 'sidepanel') {
     if (!sidePanelAlreadyOpened && tab?.windowId !== undefined && chrome.sidePanel?.open) {
@@ -214,14 +217,13 @@ async function launchDoc(
     }
 
     if (targetTabId !== undefined) {
-      // mode / play are read by the content script's openOverlay (see OpenOverlayMessage there)
-      const openMsg = {
+      const openMsg: RuntimeMessage = {
         type: 'NOVA_OPEN_OVERLAY',
         docId,
         startToken: start?.startToken,
         mode: start?.mode,
         play: start?.play,
-      } satisfies RuntimeMessage & { mode?: ReaderMode; play?: boolean };
+      };
       try {
         const res = (await chrome.tabs.sendMessage(targetTabId, openMsg)) as { ok?: boolean } | undefined;
         if (res?.ok) return;
@@ -397,11 +399,18 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     return false;
   }
 
-  // v3 foundations: accepted and acknowledged; the statistics stream fills this in.
-  // (This worker stays the only writer of STORAGE_KEYS.stats.)
+  // This worker is the only writer of STORAGE_KEYS.stats; writes are queued in order
   if (message.type === 'NOVA_STATS_ADD') {
-    sendResponse({ ok: true });
-    return false;
+    void writeStatsDelta({
+      day: message.day,
+      words: message.words,
+      activeMs: message.activeMs,
+      finished: message.finished,
+    }).then(
+      () => sendResponse({ ok: true }),
+      () => sendResponse({ ok: false }),
+    );
+    return true;
   }
 
   return false;

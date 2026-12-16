@@ -299,6 +299,8 @@ export interface IReaderEngine {
   /** Reader: peek. Paced modes: seek, remembering where the cursor was */
   navigate(token: number, reason: JumpReason): void;
   goBack(): BackEntry | null;
+  /** Ends a run of search steps or a progress-bar drag (they share one Go back entry) */
+  endJumpRun(): void;
 
   // ---- Collapsed sections ----
   readonly backSections: ReadonlySignal<readonly DocSection[]>;
@@ -418,7 +420,8 @@ export type DbRpcCall =
 export type RuntimeMessage =
   /** locate: also report the token at the selection start / the right-clicked word (response.startToken) */
   | { type: 'NOVA_EXTRACT_PAGE'; onlySelection?: boolean; locate?: 'selection' | 'pointer' }
-  | { type: 'NOVA_OPEN_OVERLAY'; docId: string; startToken?: number }
+  /** mode / play: "Read from here" plays in the last paced mode; "Open page here" opens Reader */
+  | { type: 'NOVA_OPEN_OVERLAY'; docId: string; startToken?: number; mode?: ReaderMode; play?: boolean }
   /** Content script -> background, on right mouse down: what the context menu can offer here */
   | { type: 'NOVA_MENU_CONTEXT'; hasSelection: boolean; hasWord: boolean }
   /** Reader -> background (the only writer of the statistics): words read since the last report */

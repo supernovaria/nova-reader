@@ -360,6 +360,8 @@ export class ReaderEngine implements IReaderEngine {
   private viewSeq = 0;
   /** After a peek the reading position ignores programmatic scrolling */
   private readingPositionFrozen = false;
+  /** A run of search steps or a progress-bar drag shares one Go back entry */
+  private jumpRun: JumpReason | null = null;
 
   // ---- nudges ----
   private nudgeSeq = 0;
@@ -440,6 +442,7 @@ export class ReaderEngine implements IReaderEngine {
     this.doc.value = doc;
     this.readingPosition.value = null;
     this.readingPositionFrozen = false;
+    this.jumpRun = null;
     this._backStack.value = [];
     this._viewRequest.value = null;
     this._backSections.value = findBackSections(doc);
@@ -510,6 +513,7 @@ export class ReaderEngine implements IReaderEngine {
     if (this.resting) return;
     this.firstTickHoldMs = opts?.resumeHoldMs ?? null;
     this.readingPositionFrozen = false;
+    this.jumpRun = null;
     if (this.sectionPrompt.value) this.sectionPrompt.value = null;
 
     this.activeMediaBlock.value = null;
@@ -608,6 +612,7 @@ export class ReaderEngine implements IReaderEngine {
     if (this.readingPositionFrozen) {
       if (!opts?.user) return;
       this.readingPositionFrozen = false;
+      this.jumpRun = null;
     }
     const clamped = Math.max(0, Math.min(d.tokens.length - 1, Math.round(index)));
     if (this.readingPosition.value === clamped) return;
@@ -969,6 +974,12 @@ export class ReaderEngine implements IReaderEngine {
   }
 
   private pushBack(entry: BackEntry): void {
+    const top = this._backStack.value[this._backStack.value.length - 1];
+    if (this.jumpRun && this.jumpRun === entry.reason && top?.reason === entry.reason) {
+      // Same search or the same drag: Go back still returns to where it started
+      return;
+    }
+    this.jumpRun = entry.reason === 'search' || entry.reason === 'progress' ? entry.reason : null;
     const next = [...this._backStack.value, entry];
     this._backStack.value = next.length > MAX_BACK_STACK ? next.slice(next.length - MAX_BACK_STACK) : next;
   }
@@ -1008,6 +1019,7 @@ export class ReaderEngine implements IReaderEngine {
     if (!entry) return null;
     this._backStack.value = stack.slice(0, -1);
     this.readingPositionFrozen = false;
+    this.jumpRun = null;
     if (entry.restoreIndex !== undefined) {
       this.seekToToken(entry.restoreIndex);
     }
@@ -1022,6 +1034,11 @@ export class ReaderEngine implements IReaderEngine {
       };
     }
     return entry;
+  }
+
+  /** Ends a run of search steps or a drag, so the next jump gets its own Go back entry */
+  endJumpRun(): void {
+    this.jumpRun = null;
   }
 
   /** Opens the collapsed section that contains `index`, if any */

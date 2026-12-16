@@ -7,7 +7,7 @@ import { DEFAULT_SETTINGS } from '../src/shared/settings';
 import type { DocSection, NovaDocument, NudgeEvent } from '../src/shared/types';
 import { resetDbConnectionForTest } from '../src/storage/idb-store';
 import { disposeSettingsStore, updateSettings } from '../src/storage/settings-store';
-import { BACK_LABELS } from '../src/ui/feedback/back-labels';
+import { BACK_LABELS } from '../src/shared/types';
 import { celebrationIntensity, CompletionReward } from '../src/ui/feedback/CompletionReward';
 import { resetBlinkHintForTests } from '../src/ui/feedback/NudgeCue';
 import { summarizeStats, type StoredStats } from '../src/ui/feedback/reading-stats';
@@ -193,7 +193,7 @@ describe('bar and feedback (S4)', () => {
   it('rest card: a tap of Space neither skips it nor reaches play/pause; a full hold does', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const resolveNudge = vi.fn();
-    (engine as unknown as { resolveNudge: typeof resolveNudge }).resolveNudge = resolveNudge;
+    (engine as unknown as { finishRest: typeof resolveNudge }).finishRest = resolveNudge;
     const toggle = vi.spyOn(engine, 'togglePause');
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     setNudge(engine, { seq: 1, kind: 'rest', holdMs: 5000 });
@@ -232,12 +232,12 @@ describe('bar and feedback (S4)', () => {
   it('rest card ends by itself after the countdown', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     const resolveNudge = vi.fn();
-    (engine as unknown as { resolveNudge: typeof resolveNudge }).resolveNudge = resolveNudge;
+    (engine as unknown as { finishRest: typeof resolveNudge }).finishRest = resolveNudge;
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     setNudge(engine, { seq: 7, kind: 'rest', holdMs: 5000 });
     await vi.advanceTimersByTimeAsync(21000);
     expect(container.querySelector('.nova-rest-card')).toBeNull();
-    expect(resolveNudge).toHaveBeenCalledWith('done');
+    expect(resolveNudge).toHaveBeenCalledWith('completed');
   });
 
   it('blink nudge fades the reading word out and back in', async () => {

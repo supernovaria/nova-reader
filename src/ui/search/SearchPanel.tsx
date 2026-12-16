@@ -142,6 +142,8 @@ export function SearchPanel({ engine, stageRef }: SearchPanelProps) {
   // Opening (and Ctrl+F while open): focus the field; take a short selection as the query
   useEffect(() => {
     if (!s.open) {
+      // A search session was one jump: the next search gets its own Go back
+      if (wasOpen.current) engine.endJumpRun();
       wasOpen.current = false;
       return;
     }

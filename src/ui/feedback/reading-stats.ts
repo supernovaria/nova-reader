@@ -1,6 +1,7 @@
 /**
- * Reading statistics as stored by the background worker (storage.local, STORAGE_KEYS.stats):
- *   { v: 1, total, days: { 'YYYY-MM-DD': { w, ms, f } }, months: { 'YYYY-MM': w } }
+ * Reading statistics as stored by the background worker (storage.local, STORAGE_KEYS.stats),
+ * in the shape of storage/stats-store.ts: { v: 1, total: {w,ms,f}, days: { 'YYYY-MM-DD': {w,ms,f} },
+ * months: { 'YYYY-MM': {w,ms,f} } }. Read here as word counts for the view.
  * Day keys are local dates. Read-only here; the worker is the only writer.
  */
 import { useEffect, useState } from 'preact/hooks';
@@ -28,6 +29,12 @@ function num(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0;
 }
 
+/** A stored cell ({w, ms, f}) or a bare word count, as words */
+function words(v: unknown): number {
+  if (v && typeof v === 'object') return num((v as Record<string, unknown>).w);
+  return num(v);
+}
+
 export function sanitizeStats(raw: unknown): StoredStats {
   if (!raw || typeof raw !== 'object') return EMPTY_STATS;
   const r = raw as Record<string, unknown>;
@@ -42,10 +49,10 @@ export function sanitizeStats(raw: unknown): StoredStats {
   const months: Record<string, number> = {};
   if (r.months && typeof r.months === 'object') {
     for (const [k, v] of Object.entries(r.months as Record<string, unknown>)) {
-      if (/^\d{4}-\d{2}$/.test(k)) months[k] = num(v);
+      if (/^\d{4}-\d{2}$/.test(k)) months[k] = words(v);
     }
   }
-  return { v: 1, total: num(r.total), days, months };
+  return { v: 1, total: words(r.total), days, months };
 }
 
 export function dayKey(d: Date): string {

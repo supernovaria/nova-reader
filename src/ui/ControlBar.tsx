@@ -1,7 +1,7 @@
 import type { ActionId } from '../shared/actions';
 import type { IReaderEngine, LineNav, ReaderMode } from '../shared/types';
 import { keymapSignal, updateSettings } from '../storage/settings-store';
-import { BACK_LABELS } from './feedback/back-labels';
+import { BACK_LABELS } from '../shared/types';
 import { keyFlashSeq } from './feedback/key-flash';
 import { hintsVisible, KeyCaps, useKeyHintsHold, withKeys } from './feedback/key-hints';
 
@@ -83,10 +83,10 @@ export function ControlBar(props: ControlBarProps) {
         <div class="nova-line-nav-slot" role="group" aria-label="Navigation">
           <button
             type="button"
-            class={`nova-line-nav-btn${props.lineNav?.canGoBack ? ' is-shown' : ''}`}
-            onClick={() => props.lineNav?.goBack()}
-            disabled={!props.lineNav?.canGoBack}
-            tabIndex={props.lineNav?.canGoBack ? 0 : -1}
+            class={`nova-line-nav-btn${topBack ? ' is-shown' : ''}`}
+            onClick={() => engine.goBack()}
+            disabled={!topBack}
+            tabIndex={topBack ? 0 : -1}
             title={withKeys(backLabel, 'nav.goBack')}
             aria-label={backLabel}
           >

@@ -307,8 +307,8 @@ export function ReaderApp(props: ReaderAppProps) {
     'reader.jumpToLine': withStage((h) => h.jumpToLine()),
     'nav.rewindSentence': () => engine.rewindSentence(),
     'nav.goBack': () => {
-      if (!stage() || !lineNav?.canGoBack) return false;
-      lineNav.goBack();
+      if (engine.backStack.value.length === 0) return false;
+      engine.goBack();
       return true;
     },
     'scroll.glideDown': () => {

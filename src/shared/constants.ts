@@ -84,6 +84,8 @@ export const STORAGE_KEYS = {
   stats: 'novaStats',
   /** local: small UI state (advanced toggle, collapsed groups) */
   uiState: 'novaUiState',
+  /** local: { docId, at } — a reader surface opened by "Read from here" starts playing */
+  pendingPlay: 'novaPendingPlay',
 } as const;
 
 /** Every CSS highlight the reader registers; the overlay clears them all on close */

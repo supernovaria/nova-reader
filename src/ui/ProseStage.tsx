@@ -1777,7 +1777,11 @@ export function ProseStage({
       // A view-only jump (or its Go back) moved the view, not you
       if (!readingFrozenRef.current) {
         const t = tokenAtReadingLine();
-        if (t !== null) engine.setReadingPosition(t);
+        // Not frozen here means you moved the view yourself (or nothing froze it)
+        if (t !== null) engine.setReadingPosition(t, { user: true });
+        const sc = scrollerRef.current;
+        const atBottom = sc ? sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2 : false;
+        if (atBottom || (t !== null && t >= engine.bodyEndToken.value - 1)) engine.reachedEnd();
       }
       setLineChip(lineRectOnScreen());
     });

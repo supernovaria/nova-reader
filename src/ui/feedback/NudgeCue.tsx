@@ -9,9 +9,6 @@ export interface NudgeCueProps {
 /** How long the rest card asks you to look away */
 export const REST_SECONDS = 20;
 
-/** Optional engine hook: the nudge is over (rest ran out or was skipped) */
-type NudgeAwareEngine = IReaderEngine & { resolveNudge?: (outcome: 'done' | 'skipped') => void };
-
 /** null: not looked up yet (stored in the per-device UI state) */
 let blinkHintSeen: boolean | null = null;
 
@@ -29,7 +26,6 @@ export function resetBlinkHintForTests(seen: boolean | null = null): void {
  */
 export function NudgeCue(props: NudgeCueProps) {
   const { engine } = props;
-  const engineX = engine as NudgeAwareEngine;
   const settings = engine.settings.value;
   const nudge = engine.nudge.value;
   const anchorRef = useRef<HTMLSpanElement>(null);
@@ -96,7 +92,7 @@ export function NudgeCue(props: NudgeCueProps) {
   const finish = (outcome: 'done' | 'skipped') => {
     setRest(null);
     setHolding(false);
-    engineX.resolveNudge?.(outcome);
+    engine.finishRest(outcome === 'skipped' ? 'skipped' : 'completed');
   };
 
   useEffect(() => {

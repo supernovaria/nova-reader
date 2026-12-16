@@ -94,6 +94,23 @@
   transform: translateX(-0.5px);
 }
 
+.nova-progress-search-mark {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 4px;
+  background: var(--nova-orp);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.nova-progress-search-mark.is-active {
+  width: 2px;
+  height: 6px;
+  opacity: 0.9;
+  transform: translateX(-0.5px);
+}
+
 .nova-progress-line-tick {
   position: absolute;
   top: 0;

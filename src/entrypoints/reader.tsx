@@ -12,6 +12,7 @@ import { ReaderEngine } from '../engine/reader-engine';
 import { ingestFileToDocument } from '../ingestion/client-ingest';
 import type { NovaDocument, ReaderSurface } from '../shared/types';
 import { initSettingsStore } from '../storage/settings-store';
+import { takePendingPlay } from '../storage/pending-play';
 import { storageClient } from '../storage/storage-client';
 import { ReaderApp } from '../ui/ReaderApp';
 
@@ -32,6 +33,8 @@ async function loadDocIntoEngine(engine: ReaderEngine, doc: NovaDocument): Promi
   }
 
   await engine.loadDocument(doc, fallbackIndex);
+  // "Read from here": start playing in the mode the launch saved with the session
+  if (await takePendingPlay(doc.id).catch(() => false)) engine.play();
 }
 
 function ReaderPage(props: { engine: ReaderEngine; surface: ReaderSurface; initialDocId: string | null }) {

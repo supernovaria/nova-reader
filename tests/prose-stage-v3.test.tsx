@@ -9,7 +9,6 @@ import { resetDbConnectionForTest } from '../src/storage/idb-store';
 import { disposeSettingsStore, updateSettings } from '../src/storage/settings-store';
 import { ProseStage } from '../src/ui/ProseStage';
 import { mapBlocksToHiddenSections, sectionSizeLabel } from '../src/ui/prose/collapsed-section';
-import { installContractPeek } from './helpers/contract-peek';
 
 async function flushUi(): Promise<void> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -68,7 +67,6 @@ describe('ProseStage v3 (Reader stage stream)', () => {
     engine = new ReaderEngine();
     doc = buildDoc();
     await engine.loadDocument(doc, 0);
-    installContractPeek(engine);
     engine.setMode('prose');
   });
 
