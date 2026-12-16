@@ -361,17 +361,6 @@ export interface StageProps {
   rootNode: Document | ShadowRoot;
   /** The full-size text stage registers its StageHandle here (see ui/stage-handle.ts) */
   handleRef?: { current: import('../ui/stage-handle').StageHandle | null };
-  onShowPreview?: (
-    info: {
-      rect: DOMRect;
-      title?: string;
-      body: string;
-      url?: string;
-      imageSrc?: string;
-      /** Typed content for the shared hover card (contract A6) */
-      content?: import('../ui/cards/HoverCard').HoverContent;
-    } | null,
-  ) => void;
   /** Right-click on prose: open the reader's context menu */
   onContextMenuRequest?: (info: ProseContextMenuRequest) => void;
   /** Reader mode: your focus line is off screen (direction + how to get back), or null */

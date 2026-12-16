@@ -187,26 +187,6 @@ describe('ProseStage v3 (Reader stage stream)', () => {
     expect(container.querySelector<HTMLElement>('.nova-prose-stage')!.dataset.edgeFade).toBeUndefined();
   });
 
-  it('hover previews carry typed card content and respect the off switch', async () => {
-    const onShowPreview = vi.fn();
-    render(<ProseStage engine={engine} rootNode={document} onShowPreview={onShowPreview} />, container);
-    await flushUi();
-    const link = Array.from(container.querySelectorAll<HTMLAnchorElement>('a[href]')).find((a) =>
-      a.textContent?.includes('Figure'),
-    )!;
-    link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    const info = onShowPreview.mock.calls.at(-1)?.[0];
-    expect(info?.content?.kind).toBe('figure');
-    expect(info?.content?.caption).toContain('Accuracy');
-
-    onShowPreview.mockClear();
-    link.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
-    updateSettings({ hoverCards: false });
-    await flushUi();
-    link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    expect(onShowPreview.mock.calls.some((c) => c[0] !== null)).toBe(false);
-  });
-
   it('maps blocks to collapsed sections and sizes them', () => {
     const sec = referencesSection(doc);
     const map = mapBlocksToHiddenSections(doc.blocks, [sec]);

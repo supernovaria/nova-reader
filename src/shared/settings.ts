@@ -155,8 +155,6 @@ export interface NovaSettings {
   customOrpColor: string | null;
   focusLineWidth: number;
   focusLineHeight: number;
-  contextOpacity: number;
-  contextWords: number;
 
   // Feedback
   /** Mode pill / speed readout light up when changed by key */

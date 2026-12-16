@@ -12,7 +12,6 @@ import { tokensToText } from '../src/ui/ContextMenu';
 import { ReaderApp } from '../src/ui/ReaderApp';
 import { closeSearch, searchState } from '../src/ui/search/search-state';
 import { RsvpStage } from '../src/ui/RsvpStage';
-import { TypographyPopover } from '../src/ui/TypographyPopover';
 import { settingsSheetOpen } from '../src/ui/overlay-state';
 import { SettingsSheet } from '../src/ui/settings/SettingsSheet';
 

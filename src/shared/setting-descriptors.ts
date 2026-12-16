@@ -107,7 +107,8 @@ export const LEGACY_KEY_FIELDS = [
 ] as const;
 
 /** Old keys that migrate into a current key; dropped once read so they can't re-apply */
-const CONSUMED_KEYS: readonly string[] = ['darkMode', 'fontSize', 'orpColor', 'openInWindow', ...LEGACY_KEY_FIELDS];
+// contextOpacity / contextWords: never used by any build, dropped in 3.0
+const CONSUMED_KEYS: readonly string[] = ['darkMode', 'fontSize', 'orpColor', 'openInWindow', 'contextOpacity', 'contextWords', ...LEGACY_KEY_FIELDS];
 
 const VALID_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
@@ -378,8 +379,6 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
   },
   num('focusLineWidth', 'Focus guide width', 'rsvp', 2, 0, 8, 1, { unit: 'px' }),
   num('focusLineHeight', 'Focus guide height', 'rsvp', 18, 8, 60, 1, { unit: 'px' }),
-  num('contextOpacity', 'Context word opacity', 'rsvp', 0.18, 0, 1, 0.02),
-  num('contextWords', 'Context words', 'rsvp', 12, 3, 40, 1),
 
   // ---- Reader --------------------------------------------------------------
   toggle('showSentenceHighlight', 'Sentence highlight', 'reader', true),

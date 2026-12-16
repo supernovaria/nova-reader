@@ -238,8 +238,8 @@
 }
 
 .nova-completion-inline {
-  /* Until the text stage offers a slot after the last paragraph, the rule and text sit
-     in a band at the foot of the reading area, the text above fading under it. */
+  /* RSVP / Guided without the text stage: a band at the foot of the reading area, the
+     text above fading under it. In Reader it moves into the slot after the last paragraph. */
   position: absolute;
   left: 0;
   right: 0;
@@ -249,6 +249,13 @@
   background: linear-gradient(to bottom, transparent, var(--nova-bg) 45%);
   font-family: var(--nova-font-active);
   pointer-events: none;
+}
+
+.nova-completion-inline.is-in-text {
+  position: static;
+  padding: var(--nova-space-7) 0 var(--nova-space-6);
+  background: none;
+  pointer-events: auto;
 }
 
 .nova-completion-inner {

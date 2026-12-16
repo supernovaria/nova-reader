@@ -1,5 +1,10 @@
+import { signal } from '@preact/signals';
+import { createPortal } from 'preact/compat';
 import type { IReaderEngine } from '../../shared/types';
 import { summarizeStats, useReadingStats } from './reading-stats';
+
+/** The Reader stage's slot after the last paragraph (null when no full-size text stage) */
+export const proseEndSlot = signal<HTMLElement | null>(null);
 
 export interface CompletionRewardProps {
   engine: IReaderEngine;
@@ -48,8 +53,11 @@ export function CompletionReward(props: CompletionRewardProps) {
   const minutes = sitting.activeMs > 0 ? sitting.activeMs / 60000 : 0;
   const wpm = minutes > 0 ? Math.round(event.words / minutes) : 0;
 
-  return (
-    <div key={`done-${event.seq}`} class="nova-completion-inline" role="status">
+  // In the text, after the last paragraph, when the Reader stage offers a slot
+  const slotEl = proseEndSlot.value;
+  const slot = slotEl?.isConnected ? slotEl : null;
+  const card = (
+    <div key={`done-${event.seq}`} class={`nova-completion-inline${slot ? ' is-in-text' : ''}`} role="status">
       <div class="nova-completion-inner">
       <div class="nova-completion-rule" />
       <p class="nova-completion-text">
@@ -76,4 +84,5 @@ export function CompletionReward(props: CompletionRewardProps) {
       </div>
     </div>
   );
+  return slot ? createPortal(card, slot) : card;
 }

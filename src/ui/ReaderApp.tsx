@@ -22,7 +22,7 @@ import { ProseStage } from './ProseStage';
 import { RsvpStage } from './RsvpStage';
 import { SplitStage } from './SplitStage';
 import { TopHud } from './TopHud';
-import { TypographyPopover } from './TypographyPopover';
+import { SettingsPopover } from './settings/SettingsPopover';
 import { HoverCardLayer } from './cards/HoverCardLayer';
 import { closeHoverCard, toggleNearestCard } from './cards/hover-state';
 import { CompletionReward } from './feedback/CompletionReward';
@@ -490,7 +490,7 @@ export function ReaderApp(props: ReaderAppProps) {
         onToggleHighlights={handleToggleHighlights}
       />
 
-      <TypographyPopover
+      <SettingsPopover
         engine={engine}
         open={typoOpen}
         onClose={() => setTypoOpen(false)}

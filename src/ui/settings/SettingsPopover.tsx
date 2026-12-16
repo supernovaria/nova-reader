@@ -1,20 +1,20 @@
 /**
  * The reader's settings button opens this: the simple panel (round B, 13B), or All
- * settings straight away when "Always open" is on. The name is kept for ReaderApp.
+ * settings straight away when "Always open" is on.
  */
 import { useEffect } from 'preact/hooks';
-import type { IReaderEngine } from '../shared/types';
-import { settingsSignal, updateSettings } from '../storage/settings-store';
-import { SimplePanel } from './settings/SimplePanel';
-import { advancedSettings, loadSettingsUiState, openAllSettings, setAdvancedSettings } from './settings/settings-ui-state';
+import type { IReaderEngine } from '../../shared/types';
+import { settingsSignal, updateSettings } from '../../storage/settings-store';
+import { SimplePanel } from './SimplePanel';
+import { advancedSettings, loadSettingsUiState, openAllSettings, setAdvancedSettings } from './settings-ui-state';
 
-export interface TypographyPopoverProps {
+export interface SettingsPopoverProps {
   engine: IReaderEngine;
   open: boolean;
   onClose: () => void;
 }
 
-export function TypographyPopover(props: TypographyPopoverProps) {
+export function SettingsPopover(props: SettingsPopoverProps) {
   const { engine, open, onClose } = props;
   useEffect(() => loadSettingsUiState(), []);
 

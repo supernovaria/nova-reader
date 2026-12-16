@@ -1,3 +1,4 @@
+import { proseEndSlot } from './feedback/CompletionReward';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { CITATION_MARKER_GLYPHS, fontStack, type CitationMarkerStyle } from '../shared/settings';
 import type { StageHandle } from './stage-handle';
@@ -5,7 +6,6 @@ import { sameDocumentUrl } from '../shared/find-on-page';
 import { buildMathElement, splitMathToken } from '../shared/math-render';
 import { updateSettings } from '../storage/settings-store';
 import { searchState } from './search/search-state';
-import type { HoverContent } from './cards/HoverCard';
 import {
   CollapsedSectionStub,
   blockFirstToken,
@@ -1026,7 +1026,6 @@ function paintWordPills(
 export function ProseStage({
   engine,
   rootNode,
-  onShowPreview,
   onContextMenuRequest,
   onLineNavChange,
   handleRef,
@@ -1039,7 +1038,6 @@ export function ProseStage({
   const builtDocIdRef = useRef<string | null>(null);
   const lastLineTopRef = useRef<number | null>(null);
   const detachTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastPreviewTargetRef = useRef<Element | null>(null);
   const wordPillLayerRef = useRef<HTMLDivElement | null>(null);
   const lineFocusRef = useRef<HTMLDivElement | null>(null);
   /** Redraws pill + line band from the last computed ranges (after a reflow) */
@@ -1111,7 +1109,6 @@ export function ProseStage({
         clearTimeout(detachTimerRef.current);
       }
       if (peekFlashTimerRef.current !== null) clearTimeout(peekFlashTimerRef.current);
-      onShowPreview?.(null);
       const registry = getHighlightRegistry();
       if (registry) {
         registry.delete('nova-active-word');
@@ -2000,26 +1997,14 @@ export function ProseStage({
 
     const citeEl = target.closest('[data-cite-text]');
     if (citeEl) {
+      // The hover card layer (ui/cards) opens and pins the card
       e.preventDefault();
-      showPreviewForElement(citeEl);
       return;
     }
 
     const footnoteEl = target.closest('[data-footnote-id]');
     if (footnoteEl) {
       e.preventDefault();
-      if (doc) {
-        const fnId = footnoteEl.getAttribute('data-footnote-id') ?? '';
-        const fn = doc.footnotes[fnId];
-        if (fn) {
-          onShowPreview?.({
-            rect: footnoteEl.getBoundingClientRect(),
-            title: fn.label ? `Footnote ${fn.label}` : `Footnote ${fnId}`,
-            body: fn.text,
-            content: { kind: 'footnote', label: fn.label || fnId, text: fn.text },
-          });
-        }
-      }
       return;
     }
 
@@ -2028,7 +2013,6 @@ export function ProseStage({
       const internal = internalTargetBlock(linkEl.getAttribute('href'));
       if (internal) {
         e.preventDefault();
-        onShowPreview?.(null);
         const to = blockFirstToken(internal);
         if (to !== null) engine.peek(to, 'link', { fromToken: tokenOfElement(linkEl) ?? undefined });
       }
@@ -2060,7 +2044,6 @@ export function ProseStage({
     const target = e.target as Element | null;
     if (target?.closest('a[href], img, .nova-code-block')) return;
     e.preventDefault();
-    onShowPreview?.(null);
 
     let selection: { startToken: number; endToken: number } | null = null;
     if (pendingSelection) {
@@ -2244,128 +2227,6 @@ export function ProseStage({
     if (applyViewRequestRef.current(pending)) pendingViewRef.current = null;
   }, [viewRequest, domVersion, hiddenSections, compactStrip]);
 
-  const blockPreviewText = (block: Block): string => {
-    if (block.type === 'figure') return block.captionText || block.alt || '';
-    if (block.type === 'table') return [block.headers.join(' · '), ...block.rows.slice(0, 2).map((r) => r.join(' · '))].join('\n');
-    if (block.type === 'code-block') return block.code.slice(0, 240);
-    if (block.type === 'math-block') return block.tex;
-    if ('inlines' in block) return block.inlines.map((s) => s.text).join('');
-    return '';
-  };
-
-  const showPreviewForElement = (el: Element) => {
-    if (!doc || !onShowPreview) return;
-
-    const internal = el.matches('a[href]') ? internalTargetBlock(el.getAttribute('href')) : null;
-    if (internal) {
-      const text = blockPreviewText(internal);
-      const excerpt = text.length > 320 ? `${text.slice(0, 317)}\u2026` : text;
-      const content: HoverContent =
-        internal.type === 'figure'
-          ? { kind: 'figure', src: internal.src, caption: internal.captionText || internal.alt || '', blockId: internal.id }
-          : { kind: 'section', title: internal.type === 'heading' ? excerpt : '', excerpt, blockId: internal.id };
-      onShowPreview({
-        rect: el.getBoundingClientRect(),
-        title: internal.type === 'heading' ? 'Section' : undefined,
-        body: excerpt,
-        imageSrc: internal.type === 'figure' ? internal.src : undefined,
-        content,
-      });
-      return;
-    }
-
-    const citeText = el.getAttribute('data-cite-text');
-    if (citeText) {
-      const inner = citeText.trim().replace(/^[([]+/, '').replace(/[)\]]+$/, '').trim();
-      const parts = inner.split(/\s*;\s*/).filter(Boolean);
-      onShowPreview({
-        rect: el.getBoundingClientRect(),
-        body: parts.join('\n'),
-        // Reference entry text is looked up by the card (engine/references.ts)
-        content: { kind: 'citation', entries: parts.map((label) => ({ label, text: '' })) },
-      });
-      return;
-    }
-
-    const fnId = el.getAttribute('data-footnote-id');
-    if (fnId) {
-      const fn = doc.footnotes[fnId];
-      if (fn) {
-        onShowPreview({
-          rect: el.getBoundingClientRect(),
-          title: fn.label ? `Footnote ${fn.label}` : `Footnote ${fnId}`,
-          body: fn.text,
-          content: { kind: 'footnote', label: fn.label || fnId, text: fn.text },
-        });
-      }
-      return;
-    }
-
-    const href = el.getAttribute('href');
-    if (href) {
-      let title = 'Link';
-      try {
-        const parsed = new URL(href, doc.meta.url || 'https://example.com');
-        title = parsed.hostname.replace(/^www\./i, '') || href;
-      } catch {
-        title = 'Link';
-      }
-      onShowPreview({
-        rect: el.getBoundingClientRect(),
-        title,
-        body: el.textContent?.trim() || href,
-        url: href,
-        content: { kind: 'link', url: href },
-      });
-    }
-  };
-
-  const handleMouseOver = (e: MouseEvent) => {
-    // Preview cards can be switched off; clicks and keyboard focus still open them
-    if (!onShowPreview || !settings.hoverCards) return;
-    const trigger = (e.target as Element | null)?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
-    if (trigger === lastPreviewTargetRef.current) return;
-    lastPreviewTargetRef.current = trigger;
-    if (trigger) {
-      showPreviewForElement(trigger);
-    } else {
-      onShowPreview(null);
-    }
-  };
-
-  const handleMouseOut = (e: MouseEvent) => {
-    if (!onShowPreview) return;
-    const related = e.relatedTarget as Element | null;
-    const nextTrigger = related?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
-    if (nextTrigger !== lastPreviewTargetRef.current) {
-      lastPreviewTargetRef.current = nextTrigger;
-      if (nextTrigger) {
-        showPreviewForElement(nextTrigger);
-      } else {
-        onShowPreview(null);
-      }
-    }
-  };
-
-  const handleFocusIn = (e: FocusEvent) => {
-    if (!onShowPreview) return;
-    const trigger = (e.target as Element | null)?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
-    if (trigger) {
-      lastPreviewTargetRef.current = trigger;
-      showPreviewForElement(trigger);
-    }
-  };
-
-  const handleFocusOut = (e: FocusEvent) => {
-    if (!onShowPreview) return;
-    const related = e.relatedTarget as Element | null;
-    const nextTrigger = related?.closest?.('[data-footnote-id], [data-cite-text], a[href]') ?? null;
-    if (!nextTrigger) {
-      lastPreviewTargetRef.current = null;
-      onShowPreview(null);
-    }
-  };
-
   const handleHighlightSelection = async (e: MouseEvent) => {
     e.stopPropagation();
     if (!pendingSelection) return;
@@ -2475,10 +2336,6 @@ export function ProseStage({
           onContextMenu={handleArticleContextMenu}
           onMouseUp={evaluateSelection}
           onKeyUp={evaluateSelection}
-          onMouseOver={handleMouseOver}
-          onMouseOut={handleMouseOut}
-          onFocusIn={handleFocusIn}
-          onFocusOut={handleFocusOut}
         >
           <div ref={lineFocusRef} class="nova-line-focus" aria-hidden="true" />
           <div ref={wordPillLayerRef} class="nova-word-pill-layer" aria-hidden="true" />
@@ -2676,6 +2533,16 @@ export function ProseStage({
               />
             );
           })}
+          {/* Finishing a long text: CompletionReward draws its rule and numbers here */}
+          {!compactStrip && (
+            <div
+              class="nova-prose-end-slot"
+              ref={(el) => {
+                if (el) proseEndSlot.value = el;
+                else if (proseEndSlot.peek()?.isConnected === false) proseEndSlot.value = null;
+              }}
+            />
+          )}
         </article>
       </div>
 
