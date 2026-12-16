@@ -161,6 +161,8 @@ export interface NovaSettings {
   keyFeedback: boolean;
   showKeyHints: boolean;
   completionReward: boolean;
+  /** Effect drawn on finishing (with completionReward on) */
+  completionEffect: 'burn' | 'confetti' | 'off';
   trackReadingStats: boolean;
 
   // TTS / Dual-channel audio

@@ -26,6 +26,7 @@ import { SettingsPopover } from './settings/SettingsPopover';
 import { HoverCardLayer } from './cards/HoverCardLayer';
 import { closeHoverCard, toggleNearestCard } from './cards/hover-state';
 import { CompletionReward } from './feedback/CompletionReward';
+import { CelebrationLayer } from './feedback/CelebrationLayer';
 import { NudgeCue } from './feedback/NudgeCue';
 import { SectionCard } from './feedback/SectionCard';
 import { useKeyDispatcher, type ActionHandler } from './keys/useKeyDispatcher';
@@ -562,6 +563,7 @@ export function ReaderApp(props: ReaderAppProps) {
       />
       <SettingsSheet engine={engine} />
       <KeyHelp engine={engine} />
+      <CelebrationLayer engine={engine} />
     </div>
   );
 }

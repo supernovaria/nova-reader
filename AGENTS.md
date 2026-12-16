@@ -97,7 +97,11 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
   `restNudgeHoldToSkipMs` skips it. Back-step on resume steps back a word or two after a pause of a
   few seconds (also after `.`).
 - **Finishing:** reward tiers by words read *this sitting* (glow / HUD line / inline rule after the
-  last paragraph); a `celebrate(intensity)` slot exists for the confetti effect still being chosen.
+  last paragraph), plus a canvas effect (`completionEffect`: `burn` default, `confetti`, `off`) drawn
+  by `CelebrationLayer` over the whole shell: the end rule burns in, then a fountain from its end
+  point forms the words-read number centred on that point. Intensity is a log scale of words read
+  (300 ≈ 0.1, 3,000 ≈ 0.5, 15,000 = 1); the number is skipped below 0.15. Without an on-screen
+  rule (short tiers, RSVP, scrolled away) it burns a canvas-only rule near the foot of the stage.
   Statistics (today / week from Monday / month / total, speed trend) live in `storage.local`.
 
 ## Keyboard map (defaults; every action is rebindable)

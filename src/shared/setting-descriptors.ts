@@ -536,6 +536,23 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
   }),
   toggle('showKeyHints', 'Shortcut hints on controls', 'feedback', true, { keywords: ['keyboard'] }),
   toggle('completionReward', 'Mark finishing a text', 'feedback', true, { keywords: ['animation', 'reward'] }),
+  {
+    key: 'completionEffect',
+    label: 'Finishing effect',
+    description: 'Scales with how much you read in this sitting.',
+    group: 'feedback',
+    control: {
+      type: 'segmented',
+      options: [
+        { value: 'burn', label: 'Burning line' },
+        { value: 'confetti', label: 'Confetti' },
+        { value: 'off', label: 'None' },
+      ],
+    },
+    default: 'burn',
+    keywords: ['animation', 'celebration', 'confetti', 'reward'],
+    enabledWhen: (s) => s.completionReward,
+  },
   toggle('trackReadingStats', 'Reading statistics', 'feedback', true, {
     description: 'Counts words read. Kept on this device only.',
     keywords: ['words', 'today', 'week'],

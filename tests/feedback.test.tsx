@@ -287,8 +287,8 @@ describe('bar and feedback (S4)', () => {
     render(<CompletionReward engine={engine} celebrate={celebrate} />, container);
     await flushUi();
     expect(celebrate).toHaveBeenCalledTimes(1);
-    expect(celebrate.mock.calls[0][0]).toBeCloseTo(1);
-    expect(celebrationIntensity(1500)).toBeCloseTo(0.5);
+    expect(celebrate.mock.calls[0][0]).toBeCloseTo(celebrationIntensity(6000));
+    expect(celebrationIntensity(3000)).toBeCloseTo(0.5);
     expect(celebrationIntensity(0)).toBe(0);
   });
 

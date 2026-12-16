@@ -136,3 +136,9 @@ if (typeof Element !== 'undefined' && !Element.prototype.scrollTo) {
     if (typeof top === 'number') (this as HTMLElement).scrollTop = top;
   } as Element['scrollTo'];
 }
+
+// jsdom has no 2D canvas; answer null quietly (instead of a "not implemented" error log)
+// so canvas code takes its no-context path in tests.
+if (typeof HTMLCanvasElement !== 'undefined') {
+  HTMLCanvasElement.prototype.getContext = (() => null) as unknown as HTMLCanvasElement['getContext'];
+}

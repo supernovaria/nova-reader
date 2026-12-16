@@ -2,6 +2,9 @@ import { signal } from '@preact/signals';
 import { createPortal } from 'preact/compat';
 import type { IReaderEngine } from '../../shared/types';
 import { summarizeStats, useReadingStats } from './reading-stats';
+import { celebrationIntensity } from './celebrate';
+
+export { celebrationIntensity };
 
 /** The Reader stage's slot after the last paragraph (null when no full-size text stage) */
 export const proseEndSlot = signal<HTMLElement | null>(null);
@@ -9,18 +12,10 @@ export const proseEndSlot = signal<HTMLElement | null>(null);
 export interface CompletionRewardProps {
   engine: IReaderEngine;
   /**
-   * Optional celebration on finishing, scaled 0..1 by the words read this sitting.
-   * Its look is still being chosen; the default does nothing.
+   * Extra hook on finishing, scaled 0..1 by the words read this sitting. The finishing
+   * effect itself (completionEffect) is drawn by CelebrationLayer.
    */
   celebrate?: (intensity: number) => void;
-}
-
-/** Words at which the celebration reaches full strength */
-const FULL_CELEBRATION_WORDS = 6000;
-
-export function celebrationIntensity(words: number): number {
-  if (!Number.isFinite(words) || words <= 0) return 0;
-  return Math.min(1, Math.sqrt(words / FULL_CELEBRATION_WORDS));
 }
 
 function formatMinutes(ms: number): string {
