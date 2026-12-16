@@ -147,6 +147,7 @@ export function SettingsView(props: SettingsViewProps) {
           <button
             type="button"
             class={activeNav === KEYBOARD_GROUP ? 'is-active' : ''}
+            disabled={keyMatches === 0}
             onClick={() => scrollToGroup(KEYBOARD_GROUP)}
           >
             Keyboard
