@@ -13,7 +13,10 @@
   let headings = [];            // { paraIndex, wordIndex, level, text } for ToC
   let wordFormats = [];         // { bold, italic, code, strike } per word
   let imageAtWord = {};         // wordIndex → { src, alt } for image placeholders
-  let hyphenContinuation = [];  // true if word is a continuation of a hyphen-split compound
+  let hyphenContinuation = [];  // "-" or "/" if word continues a split compound, false otherwise
+  let wordIsCitation = [];      // true if token is part of a skippable citation
+  let wordStrippedCitation = []; // cleaned token text if an attached citation was stripped, else null
+  let wordIsPairedDash = [];    // true if an em/en-dash has a matching partner in the same sentence
   let pausedAtTime = 0;        // timestamp of last pause (for dynamic ramp-up)
   let currentRampFraction = 0.5; // dynamically set on each resume
 
@@ -36,9 +39,51 @@
     return;
   }
 
+  // ── Citation detection patterns (declared before parseText) ──
+  const NON_AUTHOR_WORDS = new Set([
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december",
+    "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec",
+    "spring", "summer", "fall", "autumn", "winter",
+    "q1", "q2", "q3", "q4", "fy", "cy", "h1", "h2",
+    "since", "until", "before", "after", "during", "around", "circa", "about",
+    "from", "through", "between", "within", "over", "under", "by", "in", "on",
+    "at", "of", "to", "for", "with", "as", "or", "and", "but", "not", "no",
+    "the", "a", "an", "this", "that", "these", "those", "it", "its", "they",
+    "their", "we", "our", "he", "she", "his", "her", "you", "your",
+    "updated", "revised", "published", "accessed", "retrieved", "copyright",
+    "version", "ver", "v", "edition", "ed", "release", "draft", "dated",
+    "figure", "fig", "figs", "table", "tab", "tabs", "section", "sec", "secs",
+    "chapter", "ch", "chap", "part", "step", "equation", "eq", "eqs",
+    "theorem", "thm", "lemma", "proposition", "prop", "definition", "def",
+    "corollary", "box", "appendix", "app", "listing", "algorithm", "alg",
+    "example", "ex", "item", "case", "rule", "model", "phase", "stage",
+    "level", "grade", "type", "group", "class", "volume", "vol", "issue",
+    "number", "num", "page", "pages", "p", "pp", "line", "lines", "slide",
+    "day", "days", "week", "weeks", "month", "months", "year", "years",
+    "age", "size", "rank", "tier", "round", "trial", "experiment", "exp",
+    "study", "test", "task", "prompt", "sample", "run", "epoch", "layer",
+    "head", "block", "unit", "node", "room", "floor", "building", "route",
+    "highway", "exit", "gate", "track", "platform", "channel", "episode",
+    "season", "act", "scene", "book", "verse", "psalm", "panel", "chart",
+    "graph", "map", "plate", "note", "footnote", "fn", "ref", "refs",
+    "series", "set", "batch", "cohort", "wave", "cycle", "period", "era",
+  ]);
+
+  const AUTHOR_PARTICLES = new Set([
+    "and", "&", "et", "al", "al.",
+    "de", "del", "della", "di", "da", "du", "des", "la", "le", "les",
+    "van", "von", "der", "den", "ter", "ten", "te", "zu", "zur", "af", "av",
+    "of", "the", "for",
+  ]);
+
+  const SIGNAL_PREFIX_RE = /^(?:(?:for\s+(?:a\s+)?(?:review|overview|example|discussion|instance|details|more),?\s*)?(?:see\s+also|see|cf\.|e\.g\.?,?|i\.e\.?,?|compare|following|adapted\s+from|cited\s+in|reviewed\s+in|discussed\s+in|as\s+in|esp\.|notably|inter\s+alia|but\s+see|contra|after)\s+)+/i;
+
+  const YEAR_PART_RE = /^(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?(?:\s*[-–—]\s*(?:1[5-9]\d{2}|20\d{2})[a-z]?)?(?:\s*,\s*(?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|[a-z]))*|n\.d\.|in\s+press|forthcoming|to\s+appear|submitted|unpublished)(?:\s*[,:]\s*(?:(?:pp?\.?|pages?|ch(?:ap)?\.?|sec(?:t)?\.?|§+|fig\.?|table|eq\.?|vol\.?|no\.?|para\.?|fn\.?)\s*)?[\dA-Za-z–—\-.,\s]{1,20})?$/i;
+
+  const ABBREV_END_RE = /(?:^|[\s(])(?:e\.g|i\.e|et\s+al|al|dr|mr|mrs|ms|prof|vs|etc|fig|figs|eq|eqs|sec|ch|chap|pp?|no|vol|st|jr|sr|inc|ltd|co|approx|cf|viz|ca)\.?$/i;
+
   parseText(text, blocks);
-  document.getElementById("word-count-info").textContent =
-    `${words.length} words \u2022 ~${Math.round(words.length / (settings.wpm || 300))} min at ${settings.wpm} WPM`;
 
   // ── UI refs ──
   const wordBefore = document.getElementById("word-before");
@@ -55,13 +100,65 @@
   const contextAfter = document.getElementById("context-after");
   const startOverlay = document.getElementById("start-overlay");
   const btnPause = document.getElementById("btn-pause");
+  const btnSkipCitations = document.getElementById("btn-skip-citations");
   const tocOverlay = document.getElementById("toc-overlay");
   const tocList = document.getElementById("toc-list");
   const imageOverlay = document.getElementById("image-overlay");
   const imageDisplay = document.getElementById("image-display");
   const imageCaption = document.getElementById("image-caption");
 
+  function updateWordCountInfo() {
+    let count = words.length;
+    if (settings.skipCitations) {
+      count = 0;
+      for (let i = 0; i < words.length; i++) {
+        if (!wordIsCitation[i]) count++;
+      }
+    }
+    const skipped = words.length - count;
+    const extra = settings.skipCitations && skipped > 0 ? ` (${skipped} citation words skipped)` : "";
+    document.getElementById("word-count-info").textContent =
+      `${count} words \u2022 ~${Math.round(count / (settings.wpm || 300))} min at ${settings.wpm} WPM${extra}`;
+  }
+
+  function updateSkipCitationsUI() {
+    const on = !!settings.skipCitations;
+    if (btnSkipCitations) {
+      btnSkipCitations.classList.toggle("active", on);
+      btnSkipCitations.setAttribute("aria-pressed", String(on));
+      btnSkipCitations.title = on ? "Skip citations: ON (C)" : "Skip citations: OFF (C)";
+    }
+    if (fulltextPanel) {
+      fulltextPanel.classList.toggle("skip-citations-on", on);
+    }
+    updateWordCountInfo();
+  }
+
+  function getDisplayedWord(index) {
+    if (settings.skipCitations && wordStrippedCitation[index] !== null && wordStrippedCitation[index] !== undefined) {
+      return wordStrippedCitation[index];
+    }
+    return words[index] || "";
+  }
+
+  function nextReadableIndex(from) {
+    let idx = from;
+    if (settings.skipCitations) {
+      while (idx < words.length && wordIsCitation[idx]) idx++;
+    }
+    return idx;
+  }
+
+  function prevReadableIndex(from) {
+    let idx = from;
+    if (settings.skipCitations) {
+      while (idx > 0 && wordIsCitation[idx]) idx--;
+    }
+    return idx;
+  }
+
   updateWpmDisplay();
+  updateWordCountInfo();
 
   // ── Text parsing ──
   // Emit an image placeholder at the current word position.
@@ -72,6 +169,8 @@
     words.push("\u{1F5BC}"); // 🖼 placeholder
     wordFormats.push({ bold: false, italic: false, code: false, strike: false, link: null });
     hyphenContinuation.push(false);
+    wordIsCitation.push(false);
+    wordStrippedCitation.push(null);
   }
 
   // Emit a text block, splitting on inline ![alt](url) markdown so images
@@ -108,10 +207,12 @@
           text: trimmed,
         });
       }
-      const { tokens, formats, continuations } = tokenizeMarkdown(trimmed);
+      const { tokens, formats, continuations, isCitation, strippedText } = tokenizeMarkdown(trimmed);
       words.push(...tokens);
       wordFormats.push(...formats);
       hyphenContinuation.push(...continuations);
+      wordIsCitation.push(...isCitation);
+      wordStrippedCitation.push(...strippedText);
     }
   }
 
@@ -122,6 +223,8 @@
     headings = [];
     wordFormats = [];
     hyphenContinuation = [];
+    wordIsCitation = [];
+    wordStrippedCitation = [];
 
     imageAtWord = {};
 
@@ -208,6 +311,54 @@
     }
     // Sentinel: mark end as paragraph start for navigation
     paragraphStarts.push(words.length);
+    computePairedDashes();
+  }
+
+  function endsSentence(word) {
+    const clean = stripMarkers(word || "");
+    if (!/[.!?]["'”’)\]]*$/.test(clean)) return false;
+    const bare = clean.replace(/["'”’)\]]+$/, "");
+    if (bare.endsWith("!") || bare.endsWith("?")) return true;
+    if (ABBREV_END_RE.test(bare)) return false;
+    if (/^(?:[A-Za-z]\.)+$/.test(bare)) return false;
+    return true;
+  }
+
+  function computePairedDashes() {
+    wordIsPairedDash = new Array(words.length).fill(false);
+    for (let p = 0; p < paragraphStarts.length - 1; p++) {
+      const pStart = paragraphStarts[p];
+      const pEnd = paragraphStarts[p + 1];
+      let emDashes = [];
+      let enDashes = [];
+
+      const flushSentence = () => {
+        const emPairs = Math.floor(emDashes.length / 2) * 2;
+        for (let k = 0; k < emPairs; k++) wordIsPairedDash[emDashes[k]] = true;
+        const enPairs = Math.floor(enDashes.length / 2) * 2;
+        for (let k = 0; k < enPairs; k++) wordIsPairedDash[enDashes[k]] = true;
+        emDashes = [];
+        enDashes = [];
+      };
+
+      for (let i = pStart; i < pEnd; i++) {
+        if (!wordIsCitation[i]) {
+          const w = words[i];
+          if (w === "\u2014") {
+            emDashes.push(i);
+          } else if (w === "\u2013") {
+            const prev = i > pStart ? stripMarkers(words[i - 1]) : "";
+            const next = i + 1 < pEnd ? stripMarkers(words[i + 1]) : "";
+            const isNumericRange = /\d$/.test(prev) && /^\d/.test(next);
+            if (!isNumericRange) enDashes.push(i);
+          }
+        }
+        if (endsSentence(words[i])) {
+          flushSentence();
+        }
+      }
+      flushSentence();
+    }
   }
 
   function isLikelyHeading(text) {
@@ -317,7 +468,18 @@
           if (part) {
             tokens.push(part);
             formats.push(fmt);
-            continuations.push(!first);
+            continuations.push(first ? false : "-");
+            first = false;
+          }
+        }
+      } else if (tok.length > HYPHEN_SPLIT_THRESHOLD && tok.includes("/") && /[a-zA-Z]/.test(tok) && !/^(https?:\/\/|www\.)/i.test(tok)) {
+        const parts = tok.split(/(?<=\/)/);
+        let first = true;
+        for (const part of parts) {
+          if (part) {
+            tokens.push(part);
+            formats.push(fmt);
+            continuations.push(first ? false : "/");
             first = false;
           }
         }
@@ -350,7 +512,226 @@
       } catch {}
     }
 
-    return { tokens, formats, continuations };
+    const { isCitation, strippedText } = markParagraphCitations(tokens);
+    return { tokens, formats, continuations, isCitation, strippedText };
+  }
+
+  // ── Citation detection ──
+  function isAuthorList(str) {
+    const trimmed = str.replace(/,\s*$/, "").trim();
+    if (!trimmed || trimmed.length > 90) return false;
+    const parts = trimmed.split(/\s+/);
+    if (parts.length === 0 || parts.length > 12) return false;
+
+    let hasCapAuthor = false;
+    const firstBare = parts[0].replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    if (parts.length === 1 && NON_AUTHOR_WORDS.has(firstBare)) return false;
+
+    for (let i = 0; i < parts.length; i++) {
+      const w = parts[i];
+      const bare = w.replace(/^['"‘“]+|[.,;:'"’”]+$/g, "");
+      if (!bare) continue;
+      const lower = bare.toLowerCase();
+      if (AUTHOR_PARTICLES.has(lower) || AUTHOR_PARTICLES.has(w.toLowerCase())) {
+        if (i === 0 && (lower === "of" || lower === "the" || lower === "for" || lower === "and" || lower === "&")) {
+          return false;
+        }
+        continue;
+      }
+      if (/^(?:[A-Z\u00C0-\u00DE]|(?:d'|l'|al-|el-)[A-Z\u00C0-\u00DE])/.test(bare)) {
+        if (parts.length === 1 && NON_AUTHOR_WORDS.has(lower)) return false;
+        hasCapAuthor = true;
+        continue;
+      }
+      return false;
+    }
+    return hasCapAuthor;
+  }
+
+  function isAuthorYearSegment(seg) {
+    const s = seg.trim().replace(SIGNAL_PREFIX_RE, "").trim();
+    if (!s) return false;
+    const m = s.match(/^(.*?)(?:,\s*|\s+)((?:(?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.|in\s+press|forthcoming|to\s+appear|submitted|unpublished)(?=\s|[,:;)]|$).*)$/i);
+    if (!m) return false;
+    const authorPart = m[1].trim();
+    const yearPart = m[2].trim();
+    if (!YEAR_PART_RE.test(yearPart)) return false;
+    return isAuthorList(authorPart);
+  }
+
+  function isMlaAuthorPageSegment(seg) {
+    const s = seg.trim().replace(SIGNAL_PREFIX_RE, "").trim();
+    if (!s) return false;
+    const m = s.match(/^(.*?)\s+(\d{1,4}(?:\s*[-–—]\s*\d{1,4})?)$/);
+    if (!m) return false;
+    const authorPart = m[1].trim();
+    const pageNum = parseInt(m[2], 10);
+    if (pageNum >= 1500 && pageNum <= 2099) return false;
+    const firstBare = authorPart.split(/\s+/)[0].replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    if (NON_AUTHOR_WORDS.has(firstBare)) return false;
+    return isAuthorList(authorPart);
+  }
+
+  function isPrevTokenAuthor(prevToken) {
+    if (!prevToken) return false;
+    const bare = stripMarkers(prevToken).replace(/^[^a-zA-Z\u00C0-\u024F]+|[^a-zA-Z\u00C0-\u024F.]+$/g, "");
+    if (!bare) return false;
+    if (/^al\.?$/i.test(bare)) return true;
+    if (!/^[A-Z\u00C0-\u00DE]/.test(bare)) return false;
+    const clean = bare.replace(/['’]s$/i, "").replace(/\.$/, "").toLowerCase();
+    if (NON_AUTHOR_WORDS.has(clean)) return false;
+    return true;
+  }
+
+  function isCitationSpan(openChar, innerText, prevToken) {
+    const inner = innerText.trim();
+    if (!inner || inner.length > 260) return false;
+
+    if (openChar === "[") {
+      if (/^\d{1,4}(?:\s*[-–—,;/]\s*\d{1,4})*$/.test(inner)) return true;
+      if (/^[A-Za-z][A-Za-z+]{1,18}(?:(?:19|20)\d{2}|\d{2})[a-z]?(?:\s*[,;]\s*[A-Za-z][A-Za-z+]{1,18}(?:(?:19|20)\d{2}|\d{2})[a-z]?)*$/.test(inner)) return true;
+      const segs = inner.split(/\s*;\s*/).filter(Boolean);
+      if (segs.length > 0 && segs.every((seg) => isAuthorYearSegment(seg))) return true;
+      return false;
+    }
+
+    if (openChar === "(") {
+      if (/^\d{1,3}(?:\s*[-–—,]\s*\d{1,3})+$/.test(inner)) return true;
+      if (YEAR_PART_RE.test(inner) && isPrevTokenAuthor(prevToken)) return true;
+      const segs = inner.split(/\s*;\s*/).filter(Boolean);
+      if (segs.length > 0 && segs.every((seg) => isAuthorYearSegment(seg) || isMlaAuthorPageSegment(seg))) {
+        return true;
+      }
+      return false;
+    }
+
+    return false;
+  }
+
+  function joinSpanTokens(tokens, start, end) {
+    let out = "";
+    for (let k = start; k <= end; k++) {
+      const t = stripMarkers(tokens[k]);
+      if (k > start && t !== "\u2013" && t !== "\u2014" && stripMarkers(tokens[k - 1]) !== "\u2013" && stripMarkers(tokens[k - 1]) !== "\u2014") {
+        out += " ";
+      }
+      out += t;
+    }
+    return out;
+  }
+
+  function stripSuperscriptCitations(tok) {
+    if (!tok.includes("\uE000")) return tok;
+    return tok.replace(/(^|.)\uE000([^\uE001]+)\uE001/g, (full, prevCh, supContent) => {
+      const inner = supContent.trim();
+      if (/^\[(?:\d{1,4}(?:\s*[-–—,;/]\s*\d{1,4})*|[A-Za-z][A-Za-z+]{1,18}(?:(?:19|20)\d{2}|\d{2})[a-z]?)\]$/.test(inner)) {
+        return prevCh;
+      }
+      if (/^\d{1,3}(?:\s*[-–—,]\s*\d{1,3})+$/.test(inner)) {
+        return prevCh;
+      }
+      if (/^\d{1,3}$/.test(inner) && /[.,;:!?"”’)]/.test(prevCh)) {
+        return prevCh;
+      }
+      return full;
+    });
+  }
+
+  function markParagraphCitations(tokens) {
+    const n = tokens.length;
+    const isCitation = new Array(n).fill(false);
+    const strippedText = new Array(n).fill(null);
+
+    for (let k = 0; k < n; k++) {
+      if (!tokens[k].includes("\uE000")) continue;
+      const cleaned = stripSuperscriptCitations(tokens[k]);
+      if (cleaned !== tokens[k]) {
+        if (!stripMarkers(cleaned).trim()) {
+          isCitation[k] = true;
+        } else {
+          strippedText[k] = cleaned;
+        }
+      }
+    }
+
+    const MAX_SPAN = 30;
+    let i = 0;
+    while (i < n) {
+      if (isCitation[i]) { i++; continue; }
+      const curTok = strippedText[i] !== null ? strippedText[i] : tokens[i];
+      const raw = stripMarkers(curTok);
+      const openMatch = raw.match(/^([^(\[]*)([(\[])/);
+      if (!openMatch) { i++; continue; }
+
+      const prefix = openMatch[1];
+      const openChar = openMatch[2];
+      const closeChar = openChar === "(" ? ")" : "]";
+      const isAttached = prefix.length > 0;
+
+      if (isAttached && openChar !== "[") { i++; continue; }
+
+      let depth = 0;
+      let closeTokIdx = -1;
+      let closeCharIdx = -1;
+      const limit = Math.min(n - 1, i + MAX_SPAN);
+      for (let j = i; j <= limit; j++) {
+        const tokJ = strippedText[j] !== null ? strippedText[j] : tokens[j];
+        const s = stripMarkers(tokJ);
+        const startPos = j === i ? prefix.length : 0;
+        for (let c = startPos; c < s.length; c++) {
+          if (s[c] === openChar) depth++;
+          else if (s[c] === closeChar) {
+            depth--;
+            if (depth === 0) {
+              closeTokIdx = j;
+              closeCharIdx = c;
+              break;
+            }
+          }
+        }
+        if (closeTokIdx !== -1) break;
+      }
+
+      if (closeTokIdx === -1) { i++; continue; }
+
+      let inner = "";
+      if (closeTokIdx === i) {
+        inner = raw.slice(prefix.length + 1, closeCharIdx);
+      } else {
+        const firstPart = raw.slice(prefix.length + 1);
+        const lastTok = strippedText[closeTokIdx] !== null ? strippedText[closeTokIdx] : tokens[closeTokIdx];
+        const lastRaw = stripMarkers(lastTok);
+        const lastPart = lastRaw.slice(0, closeCharIdx);
+        const midPart = closeTokIdx > i + 1 ? joinSpanTokens(tokens, i + 1, closeTokIdx - 1) : "";
+        const parts = [firstPart];
+        if (midPart) parts.push(midPart);
+        if (lastPart) parts.push(lastPart);
+        inner = parts.join(" ").replace(/\s*([\u2013\u2014])\s*/g, "$1");
+      }
+
+      const prevTok = isAttached ? prefix : (i > 0 ? tokens[i - 1] : null);
+      if (isCitationSpan(openChar, inner, prevTok)) {
+        if (isAttached) {
+          const lastTok = strippedText[closeTokIdx] !== null ? strippedText[closeTokIdx] : tokens[closeTokIdx];
+          const lastRaw = stripMarkers(lastTok);
+          const suffix = lastRaw.slice(closeCharIdx + 1);
+          const origOpenPos = curTok.indexOf(openChar);
+          let origPrefix = origOpenPos >= 0 ? curTok.slice(0, origOpenPos) : prefix;
+          if (origPrefix.endsWith("\uE000") && lastTok.includes("\uE001")) {
+            origPrefix = origPrefix.slice(0, -1);
+          }
+          strippedText[i] = origPrefix + suffix;
+          for (let k = i + 1; k <= closeTokIdx; k++) isCitation[k] = true;
+        } else {
+          for (let k = i; k <= closeTokIdx; k++) isCitation[k] = true;
+        }
+        i = closeTokIdx + 1;
+        continue;
+      }
+      i++;
+    }
+
+    return { isCitation, strippedText };
   }
 
   // ── ORP calculation ──
@@ -407,13 +788,19 @@
   function rebuildParenStack(upToIndex) {
     parenStack = [];
     for (let i = 0; i <= upToIndex; i++) {
-      if (isDashToken(words[i])) {
+      if (settings.skipCitations && wordIsCitation[i]) {
+        pushParenOpens(words[i]);
+        popParenCloses(words[i]);
+        continue;
+      }
+      const w = getDisplayedWord(i);
+      if (wordIsPairedDash[i]) {
         const dashIdx = parenStack.indexOf("\u2013");
         if (dashIdx >= 0) parenStack.splice(dashIdx, 1);
         else parenStack.push("\u2013");
       }
-      pushParenOpens(words[i]);
-      popParenCloses(words[i]);
+      pushParenOpens(w);
+      popParenCloses(w);
     }
   }
 
@@ -475,7 +862,7 @@
   function displayWord(index) {
     if (index < 0 || index >= words.length) return;
     currentIndex = index;
-    const word = words[index];
+    const word = getDisplayedWord(index);
     const cleanWord = stripMarkers(word);
     const orpIdx = getActualOrpIndex(cleanWord);
 
@@ -531,8 +918,8 @@
     // starts on the NEXT word.
     renderParenIndicator();
 
-    // Handle dash parenthetical (em/en dashes toggle as open/close)
-    if (isDashToken(word)) {
+    // Handle paired dash parenthetical (only when a matching dash exists in the same sentence)
+    if (wordIsPairedDash[index]) {
       const dashIdx = parenStack.indexOf("\u2013");
       if (dashIdx >= 0) parenStack.splice(dashIdx, 1); // closing dash
       else parenStack.push("\u2013"); // opening dash
@@ -554,7 +941,7 @@
 
     // Hyphen continuation indicator
     if (hyphenContinuation[index]) {
-      hyphenIndicatorEl.textContent = "-";
+      hyphenIndicatorEl.textContent = hyphenContinuation[index];
       hyphenIndicatorEl.style.opacity = "0.25";
     } else {
       hyphenIndicatorEl.textContent = "";
@@ -584,6 +971,8 @@
     // Fall back to word-display if ORP is empty.
     const measureEl = wordOrp.textContent ? wordOrp : wordDisplayEl;
     const measureRect = measureEl.getBoundingClientRect();
+    // Don't lock focus lines before a word is actually rendered (e.g. if resize fires on start overlay)
+    if (measureRect.height < 8) return;
     const containerRect = wordContainer.getBoundingClientRect();
     const textTop = measureRect.top - containerRect.top;
     const textBottom = measureRect.bottom - containerRect.top;
@@ -723,6 +1112,7 @@
           if (fmt.strike) cls += " ft-strike";
           if (fmt.link) cls += " ft-link";
         }
+        if (wordIsCitation[i]) cls += " ft-citation";
         span.className = cls;
         const supSubHtml = renderSupSub(words[i]);
         if (supSubHtml !== null) span.innerHTML = supSubHtml;
@@ -770,6 +1160,7 @@
       highlightCurrentInFulltext();
     });
 
+    fulltextPanel.classList.toggle("skip-citations-on", !!settings.skipCitations);
     fulltextBuilt = true;
   }
 
@@ -800,16 +1191,33 @@
   // ── Timing ──
   function getDelay(index) {
     const baseDelay = 60000 / settings.wpm;
-    const word = stripMarkers(words[index] || "");
+    const word = stripMarkers(getDisplayedWord(index));
     let multiplier = 1;
 
-    const lastChar = word[word.length - 1];
+    let effectiveEndIdx = index;
+    let effectiveLastChar = word[word.length - 1];
+    if (settings.skipCitations) {
+      let k = index + 1;
+      while (k < words.length && wordIsCitation[k]) {
+        effectiveEndIdx = k;
+        k++;
+      }
+      if (effectiveEndIdx > index) {
+        const lastSkipped = stripMarkers(words[effectiveEndIdx] || "");
+        const skippedTail = lastSkipped[lastSkipped.length - 1];
+        if (skippedTail && ".!?;,:".includes(skippedTail) && !(effectiveLastChar && ".!?;,:".includes(effectiveLastChar))) {
+          effectiveLastChar = skippedTail;
+        }
+      }
+    }
+
+    const lastChar = effectiveLastChar;
     if (lastChar === "." || lastChar === "!" || lastChar === "?") {
       multiplier = settings.periodDelayMultiplier;
     } else if (lastChar === ";") {
       multiplier = settings.semicolonDelayMultiplier;
     } else if (lastChar === ",") {
-      const nextWord = words[index + 1];
+      const nextWord = words[effectiveEndIdx + 1];
       if (nextWord && /^\d/.test(nextWord)) {
         multiplier = 1;
       } else {
@@ -821,7 +1229,7 @@
       multiplier = settings.commaDelayMultiplier;
     }
 
-    if (paragraphStarts.includes(index + 1) && multiplier < settings.paragraphDelayMultiplier) {
+    if (paragraphStarts.includes(effectiveEndIdx + 1) && multiplier < settings.paragraphDelayMultiplier) {
       multiplier = settings.paragraphDelayMultiplier;
     }
 
@@ -858,7 +1266,7 @@
 
     let delay = baseDelay * multiplier + extra;
 
-    const nextIdx = index + 1;
+    const nextIdx = effectiveEndIdx + 1;
     if (nextIdx < words.length && paragraphStarts.includes(nextIdx)) {
       const nextPara = getParaForWord(nextIdx);
       const nextType = paragraphTypes[nextPara] || "paragraph";
@@ -1014,6 +1422,13 @@
 
   function tick() {
     if (!playing) return;
+    if (settings.skipCitations) {
+      while (currentIndex < words.length && wordIsCitation[currentIndex]) {
+        pushParenOpens(words[currentIndex]);
+        popParenCloses(words[currentIndex]);
+        currentIndex++;
+      }
+    }
     if (currentIndex >= words.length) {
       pause();
       return;
@@ -1049,13 +1464,14 @@
 
   function wordBack() {
     if (playing) pause();
-    currentIndex = Math.max(0, currentIndex - 1);
+    currentIndex = prevReadableIndex(Math.max(0, currentIndex - 1));
     navigateTo(currentIndex);
   }
 
   function wordForward() {
     if (playing) pause();
-    currentIndex = Math.min(words.length - 1, currentIndex + 1);
+    const next = nextReadableIndex(Math.min(words.length - 1, currentIndex + 1));
+    currentIndex = Math.min(words.length - 1, next);
     navigateTo(currentIndex);
   }
 
@@ -1066,10 +1482,10 @@
       if (paragraphStarts[i] <= currentIndex) paraIdx = i;
       else break;
     }
-    if (currentIndex === paragraphStarts[paraIdx] && paraIdx > 0) {
+    if (currentIndex === nextReadableIndex(paragraphStarts[paraIdx]) && paraIdx > 0) {
       paraIdx--;
     }
-    currentIndex = paragraphStarts[paraIdx];
+    currentIndex = Math.min(words.length - 1, nextReadableIndex(paragraphStarts[paraIdx]));
     navigateTo(currentIndex);
   }
 
@@ -1077,12 +1493,12 @@
     if (playing) pause();
     for (let i = 0; i < paragraphStarts.length - 1; i++) {
       if (paragraphStarts[i] > currentIndex) {
-        currentIndex = paragraphStarts[i];
+        currentIndex = Math.min(words.length - 1, nextReadableIndex(paragraphStarts[i]));
         navigateTo(currentIndex);
         return;
       }
     }
-    currentIndex = words.length - 1;
+    currentIndex = prevReadableIndex(words.length - 1);
     navigateTo(currentIndex);
     showContext();
   }
@@ -1200,6 +1616,12 @@
     } else if (key === settings.keyFaster) {
       e.preventDefault();
       adjustSpeed(settings.wpmStep);
+    } else if (key === "ArrowLeft") {
+      e.preventDefault();
+      adjustSpeed(-settings.wpmStep);
+    } else if (key === "ArrowRight") {
+      e.preventDefault();
+      adjustSpeed(settings.wpmStep);
     } else if (key === settings.keyWordBack) {
       e.preventDefault();
       wordBack();
@@ -1215,12 +1637,30 @@
     } else if (key === "w" || key === "W") {
       e.preventDefault();
       toggleTargetRamp();
+    } else if (key === "c" || key === "C") {
+      e.preventDefault();
+      toggleSkipCitations();
     } else if (key === "Escape") {
       if (!tocOverlay.classList.contains("hidden")) {
         tocOverlay.classList.add("hidden");
       }
     }
   });
+
+  function toggleSkipCitations() {
+    settings.skipCitations = !settings.skipCitations;
+    saveSettings(settings);
+    updateSkipCitationsUI();
+    if (wpmToast) {
+      wpmToast.textContent = settings.skipCitations ? "Skip citations: ON" : "Skip citations: OFF";
+      wpmToast.classList.add("visible");
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => wpmToast.classList.remove("visible"), 900);
+    }
+    if (!playing && startOverlay.classList.contains("hidden") && currentIndex >= 0 && currentIndex < words.length) {
+      displayWord(currentIndex);
+    }
+  }
 
   // Button controls
   btnPause.addEventListener("click", togglePause);
@@ -1230,6 +1670,8 @@
   document.getElementById("btn-para-fwd").addEventListener("click", paragraphForward);
   document.getElementById("btn-slower").addEventListener("click", () => adjustSpeed(-settings.wpmStep));
   document.getElementById("btn-faster").addEventListener("click", () => adjustSpeed(settings.wpmStep));
+  if (btnSkipCitations) btnSkipCitations.addEventListener("click", toggleSkipCitations);
+  updateSkipCitationsUI();
 
   // ── Touch zone interactions ──
   // Tap: toggle pause.  Hold: freeze word (soft pause).  Swipe: adjust speed.
@@ -1379,7 +1821,9 @@
   // Start overlay
   function start() {
     startOverlay.classList.add("hidden");
-    displayWord(0);
+    const first = nextReadableIndex(0);
+    currentIndex = first < words.length ? first : 0;
+    displayWord(currentIndex);
     play();
   }
 
@@ -1395,8 +1839,17 @@
   // Window resize
   window.addEventListener("resize", () => {
     focusLinesPlaced = false;
-    if (currentIndex >= 0 && currentIndex < words.length) {
+    if (startOverlay.classList.contains("hidden") && currentIndex >= 0 && currentIndex < words.length) {
       positionWord();
     }
   });
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      focusLinesPlaced = false;
+      if (startOverlay.classList.contains("hidden") && currentIndex >= 0 && currentIndex < words.length) {
+        positionWord();
+      }
+    });
+  }
 })();

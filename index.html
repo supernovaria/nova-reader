@@ -217,6 +217,7 @@
         <label>WPM <input type="number" id="s-wpm" min="50" max="1500"></label>
         <label>Target WPM <input type="number" id="s-targetWpm" min="0" max="1500" placeholder="0 = off"></label>
         <label>Ramp minutes <input type="number" id="s-targetWpmRampMinutes" min="0.5" max="60" step="0.5"></label>
+        <label>Skip citations <input type="checkbox" id="s-skipCitations" style="width:auto;"></label>
       </div>
       <button class="btn-save" id="btn-save-settings">Save</button>
     </details>
@@ -225,6 +226,7 @@
       <kbd>Space</kbd> pause/resume &nbsp;
       <kbd>S</kbd>/<kbd>D</kbd> slower/faster &nbsp;
       <kbd>W</kbd> toggle target speed &nbsp;
+      <kbd>C</kbd> skip citations &nbsp;
       <kbd>&larr;</kbd><kbd>&rarr;</kbd> word &nbsp;
       <kbd>&uarr;</kbd><kbd>&darr;</kbd> paragraph
     </div>
@@ -245,12 +247,14 @@
       document.getElementById("s-wpm").value = s.wpm;
       document.getElementById("s-targetWpm").value = s.targetWpm || "";
       document.getElementById("s-targetWpmRampMinutes").value = s.targetWpmRampMinutes;
+      document.getElementById("s-skipCitations").checked = !!s.skipCitations;
     });
     document.getElementById("btn-save-settings").addEventListener("click", async () => {
       const s = await loadSettings();
       s.wpm = parseInt(document.getElementById("s-wpm").value, 10) || s.wpm;
       s.targetWpm = parseInt(document.getElementById("s-targetWpm").value, 10) || 0;
       s.targetWpmRampMinutes = parseFloat(document.getElementById("s-targetWpmRampMinutes").value) || 5;
+      s.skipCitations = document.getElementById("s-skipCitations").checked;
       await saveSettings(s);
       const btn = document.getElementById("btn-save-settings");
       btn.textContent = "Saved!";

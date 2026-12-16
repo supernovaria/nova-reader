@@ -25,8 +25,8 @@ const DEFAULT_SETTINGS = {
   keyPause: " ",            // spacebar
   keySlower: "s",
   keyFaster: "d",
-  keyWordBack: "ArrowLeft",
-  keyWordForward: "ArrowRight",
+  keyWordBack: ",",
+  keyWordForward: ".",
   keyParagraphBack: "ArrowUp",
   keyParagraphForward: "ArrowDown",
 
@@ -52,6 +52,9 @@ const DEFAULT_SETTINGS = {
   resumeMediumMs: 2000,         // ≤ this ms → medium resume
   resumeMediumFraction: 0.65,   // start at 65% speed (35% cut)
   // longer pauses use rampUpStartFraction (default 0.5 → 50% cut)
+
+  // Reading modes
+  skipCitations: false,     // skip academic/inline citations like (Christiano, 2024; Wu et al., 2021) or [1, 2]
 
   // Dark mode: "light", "dark", or "system"
   darkMode: "system",
