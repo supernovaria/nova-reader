@@ -39,6 +39,10 @@ export interface StartScreenProps {
   onShowStats: () => void;
   onShowSettings: () => void;
   onDismissError: () => void;
+  /** A link that arrived in the address bar (`?url=`, share target): read only after one tap */
+  pending?: { url: string } | null;
+  onConfirmPending?: () => void;
+  onCancelPending?: () => void;
 }
 
 const PLACEHOLDER = 'Paste a link, plain text or Markdown';
@@ -164,6 +168,62 @@ function Status(props: { busy: string | null; error: StartError | null; onPasteI
   );
 }
 
+function hostLabel(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Confirm a link that came in through the address bar: another site can link here with any
+ * `?url=`, so nothing is fetched (and no proxy sees it) until the reader taps Read. Read is
+ * focused, so Enter reads; Esc cancels.
+ */
+function PendingLink(props: { url: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+  const readRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    readRef.current?.focus();
+  }, [props.url]);
+  return (
+    <div
+      class="nw-err nw-pending"
+      role="group"
+      aria-label="Read this link?"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          props.onCancel();
+        }
+      }}
+    >
+      <b>Read this page from {hostLabel(props.url)}?</b>
+      <p class="nw-pending-url">{props.url}</p>
+      <div class="nw-err-act">
+        <button ref={readRef} type="button" class="nw-btn nw-pri" disabled={props.busy} onClick={props.onConfirm}>
+          Read
+        </button>
+        <button type="button" class="nw-btn nw-ghost" onClick={props.onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Pending(props: StartScreenProps) {
+  if (!props.pending) return null;
+  return (
+    <PendingLink
+      url={props.pending.url}
+      busy={!!props.busy}
+      onConfirm={() => props.onConfirmPending?.()}
+      onCancel={() => props.onCancelPending?.()}
+    />
+  );
+}
+
 function usePasteField(props: Pick<StartScreenProps, 'onSubmit' | 'onDismissError'>) {
   const [value, setValue] = useState('');
   const [placeholder, setPlaceholder] = useState(PLACEHOLDER);
@@ -211,7 +271,7 @@ function EmptyStart(props: StartScreenProps) {
           value={f.value}
           onInput={(e) => f.setValue(e.currentTarget.value)}
           onKeyDown={(e) => f.onKeyDown(e, true)}
-          autoFocus
+          autoFocus={!props.pending}
         />
         <div class="nw-act">
           <FileButton onFiles={props.onFiles} />
@@ -220,6 +280,7 @@ function EmptyStart(props: StartScreenProps) {
             Read <kbd class="nw-dt">Ctrl+Enter</kbd>
           </button>
         </div>
+        <Pending {...props} />
         <Status busy={props.busy} error={props.error} onPasteInstead={f.pasteInstead} onDismiss={props.onDismissError} />
       </main>
       <footer class="nw-foot" style={{ justifyContent: 'center' }}>
@@ -368,6 +429,7 @@ function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenPr
             ) : null}
           </div>
         </div>
+        <Pending {...props} />
         <Status busy={props.busy} error={props.error} onPasteInstead={f.pasteInstead} onDismiss={props.onDismissError} />
 
         {props.others.length > 0 ? (

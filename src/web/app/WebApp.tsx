@@ -184,6 +184,8 @@ export function WebApp(props: WebAppProps) {
   const [error, setError] = useState<StartError | null>(null);
   const [panel, setPanel] = useState<'stats' | 'settings' | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** A shared / linked URL waiting for the reader's one tap (never fetched on arrival) */
+  const [pending, setPending] = useState<SharedInput | null>(null);
   const [library, reloadLibrary] = useLibrary(docId === null);
   const settings = settingsSignal.value;
   const dark = useSystemDark();
@@ -268,9 +270,13 @@ export function WebApp(props: WebAppProps) {
     [run],
   );
 
-  // Share target: read what was shared, once
+  // Share target / `?url=` links: text is read at once; a URL waits for one tap on Read, because
+  // any site can link here and the fetch (maybe through a public proxy) would happen unasked
   useEffect(() => {
-    if (props.shared) submit(props.shared.input, props.shared.title);
+    const shared = props.shared;
+    if (!shared) return;
+    if (asFetchableUrl(shared.input) !== null) setPending(shared);
+    else submit(shared.input, shared.title);
   }, []);
 
   // Drop a file anywhere on the start screen
@@ -370,6 +376,13 @@ export function WebApp(props: WebAppProps) {
           onShowStats={() => setPanel('stats')}
           onShowSettings={() => setPanel('settings')}
           onDismissError={() => setError(null)}
+          pending={pending ? { url: asFetchableUrl(pending.input) ?? pending.input } : null}
+          onConfirmPending={() => {
+            if (!pending) return;
+            setPending(null);
+            submit(pending.input, pending.title);
+          }}
+          onCancelPending={() => setPending(null)}
         />
       ) : null}
       {panel === 'stats' ? (

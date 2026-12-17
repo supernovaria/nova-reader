@@ -369,6 +369,13 @@
   color: var(--nova-text-faint);
   font-size: var(--nova-text-xs);
 }
+.nw-pending {
+  border-color: var(--nova-border);
+}
+.nw-pending-url {
+  overflow-wrap: anywhere;
+  font-size: var(--nova-text-xs);
+}
 .nw-err-act {
   display: flex;
   gap: 8px;

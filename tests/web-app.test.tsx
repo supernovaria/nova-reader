@@ -177,6 +177,44 @@ describe('StartScreen', () => {
     expect(onDelete).toHaveBeenCalledWith('b');
   });
 
+  it('a linked URL waits for one tap: host shown, Read focused, Esc cancels', () => {
+    const onConfirmPending = vi.fn();
+    const onCancelPending = vi.fn();
+    const onSubmit = vi.fn();
+    for (const lead of [null, { session: session('a', 'Lead doc'), progress: 0.1, leftMs: 1, info: null }]) {
+      const host = document.createElement('div');
+      document.body.append(host);
+      act(() =>
+        render(
+          <StartScreen
+            {...base}
+            lead={lead}
+            onSubmit={onSubmit}
+            pending={{ url: 'https://evil.example/track?x=1' }}
+            onConfirmPending={onConfirmPending}
+            onCancelPending={onCancelPending}
+          />,
+          host,
+        ),
+      );
+      const card = host.querySelector('.nw-pending') as HTMLElement;
+      expect(card.textContent).toContain('Read this page from evil.example?');
+      expect(card.textContent).toContain('https://evil.example/track?x=1');
+      const read = [...card.querySelectorAll('button')].find((b) => b.textContent === 'Read') as HTMLButtonElement;
+      expect(document.activeElement).toBe(read);
+      act(() => {
+        card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(onCancelPending).toHaveBeenCalledTimes(1);
+      act(() => read.click());
+      expect(onConfirmPending).toHaveBeenCalledTimes(1);
+      onConfirmPending.mockClear();
+      onCancelPending.mockClear();
+      act(() => render(null, host));
+    }
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it('a one-line field reads on Enter', () => {
     const onSubmit = vi.fn();
     const host = document.createElement('div');
