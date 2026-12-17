@@ -434,7 +434,7 @@ function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenPr
       </main>
       <footer class="nw-foot">
         <span>
-          Today {fmt(props.stats.today)} words · Week {fmt(props.stats.week)}
+          Today {fmt(props.stats.today)} {props.stats.today === 1 ? 'word' : 'words'} · Week {fmt(props.stats.week)}
           {props.stats.wpm > 0 ? ` · ${fmt(props.stats.wpm)} wpm` : ''} ·{' '}
           <button type="button" class="nw-link" onClick={props.onShowStats}>
             Stats
