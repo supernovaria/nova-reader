@@ -9,8 +9,10 @@ round of work teaches something new.
 
 One codebase builds both the Chrome extension (`dist/`) and the web reader PWA (`dist-web/`), on
 the **`extension` branch** of `github.com/supernovaria/nova-reader`. The old plain-JS web reader is
-kept on `page-v1`; `main` still serves it on GitHub Pages until the owner moves `extension` to `main`
-and switches Pages to GitHub Actions (`.github/workflows/web.yml`). Never push to `main` yourself.
+kept on `page-v1`. `main` is what GitHub Pages deploys (via `.github/workflows/web.yml`); work goes
+to `extension`, and the owner publishes with `git push origin extension:main`. Never push to `main`
+yourself. The own CORS proxy is a Cloudflare Worker in `proxy/` (owner deploys with wrangler); the
+web build reads its URL from the `NOVA_PROXY_URL` repository variable.
 See `docs/web-build-plan.md` for the design.
 
 - **Platform seam:** shared code reaches storage, stats and the ingest worker only through
