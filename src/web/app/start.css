@@ -369,12 +369,22 @@
   color: var(--nova-text-faint);
   font-size: var(--nova-text-xs);
 }
-.nw-pending {
-  border-color: var(--nova-border);
-}
-.nw-pending-url {
-  overflow-wrap: anywhere;
+/* Quick settings (speed, hide citations): one quiet row, as in the extension popup */
+.nw-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 22px;
   font-size: var(--nova-text-xs);
+  color: var(--nova-text-muted);
+}
+.nw-quick-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.nw-quick .nova-set-stepper output {
+  min-width: 58px;
 }
 .nw-err-act {
   display: flex;

@@ -6,6 +6,9 @@
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ReaderMode, ReadingSession } from '../../shared/types';
+import { descriptorFor } from '../../shared/setting-descriptors';
+import type { NovaSettings } from '../../shared/settings';
+import { Stepper, Switch } from '../../ui/settings/controls';
 import { MODE_LABELS } from '../../ui/settings/KeymapEditor';
 import { formatLeft, sourceLabel, type LeadInfo } from './library';
 import { ACCEPTED_FILES } from './open-input';
@@ -39,10 +42,9 @@ export interface StartScreenProps {
   onShowStats: () => void;
   onShowSettings: () => void;
   onDismissError: () => void;
-  /** A link that arrived in the address bar (`?url=`, share target): read only after one tap */
-  pending?: { url: string } | null;
-  onConfirmPending?: () => void;
-  onCancelPending?: () => void;
+  /** Quick settings shown on the start screen (speed, hide citations), as in the extension popup */
+  quick?: Pick<NovaSettings, 'wpm' | 'wpmStep' | 'skipCitations'>;
+  onQuickChange?: (patch: Partial<NovaSettings>) => void;
 }
 
 const PLACEHOLDER = 'Paste a link, plain text or Markdown';
@@ -168,59 +170,35 @@ function Status(props: { busy: string | null; error: StartError | null; onPasteI
   );
 }
 
-function hostLabel(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
+const WPM_RANGE = (() => {
+  const c = descriptorFor('wpm')?.control;
+  return c && (c.type === 'slider' || c.type === 'number') ? { min: c.min, max: c.max, step: c.step } : { min: 100, max: 1500, step: 10 };
+})();
 
-/**
- * Confirm a link that came in through the address bar: another site can link here with any
- * `?url=`, so nothing is fetched (and no proxy sees it) until the reader taps Read. Read is
- * focused, so Enter reads; Esc cancels.
- */
-function PendingLink(props: { url: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
-  const readRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    readRef.current?.focus();
-  }, [props.url]);
+/** Speed and Hide citations, the popup's quick settings, in one quiet row */
+function QuickSettings(props: Pick<StartScreenProps, 'quick' | 'onQuickChange'>) {
+  const q = props.quick;
+  const change = props.onQuickChange;
+  if (!q || !change) return null;
   return (
-    <div
-      class="nw-err nw-pending"
-      role="group"
-      aria-label="Read this link?"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          props.onCancel();
-        }
-      }}
-    >
-      <b>Read this page from {hostLabel(props.url)}?</b>
-      <p class="nw-pending-url">{props.url}</p>
-      <div class="nw-err-act">
-        <button ref={readRef} type="button" class="nw-btn nw-pri" disabled={props.busy} onClick={props.onConfirm}>
-          Read
-        </button>
-        <button type="button" class="nw-btn nw-ghost" onClick={props.onCancel}>
-          Cancel
-        </button>
-      </div>
+    <div class="nw-quick" role="group" aria-label="Quick settings">
+      <span class="nw-quick-item">
+        <span>Speed</span>
+        <Stepper
+          value={q.wpm}
+          min={WPM_RANGE.min}
+          max={WPM_RANGE.max}
+          step={Math.max(WPM_RANGE.step, q.wpmStep)}
+          unit="wpm"
+          label="speed"
+          onChange={(v) => change({ wpm: v })}
+        />
+      </span>
+      <span class="nw-quick-item">
+        <span>Hide citations</span>
+        <Switch checked={q.skipCitations} label="Hide citations" onChange={(v) => change({ skipCitations: v })} />
+      </span>
     </div>
-  );
-}
-
-function Pending(props: StartScreenProps) {
-  if (!props.pending) return null;
-  return (
-    <PendingLink
-      url={props.pending.url}
-      busy={!!props.busy}
-      onConfirm={() => props.onConfirmPending?.()}
-      onCancel={() => props.onCancelPending?.()}
-    />
   );
 }
 
@@ -271,7 +249,7 @@ function EmptyStart(props: StartScreenProps) {
           value={f.value}
           onInput={(e) => f.setValue(e.currentTarget.value)}
           onKeyDown={(e) => f.onKeyDown(e, true)}
-          autoFocus={!props.pending}
+          autoFocus
         />
         <div class="nw-act">
           <FileButton onFiles={props.onFiles} />
@@ -280,7 +258,7 @@ function EmptyStart(props: StartScreenProps) {
             Read <kbd class="nw-dt">Ctrl+Enter</kbd>
           </button>
         </div>
-        <Pending {...props} />
+        <QuickSettings quick={props.quick} onQuickChange={props.onQuickChange} />
         <Status busy={props.busy} error={props.error} onPasteInstead={f.pasteInstead} onDismiss={props.onDismissError} />
       </main>
       <footer class="nw-foot" style={{ justifyContent: 'center' }}>
@@ -413,6 +391,7 @@ function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenPr
               {MODE_LABELS[alt]}
             </button>
           </div>
+          <QuickSettings quick={props.quick} onQuickChange={props.onQuickChange} />
         </section>
 
         <div class={`nw-one${expanded ? ' nw-expanded' : ''}`}>
@@ -435,7 +414,6 @@ function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenPr
             ) : null}
           </div>
         </div>
-        <Pending {...props} />
         <Status busy={props.busy} error={props.error} onPasteInstead={f.pasteInstead} onDismiss={props.onDismissError} />
 
         {props.others.length > 0 ? (

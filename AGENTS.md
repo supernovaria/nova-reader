@@ -123,6 +123,13 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
   paragraph end every `restNudgeIntervalMin` and swallows all other keys; Esc or holding Space for
   `restNudgeHoldToSkipMs` skips it (a Space tap does nothing). Back-step on resume steps back a word or two after a pause of a
   few seconds (also after `.`).
+- **A finish needs a fair share:** reaching the end counts as finishing (completion, celebration,
+  "finished" in stats) only when the words read this sitting are at least `FINISH_FAIR_SHARE` (50 %,
+  `src/engine/read-tracker.ts`) of the main-text words from where the sitting started to the end. A
+  G-jump to the end still offers the hidden sections, without a finish.
+- **Figures in RSVP / Split:** `figurePolicy` etc. (`pause-card` by default) pause on the figure and
+  show it in the media inspector. Markdown images inside running text become their own figure blocks
+  (like an inline `<img>` in HTML); linked images (badges) stay as alt text.
 - **Finishing:** reward tiers by words read *this sitting* (glow / HUD line / inline rule after the
   last paragraph), plus a canvas effect (`completionEffect`: `burn` default, `confetti`, `off`) drawn
   by `CelebrationLayer` over the whole shell: the end rule burns in, then a fountain from its end

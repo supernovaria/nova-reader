@@ -33,7 +33,7 @@ import {
 } from './scheduler';
 import { buildPrefixMsArrays, getTokenDelayMs, logisticEase } from './timing';
 import { createTtsController, type TtsController } from './tts-controller';
-import { completionTier, ReadTracker } from './read-tracker';
+import { completionTier, isFairShareRead, ReadTracker } from './read-tracker';
 import { findBackSections, isPlausibleBackMatter, sectionAt } from './sections';
 import { dayKey, sendStatsDelta } from '../storage/stats-store';
 
@@ -444,6 +444,8 @@ export class ReaderEngine implements IReaderEngine {
   private completionSeq = 0;
   private finishedThisSitting = false;
   private finishedReported = false;
+  /** Where this sitting started (the restored position): a finish needs a fair share of the words from here to the end */
+  private sittingStartIndex = 0;
   /**
    * The chooser waiting for the finishing celebration to end (it is about what was read,
    * so it plays first): raised by completionShown(), or by a fallback timer.
@@ -580,6 +582,7 @@ export class ReaderEngine implements IReaderEngine {
           : prevReadableIndex(doc, clamped, this.readFilter());
     }
 
+    this.sittingStartIndex = this.currentIndex.value;
     this.pausedAtTime = 0;
     this.rampWordsRemaining = 0;
   }
@@ -1284,9 +1287,15 @@ export class ReaderEngine implements IReaderEngine {
    */
   private markFinished(): boolean {
     if (this.finishedThisSitting) return false;
-    this.finishedThisSitting = true;
     this.accrueActiveTime();
     const words = this.tracker.words;
+    // Jumping to the end is not finishing: only a fair share of the words between where this
+    // sitting started and the end counts (checked again on a later arrival at the end)
+    if (this.settings.value.trackReadingStats && !isFairShareRead(words, this.wordsFromSittingStart())) {
+      this.flushStats();
+      return false;
+    }
+    this.finishedThisSitting = true;
     let celebrating = false;
     const s = this.settings.value;
     if (s.completionReward) {
@@ -1356,10 +1365,8 @@ export class ReaderEngine implements IReaderEngine {
 
   // ---- statistics ----
 
-  /** Counts tokens [from, to) as read (each token once per sitting) */
-  private recordRead(from: number, to: number, source: 'paced' | 'scroll'): void {
-    const d = this.doc.value;
-    if (!d || !this.settings.value.trackReadingStats) return;
+  /** Whether token i counts as a word read (not media, a hidden citation, a collapsed or unread section) */
+  private countedWordPredicate(d: NovaDocument): (i: number) => boolean {
     const f = this.readFilter();
     const isWord = (i: number) => {
       const flags = d.tokens[i]?.flags ?? 0;
@@ -1368,7 +1375,25 @@ export class ReaderEngine implements IReaderEngine {
       return hiddenSectionAt(f, i) === null;
     };
     const unread = this.unreadRanges.value;
-    const isCounted = unread.length === 0 ? isWord : (i: number) => isWord(i) && !inRanges(unread, i);
+    return unread.length === 0 ? isWord : (i: number) => isWord(i) && !inRanges(unread, i);
+  }
+
+  /** Main-text words from where this sitting started to the end of the main text */
+  private wordsFromSittingStart(): number {
+    const d = this.doc.value;
+    if (!d) return 0;
+    const isCounted = this.countedWordPredicate(d);
+    const end = Math.min(d.tokens.length, this.bodyEndToken.value);
+    let n = 0;
+    for (let i = Math.max(0, this.sittingStartIndex); i < end; i++) if (isCounted(i)) n++;
+    return n;
+  }
+
+  /** Counts tokens [from, to) as read (each token once per sitting) */
+  private recordRead(from: number, to: number, source: 'paced' | 'scroll'): void {
+    const d = this.doc.value;
+    if (!d || !this.settings.value.trackReadingStats) return;
+    const isCounted = this.countedWordPredicate(d);
     const added = this.tracker.advance(from, to, source, Date.now(), isCounted);
     if (added > 0 || source === 'scroll') {
       this._sitting.value = { words: this.tracker.words, activeMs: this.tracker.activeMs };

@@ -139,6 +139,24 @@ describe('ingestMarkdown', () => {
   });
 });
 
+describe('ingestMarkdown inline images', () => {
+  it('an image inside running text becomes its own figure between the text around it; linked badges stay text', () => {
+    const raw = ingestMarkdown(
+      'Some text before ![A chart](https://example.com/chart.png "Figure 1. Growth") and after it.\n\n[![badge](https://img.shields.io/x.svg)](https://example.com) Badge line.',
+      { title: 'T' },
+    );
+    expect(raw.blocks.map((b) => b.type)).toEqual(['paragraph', 'figure', 'paragraph', 'paragraph']);
+    const fig = raw.blocks[1] as { type: 'figure'; src: string; alt: string; captionText?: string };
+    expect(fig.src).toBe('https://example.com/chart.png');
+    expect(fig.alt).toBe('A chart');
+    expect(fig.captionText).toBe('Figure 1. Growth');
+    const text = (i: number) => (raw.blocks[i] as { inlines: { text: string }[] }).inlines.map((s) => s.text).join('').trim();
+    expect(text(0)).toBe('Some text before');
+    expect(text(2)).toBe('and after it.');
+    expect(text(3)).toContain('badge');
+  });
+});
+
 describe('ingestPdf', () => {
   it('extracts headings, strips running headers/footers and page numbers, de-hyphenates, and splits paragraphs', async () => {
     const makePage = (pageNum: number, bodyCommands: string) =>

@@ -11,7 +11,7 @@ import { formatLeft, leadInfo, sessionProgress, sourceLabel } from '../src/web/a
 import { pastedTitle } from '../src/web/app/open-input';
 import { textFragmentUrl } from '../src/web/app/show-on-page';
 import { StartScreen, type StartScreenProps } from '../src/web/app/StartScreen';
-import { docIdFromHash } from '../src/web/app/WebApp';
+import { docIdFromHash, WebApp } from '../src/web/app/WebApp';
 import { clearShareQuery, parseShareParams } from '../src/web/share';
 import { importV1SettingsOnce, mapV1Settings, V1_IMPORTED_KEY } from '../src/web/v1-import';
 
@@ -210,42 +210,33 @@ describe('StartScreen', () => {
     host.remove();
   });
 
-  it('a linked URL waits for one tap: host shown, Read focused, Esc cancels', () => {
-    const onConfirmPending = vi.fn();
-    const onCancelPending = vi.fn();
-    const onSubmit = vi.fn();
+  it('shows speed and Hide citations as quick settings, wired to the settings patch', () => {
+    const onQuickChange = vi.fn();
     for (const lead of [null, { session: session('a', 'Lead doc'), progress: 0.1, leftMs: 1, info: null }]) {
       const host = document.createElement('div');
       document.body.append(host);
       act(() =>
-        render(
-          <StartScreen
-            {...base}
-            lead={lead}
-            onSubmit={onSubmit}
-            pending={{ url: 'https://evil.example/track?x=1' }}
-            onConfirmPending={onConfirmPending}
-            onCancelPending={onCancelPending}
-          />,
-          host,
-        ),
+        render(<StartScreen {...base} lead={lead} quick={{ wpm: 300, wpmStep: 25, skipCitations: false }} onQuickChange={onQuickChange} />, host),
       );
-      const card = host.querySelector('.nw-pending') as HTMLElement;
-      expect(card.textContent).toContain('Read this page from evil.example?');
-      expect(card.textContent).toContain('https://evil.example/track?x=1');
-      const read = [...card.querySelectorAll('button')].find((b) => b.textContent === 'Read') as HTMLButtonElement;
-      expect(document.activeElement).toBe(read);
-      act(() => {
-        card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      });
-      expect(onCancelPending).toHaveBeenCalledTimes(1);
-      act(() => read.click());
-      expect(onConfirmPending).toHaveBeenCalledTimes(1);
-      onConfirmPending.mockClear();
-      onCancelPending.mockClear();
+      const row = host.querySelector('.nw-quick') as HTMLElement;
+      expect(row.querySelector('output')?.textContent).toBe('300 wpm');
+      act(() => (row.querySelector('[aria-label="Increase speed"]') as HTMLButtonElement).click());
+      expect(onQuickChange).toHaveBeenLastCalledWith({ wpm: 325 });
+      act(() => (row.querySelector('[role="switch"]') as HTMLButtonElement).click());
+      expect(onQuickChange).toHaveBeenLastCalledWith({ skipCitations: true });
+      onQuickChange.mockClear();
       act(() => render(null, host));
+      host.remove();
     }
-    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('has no confirm card for linked URLs', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    act(() => render(<StartScreen {...base} />, host));
+    expect(host.textContent).not.toContain('Read this page from');
+    act(() => render(null, host));
+    host.remove();
   });
 
   it('a one-line field reads on Enter', () => {
@@ -263,5 +254,31 @@ describe('StartScreen', () => {
       ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(onSubmit).toHaveBeenCalledWith('https://example.com/post');
+  });
+});
+
+describe('shared links', () => {
+  it('a ?url= / share-target link is fetched straight away, with no confirm', async () => {
+    setPlatform(createWebPlatform());
+    const fetchSpy = vi.fn(() => new Promise<Response>(() => undefined));
+    vi.stubGlobal('fetch', fetchSpy);
+    const host = document.createElement('div');
+    document.body.append(host);
+    try {
+      await act(async () => {
+        render(<WebApp shared={{ input: 'https://example.com/post' }} />, host);
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(fetchSpy).toHaveBeenCalled();
+      expect(String((fetchSpy.mock.calls[0] as unknown[])[0])).toContain('example.com');
+      expect(host.textContent).not.toContain('Read this page from');
+      expect(host.querySelector('.nw-status')?.textContent).toMatch(/Fetching|Trying|Reading/);
+    } finally {
+      act(() => render(null, host));
+      host.remove();
+      vi.unstubAllGlobals();
+    }
   });
 });

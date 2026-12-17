@@ -101,3 +101,16 @@ export function completionTier(words: number): 0 | 1 | 2 | 3 {
   if (words <= 3000) return 2;
   return 3;
 }
+
+/**
+ * Share of the main-text words between where a sitting started and the end that must be
+ * read this sitting before reaching the end counts as finishing (completion, celebration,
+ * "finished" in the stats). Jumping to the end after a few words is not finishing.
+ */
+export const FINISH_FAIR_SHARE = 0.5;
+
+/** Whether `wordsRead` this sitting is a fair share of the `wordsToEnd` left when it started */
+export function isFairShareRead(wordsRead: number, wordsToEnd: number): boolean {
+  if (wordsToEnd <= 0) return false;
+  return wordsRead >= wordsToEnd * FINISH_FAIR_SHARE;
+}

@@ -302,6 +302,32 @@ function convertParagraphToken(tok: Tokens.Paragraph, blocks: RawBlock[]): void 
     return;
   }
 
+  // An image inside running text becomes its own figure between the text around it (as the
+  // HTML ingestor does with an inline <img>), so RSVP and the reader show it. Linked images
+  // (badges and the like) stay as their alt text.
+  if (tok.tokens?.some((t) => t.type === 'image' && safeImageUrl(decodeUrlEntities((t as Tokens.Image).href)))) {
+    let run: MarkedToken[] = [];
+    const flushRun = () => {
+      if (run.length === 0) return;
+      const inlines: InlineSpan[] = [];
+      collectInlines(run, TokenFlag.None, undefined, inlines);
+      run = [];
+      if (inlinesToPlainText(inlines)) blocks.push({ type: 'paragraph', inlines });
+    };
+    for (const child of tok.tokens) {
+      const src = child.type === 'image' ? safeImageUrl(decodeUrlEntities((child as Tokens.Image).href)) : null;
+      if (!src) {
+        run.push(child);
+        continue;
+      }
+      flushRun();
+      const im = child as Tokens.Image;
+      blocks.push({ type: 'figure', src, alt: im.text || '', ...(im.title ? { captionText: im.title } : {}) });
+    }
+    flushRun();
+    return;
+  }
+
   // Handle plain-text pasted blocks where an ALL-CAPS short line immediately
   // precedes paragraph text without a blank line.
   const hasOnlyPlainText = tok.tokens.every((t) => t.type === 'text' && (!t.tokens || t.tokens.length === 0));

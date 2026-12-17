@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findBackMatterStart, ReaderEngine } from '../src/engine/reader-engine';
-import { completionTier, ReadTracker, SCROLL_WPM_CAP } from '../src/engine/read-tracker';
+import { completionTier, FINISH_FAIR_SHARE, isFairShareRead, ReadTracker, SCROLL_WPM_CAP } from '../src/engine/read-tracker';
 import { classifyHeading, findBackSections } from '../src/engine/sections';
 import { assembleDocument } from '../src/ingestion/assemble';
 import { ingestHtml } from '../src/ingestion/html-ingestor';
@@ -305,7 +305,10 @@ describe('engine v3', () => {
 
   it('a short read with no effect shows the chooser at once', async () => {
     updateSettings({ ...quiet, completionEffect: 'burn' });
-    await engine.loadDocument(makeDoc(), 0);
+    const doc = makeDoc();
+    await engine.loadDocument(doc, 0);
+    // Resume 60 tokens before the end of the main text: 40 words is a fair share of that
+    await engine.loadDocument(doc, engine.bodyEndToken.value - 60);
     engine.setMode('guided');
     pretendRead(40);
     engine.play();
@@ -563,6 +566,59 @@ describe('engine v3', () => {
       expect(engine.playing.value).toBe(true);
       expect(engine.currentIndex.value).toBeGreaterThanOrEqual(idx);
       engine.pause();
+    });
+  });
+
+  describe('a finish needs a fair share of the text', () => {
+    const statsMsgs = (send: { mock: { calls: unknown[][] } }) =>
+      send.mock.calls
+        .map((c) => c[0] as { type: string; words: number; finished?: boolean })
+        .filter((m) => m.type === 'NOVA_STATS_ADD');
+
+    it(`jumping to the end in Reader (G) after a few words is not a finish, but still offers the hidden sections`, async () => {
+      const send = vi.spyOn(chrome.runtime, 'sendMessage');
+      updateSettings({ ...quiet, completionEffect: 'burn' });
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode('prose');
+      pretendRead(15);
+      engine.reachedEnd();
+      expect(engine.completion.value).toBeNull();
+      expect(engine.sectionPromptPending.value).toBe(false);
+      expect(engine.sectionPrompt.value?.sections.length).toBe(4);
+      expect(statsMsgs(send).some((m) => m.finished)).toBe(false);
+      send.mockRestore();
+    });
+
+    it(`a resumed read from 60% that reads the rest is a finish`, async () => {
+      const send = vi.spyOn(chrome.runtime, 'sendMessage');
+      updateSettings({ ...quiet, collapseReferences: false, collapseAppendix: false, collapseComments: false });
+      const doc = makeDoc();
+      await engine.loadDocument(doc, 0);
+      const at = Math.round(engine.bodyEndToken.value * 0.6);
+      await engine.loadDocument(doc, at);
+      engine.setMode('rsvp');
+      engine.play();
+      runToStop(engine);
+      expect(engine.completion.value).not.toBeNull();
+      expect(engine.completion.value!.words).toBeLessThan(doc.tokens.length * 0.6);
+      expect(statsMsgs(send).filter((m) => m.finished).length).toBe(1);
+      send.mockRestore();
+    });
+
+    it('a full read from the start is a finish', async () => {
+      updateSettings({ ...quiet });
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode('guided');
+      engine.play();
+      runToStop(engine);
+      expect(engine.completion.value?.words).toBeGreaterThan(200);
+    });
+
+    it('the threshold is one constant', () => {
+      expect(FINISH_FAIR_SHARE).toBe(0.5);
+      expect(isFairShareRead(50, 100)).toBe(true);
+      expect(isFairShareRead(49, 100)).toBe(false);
+      expect(isFairShareRead(5, 0)).toBe(false);
     });
   });
 
