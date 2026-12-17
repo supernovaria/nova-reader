@@ -7,11 +7,21 @@ round of work teaches something new.
 
 ## Repository layout
 
-This extension lives on the **`extension` branch** of `github.com/supernovaria/nova-reader`.
-That repo's **`main` branch is the separate web reader (PWA)** and is published to GitHub Pages
-(supernovaria.github.io/nova-reader) — push extension work to `extension`, and leave `main` alone
-unless the owner asks. Planned: rebuild the web reader from this codebase (one codebase, extension +
-web builds), after which `extension` becomes the new `main`.
+One codebase builds both the Chrome extension (`dist/`) and the web reader PWA (`dist-web/`), on
+the **`extension` branch** of `github.com/supernovaria/nova-reader`. The old plain-JS web reader is
+kept on `page-v1`; `main` still serves it on GitHub Pages until the owner moves `extension` to `main`
+and switches Pages to GitHub Actions (`.github/workflows/web.yml`). Never push to `main` yourself.
+See `docs/web-build-plan.md` for the design.
+
+- **Platform seam:** shared code reaches storage, stats and the ingest worker only through
+  `platform()` (`src/platform/`); `chrome.*` runtime/storage calls are allowed only in
+  `src/platform/chrome.ts`, `src/storage` Chrome branches and extension-only entry points (a test
+  enforces it). Extension-only settings carry `platforms: ['extension']`.
+- **Web app:** `src/entrypoints/web.tsx`, `src/web/app` (start screen = owner's pick "D", library,
+  `#doc=` routing), `src/web/fetch` (direct fetch, then proxies only on network/CORS failure, never
+  for private hosts), `src/web/share.ts`, `src/web/v1-import.ts`, `src/web/pwa` (service worker:
+  only touches `nova-reader-web-*` and v1 caches, since the origin hosts other sites). Links and
+  images go through `src/shared/safe-url.ts`; the web page has a strict CSP.
 
 ## Commands
 
@@ -19,6 +29,7 @@ web builds), after which `extension` becomes the new `main`.
 pnpm exec tsc --noEmit     # typecheck (run after every edit batch)
 pnpm exec vitest run       # all tests (keep them green; add tests for new behavior; .claude/ worktrees are excluded)
 pnpm run build             # writes dist/ — the owner loads the unpacked extension from here
+pnpm run build:web         # writes dist-web/ (web reader); then pnpm run check:web
 ```
 
 After a build the owner reloads Nova Reader in `chrome://extensions`, refreshes pages that use the
