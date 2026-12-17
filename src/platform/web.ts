@@ -58,8 +58,9 @@ export function createWebPlatform(opts: WebPlatformOptions = {}): Platform {
         }
       },
       set(items) {
+        // Keys written before a throw (QuotaExceededError) still get their change events
+        const changes: StorageChanges = {};
         try {
-          const changes: StorageChanges = {};
           for (const [key, value] of Object.entries(items)) {
             const json = JSON.stringify(value);
             const oldRaw = ls().getItem(prefix + key);
@@ -68,10 +69,11 @@ export function createWebPlatform(opts: WebPlatformOptions = {}): Platform {
             ls().setItem(prefix + key, json);
             changes[key] = { oldValue: parse(oldRaw), newValue: JSON.parse(json) };
           }
-          emit(name, changes);
           return Promise.resolve();
         } catch (err) {
           return Promise.reject(err);
+        } finally {
+          emit(name, changes);
         }
       },
       remove(key) {

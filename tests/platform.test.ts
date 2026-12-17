@@ -11,6 +11,8 @@ import {
   flushSettingsSync,
   initSettingsStore,
   readUiState,
+  settingsSaveError,
+  setKeymap,
   settingsSignal,
   updateSettings,
   writeUiState,
@@ -20,6 +22,27 @@ import { storageClient } from '../src/storage/storage-client';
 import { setPendingPlay, takePendingPlay } from '../src/storage/pending-play';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+
+/** A Storage whose setItem throws QuotaExceededError while `full` is set (optionally only for some keys) */
+function quotaStorage() {
+  const map = new Map<string, string>();
+  const state = { full: false as boolean | ((key: string) => boolean) };
+  const storage = {
+    get length() {
+      return map.size;
+    },
+    key: (i: number) => [...map.keys()][i] ?? null,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      const full = typeof state.full === 'function' ? state.full(k) : state.full;
+      if (full) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      map.set(k, v);
+    },
+    removeItem: (k: string) => void map.delete(k),
+    clear: () => map.clear(),
+  } as Storage;
+  return { storage, map, state };
+}
 
 afterEach(() => {
   setPlatform(null);
@@ -190,6 +213,21 @@ describe('web platform', () => {
   });
 });
 
+describe('web storage write failures', () => {
+  it('a multi-key set that throws part way still reports the keys it wrote', async () => {
+    const q = quotaStorage();
+    q.state.full = (k) => k.endsWith(':b');
+    const p = createWebPlatform({ storage: q.storage });
+    const seen: StorageChanges[] = [];
+    p.onStorageChanged((_area, changes) => seen.push(changes));
+    await expect(p.storage.sync.set({ a: 1, b: 2, c: 3 })).rejects.toThrow(/quota/i);
+    await tick();
+    expect(seen).toEqual([{ a: { oldValue: undefined, newValue: 1 } }]);
+    expect(q.map.get('nova:sync:a')).toBe('1');
+    expect(q.map.has('nova:sync:b')).toBe(false);
+  });
+});
+
 describe('shared stores on the web platform', () => {
   beforeEach(() => {
     disposeSettingsStore();
@@ -220,6 +258,24 @@ describe('shared stores on the web platform', () => {
     );
     await tick();
     expect(settingsSignal.value.wpm).toBe(222);
+  });
+
+  it('a full storage keeps settings dirty, says so, and the next write retries them', async () => {
+    const q = quotaStorage();
+    setPlatform(createWebPlatform({ storage: q.storage }));
+    await initSettingsStore();
+    q.state.full = true;
+    updateSettings({ wpm: 510 });
+    await flushSettingsSync();
+    expect(settingsSaveError.value).toBe('browser storage is full');
+    expect(q.map.has('nova:sync:novaSettingsV3')).toBe(false);
+    // Still dirty: a later keymap-only change writes the settings too once there is room
+    q.state.full = false;
+    setKeymap({});
+    await flushSettingsSync();
+    expect(q.map.has('nova:sync:novaKeymap')).toBe(true);
+    expect(JSON.parse(q.map.get('nova:sync:novaSettingsV3')!).wpm).toBe(510);
+    expect(settingsSaveError.value).toBeNull();
   });
 
   it('ui state and pending play use local storage', async () => {

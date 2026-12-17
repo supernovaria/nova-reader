@@ -12,6 +12,20 @@ const _settings = signal<NovaSettings>({ ...DEFAULT_SETTINGS });
 const _keymap = signal<Keymap>({});
 
 export const settingsSignal: ReadonlySignal<NovaSettings> = _settings;
+
+const _saveError = signal<string | null>(null);
+/**
+ * Why the last settings write failed (e.g. "browser storage is full"), or null once a write
+ * succeeds. The unsaved settings stay dirty, so the next write retries them.
+ */
+export const settingsSaveError: ReadonlySignal<string | null> = _saveError;
+
+function describeSaveError(err: unknown): string {
+  const name = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : '';
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  if (/quota/i.test(name) || /quota|storage is full|exceeded/i.test(message)) return 'browser storage is full';
+  return message || 'storage is unavailable';
+}
 /** Key overrides (see shared/keymap.ts); empty means every action has its default keys */
 export const keymapSignal: ReadonlySignal<Keymap> = _keymap;
 
@@ -117,19 +131,32 @@ export function flushSettingsSync(): Promise<void> {
   }
   // Only the v3 keys are ever written; the v2 keys stay as the old build left them
   const items: Record<string, unknown> = {};
-  if (settingsDirty || !keymapDirty) {
+  const writingSettings = settingsDirty || !keymapDirty;
+  const writingKeymap = keymapDirty;
+  if (writingSettings) {
     const snapshot = _settings.value;
     lastWrittenJson = JSON.stringify(snapshot);
     items[STORAGE_KEYS.settings] = snapshot;
   }
-  if (keymapDirty) {
+  if (writingKeymap) {
     items[STORAGE_KEYS.keymap] = { v: KEYMAP_VERSION, overrides: _keymap.value };
   }
   settingsDirty = false;
   keymapDirty = false;
+  // A failed write keeps what it was writing dirty, so the next flush (any later change) retries it
+  const failed = (err: unknown) => {
+    if (writingSettings) settingsDirty = true;
+    if (writingKeymap) keymapDirty = true;
+    _saveError.value = describeSaveError(err);
+  };
   try {
-    return platform().storage.sync.set(items).catch(() => undefined);
-  } catch {
+    return platform()
+      .storage.sync.set(items)
+      .then(() => {
+        _saveError.value = null;
+      }, failed);
+  } catch (err) {
+    failed(err);
     return Promise.resolve();
   }
 }

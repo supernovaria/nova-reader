@@ -8,7 +8,7 @@ import { ReaderEngine } from '../../engine/reader-engine';
 import { resolveTheme } from '../../shared/settings';
 import type { NovaDocument, ReaderMode, ReadingSession } from '../../shared/types';
 import { NOVA_VERSION } from '../../shared/version';
-import { keymapSignal, setActionKeys, setKeymap, settingsSignal, updateSettings } from '../../storage/settings-store';
+import { keymapSignal, setActionKeys, setKeymap, settingsSaveError, settingsSignal, updateSettings } from '../../storage/settings-store';
 import { storageClient } from '../../storage/storage-client';
 import { summarizeStats, useReadingStats } from '../../ui/feedback/reading-stats';
 import { StatsView } from '../../ui/feedback/StatsView';
@@ -65,6 +65,21 @@ function errorFor(err: unknown, wasUrl: boolean): StartError {
   }
   const msg = err instanceof Error ? err.message : String(err);
   return { title: wasUrl ? "Couldn't read that page." : "Couldn't read that.", detail: msg, pasteInstead: wasUrl };
+}
+
+/** A quiet, dismissible notice when settings could not be saved (they stay pending and retry on the next change) */
+export function SaveNotice() {
+  const error = settingsSaveError.value;
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  if (!error || dismissed === error) return null;
+  return (
+    <div class="nw-toast nw-save-notice" role="status">
+      <span>Couldn't save settings: {error}</span>
+      <button type="button" class="nw-ib" aria-label="Dismiss" onClick={() => setDismissed(error)}>
+        {Icons.x}
+      </button>
+    </div>
+  );
 }
 
 /** The reader for one document */
@@ -306,18 +321,21 @@ export function WebApp(props: WebAppProps) {
 
   if (docId !== null) {
     return (
-      <ReaderView
-        key={docId}
-        docId={docId}
-        mode={openMode}
-        onLibrary={goToLibrary}
-        onOpened={(doc) => void opened(doc)}
-        onMissing={() => {
-          history.replaceState(null, '', `${location.pathname}${location.search}`);
-          setDocId(null);
-          setError({ title: 'That document is no longer stored in this browser.', detail: 'Open it again from its link or file.' });
-        }}
-      />
+      <>
+        <ReaderView
+          key={docId}
+          docId={docId}
+          mode={openMode}
+          onLibrary={goToLibrary}
+          onOpened={(doc) => void opened(doc)}
+          onMissing={() => {
+            history.replaceState(null, '', `${location.pathname}${location.search}`);
+            setDocId(null);
+            setError({ title: 'That document is no longer stored in this browser.', detail: 'Open it again from its link or file.' });
+          }}
+        />
+        <SaveNotice />
+      </>
     );
   }
 
@@ -390,6 +408,7 @@ export function WebApp(props: WebAppProps) {
         </div>
       ) : null}
       {dragging ? <div class="nw-drop">Drop to read</div> : null}
+      <SaveNotice />
     </div>
   );
 }
