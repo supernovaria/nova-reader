@@ -77,9 +77,9 @@ function makeSw(files: Record<string, string>, existingCaches: Record<string, Re
   let claims = 0;
   let skips = 0;
   const fetched: string[] = [];
-  const fakeFetch = async (input: Request | string) => {
+  const fakeFetch = async (input: Request | string, init?: { cache?: string }) => {
     const url = new URL(typeof input === 'string' ? input : input.url);
-    fetched.push(url.pathname + url.search);
+    fetched.push(url.pathname + url.search + (init?.cache ? ' [' + init.cache + ']' : ''));
     if (offline) throw new TypeError('Failed to fetch');
     const rel = url.pathname.slice('/nova-reader/'.length) || 'index.html';
     const body = served.get(rel);
@@ -198,8 +198,11 @@ describe('service worker lifecycle', () => {
     await h.dispatch('install');
     await h.dispatch('activate');
     h.files.set('index.html', 'fresh index');
+    h.fetched.length = 0;
     const nav = await h.dispatch('fetch', navRequest('index.html'));
     expect(await nav.response!.text()).toBe('fresh index');
+    // revalidates past the HTTP cache (Pages: max-age=600), then re-reads precache.json
+    expect(h.fetched).toEqual(['/nova-reader/index.html [no-cache]', '/nova-reader/precache.json [no-store]']);
     h.fetched.length = 0;
     const asset = await h.dispatch('fetch', { request: new Request(SCOPE + 'app/web-AAAA.js') });
     expect(await asset.response!.text()).toBe('js1');

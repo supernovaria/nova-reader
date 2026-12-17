@@ -131,7 +131,9 @@ function matchCached(request, options) {
 
 function handleNavigation(event) {
   var request = event.request;
-  return fetch(request).then(function (res) {
+  // `no-cache` revalidates with the server: GitHub Pages sends max-age=600, and a plain fetch would
+  // serve the previous deploy's HTML (or v1's index.html) from the HTTP cache for up to 10 minutes.
+  return fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' }).then(function (res) {
     if (res.ok) event.waitUntil(refreshPrecache());
     return res;
   }).catch(function () {
