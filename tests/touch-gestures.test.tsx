@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ReaderEngine } from '../src/engine/reader-engine';
 import { assembleDocument } from '../src/ingestion/assemble';
 import { DEFAULT_SETTINGS } from '../src/shared/settings';
@@ -297,7 +297,19 @@ describe('touch in the reader', () => {
     expect(engine.playing.value).toBe(false);
   });
 
+  /** The calm rules that matter here, in the shape of shell.css (jsdom has no stylesheet) */
+  const withCalmCss = (): HTMLStyleElement => {
+    const style = document.createElement('style');
+    style.textContent = `
+      .nova-reader-shell[data-nova-calm="true"] .nova-control-bar { opacity: 0.08; }
+      .nova-reader-shell[data-nova-calm="true"] .nova-control-bar:focus-within { opacity: 1; }`;
+    document.head.appendChild(style);
+    return style;
+  };
+
   it('a tap on the faded chrome only wakes it', async () => {
+    const style = withCalmCss();
+    onTestFinished(() => style.remove());
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     await flushUi();
     engine.play();
@@ -316,6 +328,32 @@ describe('touch in the reader', () => {
     tapOn(button);
     expect(onClick).toHaveBeenCalledTimes(1);
     engine.pause();
+  });
+
+  it('paused with the bar still shown, the first tap on Play plays (calm or not)', async () => {
+    const style = withCalmCss();
+    onTestFinished(() => style.remove());
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      // A mouse move re-arms the idle timer under the fake clock
+      touch(paragraph(), 'pointermove', 200, 400, 'mouse');
+      const play = container.querySelector('.nova-transport .nova-play-btn') as HTMLButtonElement;
+      play.focus();
+      // The pointer rests: the shell turns calm, but the focused bar stays fully drawn
+      vi.advanceTimersByTime(2500);
+      vi.useRealTimers();
+      await flushUi();
+      const shell = container.querySelector('.nova-reader-shell') as HTMLElement;
+      expect(shell.getAttribute('data-nova-calm')).toBe('true');
+      expect(engine.playing.value).toBe(false);
+      expect(tapOn(play)).toBe(true);
+      expect(engine.playing.value).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      engine.pause();
+    }
   });
 
   it('Reader: a tap on empty space toggles the chrome instead of acting', async () => {

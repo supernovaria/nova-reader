@@ -11,7 +11,7 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { ActionId } from '../../shared/actions';
 import type { ReaderMode } from '../../shared/types';
-import { DEFAULT_GESTURE_CONFIG, TouchGesture, inWakeEdge, touchZone, type GestureEvent } from './gesture';
+import { DEFAULT_GESTURE_CONFIG, TouchGesture, inWakeEdge, isVisuallyFaded, touchZone, type GestureEvent } from './gesture';
 
 export interface TouchGestureOptions {
   rootNode: Document | ShadowRoot;
@@ -161,8 +161,9 @@ export function useTouchGestures(options: TouchGestureOptions): void {
       const el = eventTarget(e);
       const zone = touchZone(el);
       if (zone === 'chrome') {
-        if (o.calm) {
-          // The faded chrome only wakes: the tap must not also press what was under it
+        if (o.calm && isVisuallyFaded(el)) {
+          // The faded chrome only wakes: the tap must not also press what was under it.
+          // A calm shell whose bar is still shown (paused, focused) acts at once.
           e.stopPropagation();
           o.setWake(true);
           swallowClick();

@@ -29,6 +29,16 @@ describe('share target', () => {
       title: 'Post',
     });
     expect(parseShareParams('?text=Some%20shared%20words')).toEqual({ input: 'Some shared words', title: undefined });
+    // Some Android apps share the link in the title field: url, then text, then title
+    expect(parseShareParams('?title=https%3A%2F%2Fc.example%2Fr')).toEqual({ input: 'https://c.example/r', title: undefined });
+    expect(parseShareParams('?title=A%20paper%20https%3A%2F%2Fc.example%2Fr&text=no%20link%20here')).toEqual({
+      input: 'https://c.example/r',
+      title: 'A paper',
+    });
+    expect(parseShareParams('?title=https%3A%2F%2Fc.example%2Ft&text=see%20https%3A%2F%2Fd.example%2Fs')).toEqual({
+      input: 'https://d.example/s',
+      title: 'https://c.example/t',
+    });
     expect(parseShareParams('?title=Only')).toBeNull();
     expect(parseShareParams('')).toBeNull();
   });
@@ -175,6 +185,29 @@ describe('StartScreen', () => {
     const confirm = [...host.querySelectorAll('.nw-ar button')].find((b) => b.textContent === 'Remove') as HTMLButtonElement;
     act(() => confirm.click());
     expect(onDelete).toHaveBeenCalledWith('b');
+  });
+
+  it('removing the lead does not leave the confirm open on the next document', () => {
+    const onDelete = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const a = { session: session('a', 'Lead doc'), progress: 0.5, leftMs: 60_000, info: null };
+    const b = { session: session('b', 'Next doc'), progress: 0.2, leftMs: 60_000, info: null };
+    const leadRemove = () => host.querySelector('.nw-cont .nw-del') as HTMLButtonElement | null;
+    const leadConfirm = () =>
+      [...host.querySelectorAll('.nw-cont button')].find((el) => el.textContent === 'Remove') as HTMLButtonElement | undefined;
+    act(() => render(<StartScreen {...base} lead={a} others={[b]} onDelete={onDelete} />, host));
+    act(() => leadRemove()!.click());
+    act(() => leadConfirm()!.click());
+    expect(onDelete).toHaveBeenCalledWith('a');
+    // The app removes it and the next document leads: it asks again before removing
+    act(() => render(<StartScreen {...base} lead={b} others={[]} onDelete={onDelete} />, host));
+    expect(host.querySelector('h2')?.textContent).toBe('Next doc');
+    expect(leadConfirm()).toBeUndefined();
+    expect(leadRemove()).not.toBeNull();
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    act(() => render(null, host));
+    host.remove();
   });
 
   it('a linked URL waits for one tap: host shown, Read focused, Esc cancels', () => {

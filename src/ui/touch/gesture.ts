@@ -191,3 +191,23 @@ export const WAKE_EDGE_BOTTOM = 96;
 export function inWakeEdge(y: number, viewportHeight: number): boolean {
   return y < WAKE_EDGE_TOP || y > viewportHeight - WAKE_EDGE_BOTTOM;
 }
+
+/** Below this effective opacity a control counts as faded (calm bar 0.08, outline rail 0.35) */
+export const FADED_OPACITY = 0.6;
+
+/**
+ * Is this element drawn faded: the product of its own and its ancestors' computed
+ * opacity. The calm flag alone is not enough: a focused or hovered bar stays fully
+ * visible while the shell is calm, and a tap on what you can see should act.
+ */
+export function isVisuallyFaded(el: Element | null, threshold = FADED_OPACITY): boolean {
+  const view = el?.ownerDocument?.defaultView;
+  if (!el || !view || typeof view.getComputedStyle !== 'function') return false;
+  let opacity = 1;
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    const value = Number.parseFloat(view.getComputedStyle(node).opacity);
+    if (Number.isFinite(value)) opacity *= value;
+    if (opacity < threshold) return true;
+  }
+  return false;
+}

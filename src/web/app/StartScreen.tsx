@@ -324,11 +324,30 @@ function OtherRow(props: { item: StartItem; onOpen: StartScreenProps['onOpen']; 
 
 const OTHERS_SHOWN = 3;
 
+/** The lead document's remove button and its inline confirm */
+function LeadRemove(props: { docId: string; title: string; onDelete: StartScreenProps['onDelete'] }) {
+  const [confirm, setConfirm] = useState(false);
+  return confirm ? (
+    <span class="nw-confirm" style={{ flex: 'none' }}>
+      Remove from this browser?
+      <button type="button" class="nw-btn nw-pri" onClick={() => props.onDelete(props.docId)}>
+        Remove
+      </button>
+      <button type="button" class="nw-btn nw-ghost" onClick={() => setConfirm(false)}>
+        Keep
+      </button>
+    </span>
+  ) : (
+    <button type="button" class="nw-ib nw-del" title="Remove from library" aria-label={`Remove ${props.title}`} onClick={() => setConfirm(true)}>
+      {Icons.x}
+    </button>
+  );
+}
+
 /** Variant D: the last document leads */
 function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenProps['lead']> }) {
   const f = usePasteField(props);
   const [showAll, setShowAll] = useState(false);
-  const [confirmLead, setConfirmLead] = useState(false);
   const { lead } = props;
   const s = lead.session;
   const info = lead.info;
@@ -358,21 +377,8 @@ function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenPr
               Continue · {sourceLabel(s)}
               {info?.section ? ` · ${info.section}` : ''}
             </span>
-            {confirmLead ? (
-              <span class="nw-confirm" style={{ flex: 'none' }}>
-                Remove from this browser?
-                <button type="button" class="nw-btn nw-pri" onClick={() => props.onDelete(s.docId)}>
-                  Remove
-                </button>
-                <button type="button" class="nw-btn nw-ghost" onClick={() => setConfirmLead(false)}>
-                  Keep
-                </button>
-              </span>
-            ) : (
-              <button type="button" class="nw-ib nw-del" title="Remove from library" aria-label={`Remove ${s.title}`} onClick={() => setConfirmLead(true)}>
-                {Icons.x}
-              </button>
-            )}
+            {/* Keyed per document: removing the lead must not leave the confirm open on the next one */}
+            <LeadRemove key={s.docId} docId={s.docId} title={s.title} onDelete={props.onDelete} />
           </p>
           <h2>{s.title}</h2>
           {info && info.word ? (
