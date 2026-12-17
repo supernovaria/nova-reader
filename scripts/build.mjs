@@ -29,7 +29,11 @@ const FONT_FILES = JSON.parse(readFileSync(resolve(rootDir, 'src/shared/font-lis
 
 // One version for every build (package.json and manifest.json are bumped together)
 const PKG_VERSION = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'utf8')).version;
-const define = { __NOVA_VERSION__: JSON.stringify(PKG_VERSION) };
+// NOVA_PROXY_URL: the web reader's own CORS proxy (proxy/, a Cloudflare Worker); empty = public proxies only
+const define = {
+  __NOVA_VERSION__: JSON.stringify(PKG_VERSION),
+  __NOVA_PROXY_URL__: JSON.stringify(process.env.NOVA_PROXY_URL ?? ''),
+};
 
 const STATIC_ASSETS = [
   ['src/ui/styles/fonts.css', 'fonts.css'],

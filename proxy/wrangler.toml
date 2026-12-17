@@ -1,0 +1,5 @@
+# Nova Reader's CORS proxy. Deploy: see README.md (npx wrangler login, then npx wrangler deploy).
+name = "nova-reader-proxy"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true

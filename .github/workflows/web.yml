@@ -35,6 +35,9 @@ jobs:
       - run: pnpm exec tsc --noEmit
       - run: pnpm exec vitest run
       - run: pnpm run build --target web
+        env:
+          # Our own CORS proxy (proxy/): set it under Settings > Secrets and variables > Actions > Variables
+          NOVA_PROXY_URL: ${{ vars.NOVA_PROXY_URL }}
       - run: pnpm run check:web
       - uses: actions/upload-pages-artifact@v3
         with:

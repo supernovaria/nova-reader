@@ -6,6 +6,9 @@
  * fetch failed at the network level (CORS, offline, DNS) or timed out: an HTTP answer from
  * the site itself (401, 403, 404, …) is final. Private hosts (localhost, IP literals,
  * single-label names, `.local` / `.internal`) are never sent to a proxy.
+ *
+ * The proxy list: Nova Reader's own proxy (a Cloudflare Worker in proxy/, its URL baked in at
+ * build time from the NOVA_PROXY_URL environment variable) first, then the public ones.
  */
 import { arxivCandidates } from './arxiv';
 
@@ -13,15 +16,51 @@ export interface FetchRoute {
   name: string;
   /** The request URL for `target`; null means fetch the target itself */
   build: ((target: string) => string) | null;
+  /** The route names the final URL after redirects in an `X-Final-URL` header (our own proxy) */
+  finalUrlHeader?: boolean;
 }
 
 export const DIRECT_ROUTE: FetchRoute = { name: 'direct', build: null };
 
-/** Public CORS proxies, tried in order after the direct fetch */
-export const DEFAULT_PROXIES: readonly FetchRoute[] = [
+/** Public CORS proxies, tried in order after the direct fetch (and our own proxy) */
+export const PUBLIC_PROXIES: readonly FetchRoute[] = [
   { name: 'allorigins', build: (t) => `https://api.allorigins.win/raw?url=${encodeURIComponent(t)}` },
   { name: 'corsproxy.io', build: (t) => `https://corsproxy.io/?url=${encodeURIComponent(t)}` },
 ];
+
+/** Our own proxy at `base` (`<base>?url=<target>`), or null when `base` is empty or not an http(s) URL */
+export function ownProxyRoute(base: string | undefined | null): FetchRoute | null {
+  const s = (base ?? '').trim();
+  if (!s) return null;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  return {
+    name: 'nova proxy',
+    finalUrlHeader: true,
+    build: (t) => {
+      const req = new URL(u.href);
+      req.searchParams.set('url', t);
+      return req.href;
+    },
+  };
+}
+
+/** The proxy list for `ownProxyUrl`: our own first (when set), then the public ones */
+export function proxiesFor(ownProxyUrl: string | undefined | null): readonly FetchRoute[] {
+  const own = ownProxyRoute(ownProxyUrl);
+  return own ? [own, ...PUBLIC_PROXIES] : PUBLIC_PROXIES;
+}
+
+/** Set by the web build from the NOVA_PROXY_URL environment variable; empty when not configured */
+declare const __NOVA_PROXY_URL__: string | undefined;
+export const OWN_PROXY_URL: string = typeof __NOVA_PROXY_URL__ === 'string' ? __NOVA_PROXY_URL__ : '';
+
+export const DEFAULT_PROXIES: readonly FetchRoute[] = proxiesFor(OWN_PROXY_URL);
 
 export const DEFAULT_TIMEOUT_MS = 15_000;
 
@@ -107,6 +146,17 @@ function hostOf(url: string): string {
   }
 }
 
+/** An http(s) URL from a response header, or null */
+function headerUrl(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function looksLikePdf(contentType: string, url: string): boolean {
   return /application\/pdf/i.test(contentType) || (/\.pdf(?:$|[?#])/i.test(url) && !/html/i.test(contentType));
 }
@@ -131,8 +181,9 @@ async function attempt(
       redirect: 'follow',
     });
     if (!res.ok) throw new RouteError(`HTTP ${res.status}`, 'http');
-    // Base for relative links: where a direct fetch ended up; through a proxy, the target
-    const finalUrl = !route.build && res.url ? res.url : target;
+    // Base for relative links: where a direct fetch ended up; through our proxy, its X-Final-URL;
+    // through a public proxy, the target
+    const finalUrl = !route.build ? res.url || target : route.finalUrlHeader ? headerUrl(res.headers.get('x-final-url')) ?? target : target;
     const type = res.headers.get('content-type') ?? '';
     if (looksLikePdf(type, finalUrl)) {
       const buffer = await res.arrayBuffer();
