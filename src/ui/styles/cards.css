@@ -106,10 +106,17 @@
 }
 
 .nova-hover-card-url {
+  display: block;
   font-family: var(--nova-font-mono);
   font-size: var(--nova-text-2xs);
   color: var(--nova-text-faint);
   overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.nova-hover-card-url:hover {
+  color: var(--nova-accent-text);
+  text-decoration: underline;
 }
 
 @media (prefers-reduced-motion: reduce) {

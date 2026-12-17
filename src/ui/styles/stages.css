@@ -1000,3 +1000,23 @@ a.nova-jump-flash {
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* ===========================
+   Touch (ui/touch): the stage handles taps, holds and long-presses itself
+   =========================== */
+
+.nova-prose-stage {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Paced modes: sideways swipes change speed, so only vertical panning (and zoom) stay native */
+[data-nova-touch='paced'] .nova-prose-scroller {
+  touch-action: pan-y pinch-zoom;
+}
+
+@media (hover: none) {
+  .nova-context-hint {
+    display: none;
+  }
+}

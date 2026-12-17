@@ -1,6 +1,6 @@
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ActionId } from '../shared/actions';
+import { actionDef, type ActionId } from '../shared/actions';
 import { fontStack, resolveTheme } from '../shared/settings';
 import type {
   IReaderEngine,
@@ -24,7 +24,7 @@ import { SplitStage } from './SplitStage';
 import { TopHud } from './TopHud';
 import { SettingsPopover } from './settings/SettingsPopover';
 import { HoverCardLayer } from './cards/HoverCardLayer';
-import { closeHoverCard, toggleNearestCard } from './cards/hover-state';
+import { closeHoverCard, hoverCard, openCardAt, toggleNearestCard } from './cards/hover-state';
 import { CompletionReward } from './feedback/CompletionReward';
 import { CelebrationLayer } from './feedback/CelebrationLayer';
 import { NudgeCue } from './feedback/NudgeCue';
@@ -36,6 +36,7 @@ import { closeSearch, openSearch, searchState, stepSearch } from './search/searc
 import { KeyHelp } from './settings/KeyHelp';
 import { SettingsSheet } from './settings/SettingsSheet';
 import type { StageHandle } from './stage-handle';
+import { useTouchGestures } from './touch/useTouchGestures';
 
 export interface ReaderAppProps {
   engine: IReaderEngine;
@@ -48,6 +49,8 @@ export interface ReaderAppProps {
 }
 
 const MODE_CYCLE: readonly ReaderMode[] = ['rsvp', 'guided', 'split', 'prose'];
+/** How long chrome woken by a tap stays up (renewed by touching it) */
+const TOUCH_WAKE_MS = 3200;
 
 
 function getSystemPrefersDark(): boolean {
@@ -88,6 +91,27 @@ export function ReaderApp(props: ReaderAppProps) {
   }, [mode, doc?.id]);
   const [pointerIdle, setPointerIdle] = useState(false);
   const [nearChrome, setNearChrome] = useState(false);
+  /** Touch woke the chrome (a tap on it, an edge, or empty space); it fades again on its own */
+  const [touchWake, setTouchWake] = useState(false);
+  const touchWakeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const setWake = (wake: boolean) => {
+    if (touchWakeTimer.current !== null) clearTimeout(touchWakeTimer.current);
+    touchWakeTimer.current = null;
+    setTouchWake(wake);
+    if (wake) {
+      touchWakeTimer.current = setTimeout(() => {
+        touchWakeTimer.current = null;
+        setTouchWake(false);
+      }, TOUCH_WAKE_MS);
+    } else {
+      // Fade now, as after the mouse rested
+      setPointerIdle(true);
+      setNearChrome(false);
+    }
+  };
+  useEffect(() => () => {
+    if (touchWakeTimer.current !== null) clearTimeout(touchWakeTimer.current);
+  }, []);
 
   // Calm chrome: fade HUD / controls / outline while reading, wake on pointer near them
   useEffect(() => {
@@ -111,6 +135,8 @@ export function ReaderApp(props: ReaderAppProps) {
       }, 2200);
     };
     const onMove = (e: PointerEvent) => {
+      // Touch wakes the chrome by tapping (ui/touch); a finger scrolling the text does not
+      if (e.pointerType === 'touch') return;
       lastPos = { x: e.clientX, y: e.clientY };
       const h = window.innerHeight;
       const near = e.clientY < EDGE_TOP || e.clientY > h - EDGE_BOTTOM || e.clientX < EDGE_LEFT;
@@ -380,7 +406,60 @@ export function ReaderApp(props: ReaderAppProps) {
 
   const resolvedTheme = resolveTheme(settings.theme, systemPrefersDark, settings.customThemeBg);
   const anyOverlayOpen = typoOpen || highlightsOpen || paletteOpen || Boolean(contextMenu);
-  const calm = Boolean(doc) && !anyOverlayOpen && !nearChrome && (playing || pointerIdle);
+  const calm = Boolean(doc) && !anyOverlayOpen && !nearChrome && !touchWake && (playing || pointerIdle);
+
+  /** An action run by touch, with the same feedback as its key */
+  const runAction = (id: ActionId): boolean => {
+    const handler = handlers[id];
+    if (!handler || handler() === false) return false;
+    const def = actionDef(id);
+    if (def.flash && engine.settings.value.keyFeedback) engine.signalFlash(def.flash, 'key');
+    return true;
+  };
+
+  useTouchGestures({
+    rootNode,
+    mode,
+    isPlaying: () => engine.playing.value,
+    gestures: settings.touchGestures,
+    blocked: paletteOpen || Boolean(contextMenu) || Boolean(engine.sectionPrompt.value),
+    calm,
+    runAction,
+    setWake,
+    touchedChrome: () => {
+      if (touchWake) setWake(true);
+    },
+    cardOpen: () => Boolean(hoverCard.value),
+    closeCard: () => void closeHoverCard(),
+    openCardAt: (target, x, y) => openCardAt(engine, stageHandleRef.current, target, x, y),
+    wordAt: (x, y) => {
+      // The caret snaps to the nearest text: count it only when the word is under the finger
+      const h = stageHandleRef.current;
+      const tok = h?.tokenAtPoint(x, y) ?? null;
+      if (!h || tok === null) return false;
+      const rects = h.rangeForTokens(tok, tok)?.getClientRects() ?? [];
+      const SLOP = 6;
+      return Array.from(rects).some(
+        (r) => x >= r.left - SLOP && x <= r.right + SLOP && y >= r.top - SLOP && y <= r.bottom + SLOP,
+      );
+    },
+    openMenuAt: (target, x, y) => {
+      const d = engine.doc.value;
+      if (!d) return false;
+      let tokenIndex = stageHandleRef.current?.tokenAtPoint(x, y) ?? null;
+      if (tokenIndex === null) {
+        const blockEl = target.closest('[data-block-id]');
+        const id = blockEl ? Number(blockEl.getAttribute('data-block-id')) : NaN;
+        const block = d.blocks.find((b) => b.id === id);
+        if (block && 'startToken' in block) tokenIndex = block.startToken;
+      }
+      // The RSVP word (paused in place) or Split: the current word
+      if (tokenIndex === null && target.closest('.nova-rsvp-stage')) tokenIndex = engine.currentIndex.value;
+      if (tokenIndex === null) return false;
+      handleContextMenuRequest({ x, y, tokenIndex, selection: null });
+      return true;
+    },
+  });
 
   const shellStyle: JSX.CSSProperties & Record<string, string | number> = {
     '--nova-font-active': fontStack(settings.fontFamily),
@@ -478,6 +557,7 @@ export function ReaderApp(props: ReaderAppProps) {
       data-nova-theme={resolvedTheme}
       data-nova-surface={surface}
       data-nova-calm={calm ? 'true' : undefined}
+      data-nova-touch={settings.touchGestures && mode !== 'prose' ? 'paced' : undefined}
       style={shellStyle}
     >
       <TopHud

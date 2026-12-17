@@ -1181,7 +1181,13 @@
   --nova-bar-dim: var(--nova-calm-opacity);
 }
 
-.nova-reader-shell[data-nova-calm="true"] .nova-control-bar:hover,
+/* Hover only where there is a real hover: on touch screens :hover sticks after a tap */
+@media (hover: hover) {
+  .nova-reader-shell[data-nova-calm="true"] .nova-control-bar:hover {
+    --nova-bar-dim: 1;
+  }
+}
+
 .nova-reader-shell .nova-control-bar:focus-within,
 .nova-reader-shell .nova-control-bar.is-hints {
   --nova-bar-dim: 1;
@@ -1313,9 +1319,14 @@
   opacity: 0.35;
 }
 
-.nova-reader-shell[data-nova-calm="true"] .nova-hud-row:hover,
-.nova-reader-shell[data-nova-calm="true"] .nova-outline-rail:hover,
-.nova-reader-shell[data-nova-calm="true"] .nova-progress-track:hover,
+@media (hover: hover) {
+  .nova-reader-shell[data-nova-calm="true"] .nova-hud-row:hover,
+  .nova-reader-shell[data-nova-calm="true"] .nova-outline-rail:hover,
+  .nova-reader-shell[data-nova-calm="true"] .nova-progress-track:hover {
+    opacity: 1;
+  }
+}
+
 .nova-reader-shell .nova-hud-row:focus-within {
   opacity: 1;
 }

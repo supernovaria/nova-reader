@@ -1492,6 +1492,8 @@ export function ProseStage({
   // themselves are resolved by the key dispatcher and arrive through the stage handle.
   const stageOpsRef = useRef<Pick<StageHandle, 'moveLine' | 'glide' | 'scrollByViewport' | 'scrollToEdge'> | null>(null);
   const handleUserScrollIntentRef = useRef<() => void>(() => {});
+  /** Where the current touch began (a vertical drag from it is scrolling yourself) */
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const scrollRafRef = useRef(0);
   useEffect(() => {
     if (compactStrip || typeof window === 'undefined') return;
@@ -2457,7 +2459,20 @@ export function ProseStage({
           unfreezeReading();
           handleUserScrollIntent();
         }}
-        onTouchStart={() => {
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          touchStartRef.current = t ? { x: t.clientX, y: t.clientY } : null;
+        }}
+        onTouchMove={(e) => {
+          // Scrolling by finger is a vertical drag: a tap, a hold or a sideways speed
+          // swipe (ui/touch) leaves the reading position and auto-scroll alone
+          const start = touchStartRef.current;
+          const t = e.touches[0];
+          if (!start || !t) return;
+          const dx = Math.abs(t.clientX - start.x);
+          const dy = Math.abs(t.clientY - start.y);
+          if (dy < 10 || dy < dx) return;
+          touchStartRef.current = null;
           unfreezeReading();
           handleUserScrollIntent();
         }}

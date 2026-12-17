@@ -592,6 +592,10 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
   toggle('keyFeedback', 'Show what a key changed', 'feedback', true, {
     description: 'The mode or speed lights up briefly when changed by key.',
   }),
+  toggle('touchGestures', 'Touch gestures', 'feedback', true, {
+    description: 'On touch screens, in RSVP, Guided and Split: tap to play or pause, hold to freeze, swipe sideways to change speed.',
+    keywords: ['tap', 'swipe', 'hold', 'phone', 'mobile', 'tablet'],
+  }),
   toggle('showKeyHints', 'Shortcut hints on controls', 'feedback', true, { keywords: ['keyboard'] }),
   toggle('completionReward', 'Mark finishing a text', 'feedback', true, { keywords: ['animation', 'reward'] }),
   {

@@ -169,6 +169,8 @@ export interface NovaSettings {
   // Feedback
   /** Mode pill / speed readout light up when changed by key */
   keyFeedback: boolean;
+  /** Touch: tap plays / pauses, hold freezes, a sideways swipe changes speed (paced modes) */
+  touchGestures: boolean;
   showKeyHints: boolean;
   completionReward: boolean;
   /** Effect drawn on finishing (with completionReward on) */

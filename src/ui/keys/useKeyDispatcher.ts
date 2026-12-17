@@ -12,8 +12,9 @@ import { keymapSignal } from '../../storage/settings-store';
 /**
  * Press actions: return false when there was nothing to do, so the key is left to the
  * page / browser. Hold actions: return the function that ends the hold (or false).
+ * Touch gestures (ui/touch) run the same handlers without an event.
  */
-export type ActionHandler = (e: KeyboardEvent) => boolean | void | (() => void);
+export type ActionHandler = (e?: KeyboardEvent) => boolean | void | (() => void);
 
 export interface KeyDispatcherOptions {
   engine: IReaderEngine;

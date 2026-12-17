@@ -90,7 +90,12 @@ function Body({ content, onImageLoad }: { content: HoverContent; onImageLoad: ()
     case 'section':
       return content.excerpt ? <div class="nova-hover-card-text">{content.excerpt}</div> : null;
     case 'link':
-      return <div class="nova-hover-card-url">{content.url}</div>;
+      // A real link, so a tap on it (touch opens the card first) follows it
+      return (
+        <a class="nova-hover-card-url" href={content.url} target="_blank" rel="noopener noreferrer">
+          {content.url}
+        </a>
+      );
   }
 }
 

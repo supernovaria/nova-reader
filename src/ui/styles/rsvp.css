@@ -221,3 +221,14 @@
 .nova-rsvp-math math {
   font-size: 1em;
 }
+
+/* Touch (ui/touch): taps, holds and long-presses are the reader's; sideways swipes
+   change speed in the paced modes */
+.nova-rsvp-stage {
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+[data-nova-touch='paced'] .nova-rsvp-stage {
+  touch-action: pinch-zoom;
+}
