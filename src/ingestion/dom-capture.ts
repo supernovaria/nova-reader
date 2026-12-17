@@ -1,5 +1,6 @@
 import type { FootnoteDef } from '../shared/types';
 import { linearizeMathMl, mathKey, sanitizeMathMl } from './mathml';
+import { safeImageUrl, safeLinkUrl } from '../shared/safe-url';
 
 const TINY_IMAGE_MIN_PX = 64;
 const TRACKER_SRC_PATTERN = /tracking|pixel|spacer|avatar/i;
@@ -14,30 +15,12 @@ const FOOTNOTE_ANCHOR_SELECTOR =
   'a[href^="#fn"], a[href^="#note"], a[href^="#cite"], a[role="doc-noteref"], sup a[href^="#"]';
 
 /**
- * Resolve a potentially relative URL against a base URI, leaving fragment-only
- * or special-scheme URLs intact and avoiding `about:blank` corruption.
+ * Resolve a potentially relative URL against a base URI. Only allowlisted schemes survive (see
+ * `src/shared/safe-url.ts`): links http/https/mailto and `#` anchors, images http/https/blob and
+ * `data:image/*`; anything else (javascript:, data:text/html, …) comes back as ''.
  */
 export function resolveUrl(rawUrl: string, baseUri?: string): string {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
-  if (
-    trimmed.startsWith('#') ||
-    trimmed.startsWith('data:') ||
-    trimmed.startsWith('blob:') ||
-    trimmed.startsWith('mailto:') ||
-    trimmed.startsWith('tel:') ||
-    trimmed.startsWith('javascript:')
-  ) {
-    return trimmed;
-  }
-  if (!baseUri || baseUri === 'about:blank') {
-    return trimmed;
-  }
-  try {
-    return new URL(trimmed, baseUri).href;
-  } catch {
-    return trimmed;
-  }
+  return safeLinkUrl(rawUrl, baseUri) ?? safeImageUrl(rawUrl, baseUri) ?? '';
 }
 
 /**
@@ -244,7 +227,7 @@ export function normalizeAndCleanImages(root: Element, baseUri?: string): void {
 
   for (const img of imgs) {
     const chosenSrc = pickBestImageSrc(img);
-    const resolvedSrc = resolveUrl(chosenSrc, baseUri);
+    const resolvedSrc = safeImageUrl(chosenSrc, baseUri) ?? '';
 
     const w = parsePixelDimension(img.getAttribute('width'));
     const h = parsePixelDimension(img.getAttribute('height'));
@@ -278,9 +261,11 @@ function resolveAnchorUrls(root: Element, baseUri?: string): void {
   const anchors = Array.from(root.querySelectorAll('a[href]'));
   for (const a of anchors) {
     const rawHref = a.getAttribute('href') || '';
-    const resolved = resolveUrl(rawHref, baseUri);
+    const resolved = safeLinkUrl(rawHref, baseUri);
     if (resolved) {
       a.setAttribute('href', resolved);
+    } else {
+      a.removeAttribute('href');
     }
   }
 }

@@ -14,8 +14,8 @@ import {
   extractFootnotes,
   normalizeAndCleanImages,
   promoteNoscriptImages,
-  resolveUrl,
 } from './dom-capture';
+import { safeImageUrl, safeLinkUrl } from '../shared/safe-url';
 import { compactAuthors, normalizeBibliography, removePageFurniture } from './latexml';
 
 type DefuddleConstructor = new (
@@ -283,7 +283,7 @@ export function extractBlocksFromRoot(
   function resolveLink(rawHref: string | null): { linkUrl?: string; footnoteId?: string } {
     if (!rawHref) return {};
     const trimmed = rawHref.trim();
-    if (!trimmed || trimmed.toLowerCase().startsWith('javascript:')) return {};
+    if (!trimmed) return {};
 
     const hashIdx = trimmed.indexOf('#');
     let footnoteId: string | undefined;
@@ -298,13 +298,13 @@ export function extractBlocksFromRoot(
     const resolved =
       trimmed.startsWith('#') && opts.baseUrl && /^https?:/i.test(opts.baseUrl)
         ? `${opts.baseUrl.split('#')[0]}${trimmed}`
-        : resolveUrl(trimmed, opts.baseUrl);
+        : safeLinkUrl(trimmed, opts.baseUrl);
     return { linkUrl: resolved || undefined, footnoteId };
   }
 
   function emitStandaloneImage(img: Element): void {
     const rawSrc = img.getAttribute('src')?.trim() || '';
-    const src = resolveUrl(rawSrc, opts.baseUrl);
+    const src = safeImageUrl(rawSrc, opts.baseUrl);
     if (!src) return;
     blocks.push({
       type: 'figure',
@@ -625,7 +625,7 @@ export function extractBlocksFromRoot(
       const img = el.querySelector('img');
       if (img) {
         const rawSrc = img.getAttribute('src')?.trim() || '';
-        const src = resolveUrl(rawSrc, opts.baseUrl);
+        const src = safeImageUrl(rawSrc, opts.baseUrl);
         if (src) {
           // The figure's own caption, not a sub-figure's "(a)" caption
           const figcaption = el.querySelector(':scope > figcaption') ?? el.querySelector('figcaption');

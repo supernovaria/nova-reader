@@ -1,5 +1,6 @@
 /** One card for footnotes, citations, figures, section links and external links. */
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { safeImageUrl, safeLinkUrl } from '../../shared/safe-url';
 import { placeCard } from './place';
 
 export type HoverContent =
@@ -83,7 +84,7 @@ function Body({ content, onImageLoad }: { content: HoverContent; onImageLoad: ()
     case 'figure':
       return (
         <>
-          <img class="nova-hover-card-image" src={content.src} alt="" loading="eager" onLoad={onImageLoad} />
+          <img class="nova-hover-card-image" src={safeImageUrl(content.src)} alt="" loading="eager" onLoad={onImageLoad} />
           {content.caption && <div class="nova-hover-card-text">{content.caption}</div>}
         </>
       );
@@ -92,7 +93,7 @@ function Body({ content, onImageLoad }: { content: HoverContent; onImageLoad: ()
     case 'link':
       // A real link, so a tap on it (touch opens the card first) follows it
       return (
-        <a class="nova-hover-card-url" href={content.url} target="_blank" rel="noopener noreferrer">
+        <a class="nova-hover-card-url" href={safeLinkUrl(content.url)} target="_blank" rel="noopener noreferrer">
           {content.url}
         </a>
       );

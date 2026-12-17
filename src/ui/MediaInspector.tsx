@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { safeImageUrl } from '../shared/safe-url';
 import type { IReaderEngine } from '../shared/types';
 
 export function MediaInspector({ engine }: { engine: IReaderEngine }) {
@@ -175,7 +176,7 @@ export function MediaInspector({ engine }: { engine: IReaderEngine }) {
                 onDblClick={resetZoom}
               >
                 <img
-                  src={block.src}
+                  src={safeImageUrl(block.src)}
                   alt={block.alt}
                   draggable={false}
                   style={{

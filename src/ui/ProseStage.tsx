@@ -1,4 +1,5 @@
 import { proseEndSlot } from './feedback/CompletionReward';
+import { safeImageUrl, safeLinkUrl } from '../shared/safe-url';
 import type { VNode } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { asideRuns, type AsideKind } from '../shared/asides';
@@ -253,10 +254,10 @@ function buildWrapperElement(tok: Token, skipCitations: boolean): HTMLElement | 
     sup.setAttribute('data-footnote-id', tok.footnoteId);
     sup.tabIndex = 0;
     pushLayer(sup);
-  } else if (tok.linkUrl) {
+  } else if (tok.linkUrl && safeLinkUrl(tok.linkUrl)) {
     const a = document.createElement('a');
     a.className = 'nova-prose-link';
-    a.href = tok.linkUrl;
+    a.href = safeLinkUrl(tok.linkUrl)!;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     pushLayer(a);
@@ -2531,10 +2532,10 @@ export function ProseStage({
                 <span class="nova-prose-stats">
                   {doc.tokens.length.toLocaleString()} words • {formatReadTime(totalMs)}
                 </span>
-                {doc.meta.url && (
+                {doc.meta.url && safeLinkUrl(doc.meta.url) && (
                   <a
                     class="nova-prose-source-link"
-                    href={doc.meta.url}
+                    href={safeLinkUrl(doc.meta.url)}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
@@ -2599,7 +2600,7 @@ export function ProseStage({
                     engine.activeMediaBlock.value = block;
                   }}
                 >
-                  <img src={block.src} alt={block.alt} loading="lazy" />
+                  <img src={safeImageUrl(block.src)} alt={block.alt} loading="lazy" />
                   {block.captionText && <figcaption>{block.captionText}</figcaption>}
                 </figure>
               );

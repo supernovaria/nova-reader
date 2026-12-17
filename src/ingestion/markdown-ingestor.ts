@@ -1,4 +1,5 @@
 import { marked, type Token as MarkedToken, type Tokens } from 'marked';
+import { safeImageUrl, safeLinkUrl } from '../shared/safe-url';
 import {
   TokenFlag,
   type FootnoteDef,
@@ -93,11 +94,18 @@ function extractFootnoteDefinitions(markdown: string): {
   return { cleanedText: keptLines.join('\n'), footnotes };
 }
 
+/** Link destinations may carry character references (`java&#9;script:`); decode before the check. */
+function decodeUrlEntities(href: string): string {
+  return decodeBasicEntities(href)
+    .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16) || 0xfffd))
+    .replace(/&#(\d+);?/g, (_m, dec: string) => String.fromCodePoint(Number(dec) || 0xfffd))
+    .replace(/&tab;/gi, '\t')
+    .replace(/&newline;/gi, '\n')
+    .replace(/&colon;/gi, ':');
+}
+
 function safeUrl(href: string | undefined | null): string | undefined {
-  if (!href) return undefined;
-  const trimmed = href.trim();
-  if (!trimmed || /^javascript:/i.test(trimmed)) return undefined;
-  return trimmed;
+  return href ? safeLinkUrl(decodeUrlEntities(href)) : undefined;
 }
 
 function pushSpan(spans: InlineSpan[], span: InlineSpan): void {
@@ -283,9 +291,11 @@ function isStandaloneImageParagraph(tok: Tokens.Paragraph): Tokens.Image | null 
 function convertParagraphToken(tok: Tokens.Paragraph, blocks: RawBlock[]): void {
   const img = isStandaloneImageParagraph(tok);
   if (img) {
+    const src = safeImageUrl(decodeUrlEntities(img.href));
+    if (!src) return;
     blocks.push({
       type: 'figure',
-      src: img.href,
+      src,
       alt: img.text || '',
       ...(img.title ? { captionText: img.title } : {}),
     });
@@ -465,9 +475,11 @@ function convertBlocks(tokens: MarkedToken[], blocks: RawBlock[]): void {
         const imgMatch = t.text.match(/<img\b[^>]*src=["']([^"']+)["'][^>]*>/i);
         if (imgMatch) {
           const altMatch = t.text.match(/\balt=["']([^"']*)["']/i);
+          const src = safeImageUrl(decodeUrlEntities(imgMatch[1]));
+          if (!src) break;
           blocks.push({
             type: 'figure',
-            src: imgMatch[1],
+            src,
             alt: altMatch ? decodeBasicEntities(altMatch[1]) : '',
           });
           break;
