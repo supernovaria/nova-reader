@@ -22,6 +22,11 @@ class FakeCache {
     }
     for (const [u, res] of got) this.entries.set(u, res);
   }
+  async keys() { return [...this.entries.keys()].map((u) => new Request(u)); }
+  async put(req: Request | string, res: Response) {
+    if ((globalThis as any).__failPut?.(typeof req === 'string' ? req : req.url)) throw new Error('quota');
+    this.entries.set(typeof req === 'string' ? req : req.url, res);
+  }
   async match(req: Request | string, opts?: { ignoreSearch?: boolean }) {
     const url = new URL(typeof req === 'string' ? req : req.url);
     if (opts?.ignoreSearch) url.search = '';
@@ -153,25 +158,81 @@ describe('service worker helpers', () => {
     expect(() => sw.filesToCache([1])).toThrow();
   });
 
-  it('deletes every cache but the kept one', () => {
+  it("deletes our other caches and v1's, never another app's on the same origin", () => {
     const { sw } = makeSw(BUILD_1);
-    expect(sw.cachesToDelete(['nova-reader-v2.2', 'nova-reader-web-1', 'other'], 'nova-reader-web-1'))
-      .toEqual(['nova-reader-v2.2', 'other']);
+    expect(
+      sw.cachesToDelete(
+        ['nova-reader-v2.2', 'nova-reader-web-1', 'nova-reader-web-2', 'nova-reader-web-tmp-3', 'other', 'workbox-precache-v2', 'nova-reader-notes'],
+        'nova-reader-web-1',
+      ),
+    ).toEqual(['nova-reader-v2.2', 'nova-reader-web-2', 'nova-reader-web-tmp-3']);
   });
 });
 
 describe('service worker lifecycle', () => {
   it('replaces the v1 worker: precaches on install, deletes v1 caches on activate, claims clients', async () => {
-    const h = makeSw(BUILD_1, { 'nova-reader-v2.2': { 'reader.js': 'old', 'index.html': 'old index' } });
+    const h = makeSw(BUILD_1, {
+      'nova-reader-v2.2': { 'reader.js': 'old', 'index.html': 'old index' },
+      'other-app-cache': { '../other/index.html': 'someone else' },
+    });
     await h.dispatch('install');
     expect(h.skipped()).toBe(1);
     const name = h.sw.cacheNameFor(BUILD_1['precache.json']);
-    expect(await h.caches.keys()).toEqual(['nova-reader-v2.2', name]);
+    expect(await h.caches.keys()).toEqual(['nova-reader-v2.2', 'other-app-cache', name]);
     await h.dispatch('activate');
-    expect(await h.caches.keys()).toEqual([name]);
+    // a foreign cache on the same origin (github.io hosts other sites) survives
+    expect(await h.caches.keys()).toEqual(['other-app-cache', name]);
     expect(h.claimed()).toBe(1);
     const cached = [...h.caches.map.get(name)!.entries.keys()].map((u) => u.slice(SCOPE.length)).sort();
-    expect(cached).toEqual(['app/web-AAAA.css', 'app/web-AAAA.js', 'index.html', 'manifest.json', 'reader.html']);
+    expect(cached).toEqual(['__complete', 'app/web-AAAA.css', 'app/web-AAAA.js', 'index.html', 'manifest.json', 'reader.html']);
+  });
+
+  it('never serves from another app\'s cache', async () => {
+    const h = makeSw(BUILD_1, { 'other-app-cache': { 'app/web-AAAA.js': 'foreign' } });
+    h.files.set('app/web-AAAA.js', 'from network');
+    const res = await h.dispatch('fetch', { request: new Request(SCOPE + 'app/web-AAAA.js') });
+    expect(await res.response!.text()).toBe('from network');
+    h.setOffline(true);
+    await expect(h.dispatch('fetch', navRequest('index.html'))).resolves.toBeDefined();
+    expect(await h.caches.keys()).toEqual(['other-app-cache']);
+  });
+
+  it('a cache whose copy was interrupted is never used and is cleaned up', async () => {
+    const h = makeSw(BUILD_1);
+    await h.dispatch('install');
+    await h.dispatch('activate');
+    const good = h.sw.cacheNameFor(BUILD_1['precache.json']);
+    // Leftovers of a killed worker: a temp cache and a final-named cache without the marker
+    const list2 = JSON.stringify(['index.html', 'app/web-BBBB.js']);
+    const half = h.sw.cacheNameFor(list2);
+    (await h.caches.open(half)).entries.set(SCOPE + 'index.html', new Response('half'));
+    (await h.caches.open('nova-reader-web-tmp-deadbeef')).entries.set(SCOPE + 'index.html', new Response('tmp'));
+    // A fresh worker (no in-memory pointer) must pick the complete cache, not the newer half one
+    const fresh = makeSw(BUILD_1);
+    fresh.caches.map = h.caches.map;
+    expect(await fresh.sw.currentCache()).toBe(good);
+    expect(await fresh.sw.isComplete(half)).toBe(false);
+    // and a deploy whose cache name matches the half one refills it instead of trusting it
+    fresh.files.set('index.html', 'build 2');
+    fresh.files.set('app/web-BBBB.js', 'js2');
+    fresh.files.set('precache.json', list2);
+    await fresh.dispatch('fetch', navRequest('index.html'));
+    expect(await fresh.caches.keys()).toEqual([half]);
+    expect(await fresh.sw.isComplete(half)).toBe(true);
+    fresh.setOffline(true);
+    const { response } = await fresh.dispatch('fetch', navRequest('index.html'));
+    expect(await response!.text()).toBe('build 2');
+  });
+
+  it('a copy that fails half way leaves neither the temp nor the final cache', async () => {
+    const h = makeSw(BUILD_1);
+    (globalThis as any).__failPut = (url: string) => url.endsWith('app/web-AAAA.js');
+    try {
+      await expect(h.dispatch('install')).rejects.toThrow();
+    } finally {
+      (globalThis as any).__failPut = undefined;
+    }
+    expect(await h.caches.keys()).toEqual([]);
   });
 
   it('a failed install leaves no half-filled cache', async () => {

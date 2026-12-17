@@ -11,17 +11,27 @@
  * Because the browser only re-installs a worker whose own bytes changed, a deploy that leaves this
  * file untouched would never reach `install` again. So besides install, every successful online
  * navigation re-reads precache.json (no-store) in the background; when its hash differs from the
- * current cache, the new file set is cached under the new name and every other cache is deleted.
+ * current cache, the new file set is cached under the new name and our other caches are deleted.
  * Navigations are network-first anyway, so an online reader always gets the new index.html; the
  * refresh only matters for the next offline start.
  *
  * Routing: navigations network-first, falling back to the cached index.html (ignoreSearch, so
  * `index.html?url=…#doc=…` and the bare scope URL work offline); same-origin GETs cache-first;
  * cross-origin requests (CORS proxies, images) are left to the network.
+ *
+ * CacheStorage is per origin, and supernovaria.github.io hosts other sites: only caches this app
+ * owns (`nova-reader-web-*`, v1's `nova-reader-v<digit>…`) are ever deleted.
+ *
+ * Filling is atomic: files go into `nova-reader-web-tmp-<hash>`, are copied into
+ * `nova-reader-web-<hash>`, and a `__complete` marker entry is written last. A cache without the
+ * marker (the worker was killed mid-copy) is never used and is deleted with the other old caches.
  */
 'use strict';
 
 var CACHE_PREFIX = 'nova-reader-web-';
+var TMP_PREFIX = CACHE_PREFIX + 'tmp-';
+var V1_CACHE_RE = /^nova-reader-v\d/;
+var COMPLETE_MARKER = '__complete';
 var PRECACHE_URL = 'precache.json';
 /** Files the build lists but that must not be precached (the worker itself, the manifest of files). */
 var SKIP = { 'sw.js': true, 'precache.json': true };
@@ -59,9 +69,14 @@ function filesToCache(list) {
   return out;
 }
 
-/** Caches to delete once `keep` is complete: every other cache, v1's `nova-reader-v2.x` included. */
+/** True for caches this app created: ours (complete, incomplete or temporary) and v1's. */
+function isOwnCache(key) {
+  return key.indexOf(CACHE_PREFIX) === 0 || V1_CACHE_RE.test(key);
+}
+
+/** Caches to delete once `keep` is complete: our other caches and v1's `nova-reader-v2.x`; never another app's. */
 function cachesToDelete(keys, keep) {
-  return keys.filter(function (k) { return k !== keep; });
+  return keys.filter(function (k) { return k !== keep && isOwnCache(k); });
 }
 
 function scopeUrl(path) {
@@ -77,13 +92,45 @@ function readPrecache() {
   });
 }
 
-/** Fill cache `name` with `files` (bypassing the HTTP cache). On failure the half-filled cache is removed. */
+function markerUrl() {
+  return scopeUrl(COMPLETE_MARKER);
+}
+
+/** True when cache `name` exists and carries the `__complete` marker. */
+function isComplete(name) {
+  return caches.has(name).then(function (has) {
+    if (!has) return false;
+    return caches.open(name).then(function (cache) {
+      return cache.match(markerUrl()).then(function (hit) { return !!hit; });
+    });
+  });
+}
+
+/**
+ * Fill cache `name` with `files` (bypassing the HTTP cache): download into a temporary cache, copy
+ * every entry into `name`, then write the `__complete` marker. On failure both are removed.
+ */
 function fillCache(name, files) {
-  return caches.open(name).then(function (cache) {
+  var tmpName = TMP_PREFIX + name.slice(CACHE_PREFIX.length);
+  return caches.delete(tmpName).then(function () {
+    return caches.delete(name);
+  }).then(function () {
+    return caches.open(tmpName);
+  }).then(function (tmp) {
     var requests = files.map(function (f) { return new Request(scopeUrl(f), { cache: 'reload' }); });
-    return cache.addAll(requests);
-  }).catch(function (err) {
-    return caches.delete(name).then(function () { throw err; });
+    return tmp.addAll(requests).then(function () { return tmp.keys(); }).then(function (keys) {
+      return caches.open(name).then(function (cache) {
+        return Promise.all(keys.map(function (req) {
+          return tmp.match(req).then(function (res) { return cache.put(req, res); });
+        })).then(function () {
+          return cache.put(markerUrl(), new Response('ok'));
+        });
+      });
+    });
+  }).then(function () {
+    return caches.delete(tmpName);
+  }, function (err) {
+    return Promise.all([caches.delete(tmpName), caches.delete(name)]).then(function () { throw err; });
   });
 }
 
@@ -93,13 +140,19 @@ function deleteOtherCaches(keep) {
   });
 }
 
-/** The active cache's name: the in-memory pointer, else the newest `nova-reader-web-*` cache. */
+/** The active cache's name: the in-memory pointer, else the newest complete `nova-reader-web-*` cache. */
 function currentCache() {
   if (activeCacheName) return Promise.resolve(activeCacheName);
   return caches.keys().then(function (keys) {
-    var ours = keys.filter(function (k) { return k.indexOf(CACHE_PREFIX) === 0; });
-    activeCacheName = ours.length ? ours[ours.length - 1] : null;
-    return activeCacheName;
+    var ours = keys.filter(function (k) { return k.indexOf(CACHE_PREFIX) === 0 && k.indexOf(TMP_PREFIX) !== 0; });
+    return Promise.all(ours.map(isComplete)).then(function (complete) {
+      var found = null;
+      for (var i = ours.length - 1; i >= 0; i--) {
+        if (complete[i]) { found = ours[i]; break; }
+      }
+      activeCacheName = found;
+      return found;
+    });
   });
 }
 
@@ -107,7 +160,7 @@ function currentCache() {
 function refreshPrecache() {
   if (refreshing) return refreshing;
   refreshing = readPrecache().then(function (p) {
-    return caches.has(p.name).then(function (has) {
+    return isComplete(p.name).then(function (has) {
       if (has) {
         activeCacheName = p.name;
         return deleteOtherCaches(p.name);
@@ -122,9 +175,10 @@ function refreshPrecache() {
   return refreshing;
 }
 
+/** Look `request` up in our active cache only (never in another app's caches on this origin). */
 function matchCached(request, options) {
   return currentCache().then(function (name) {
-    if (!name) return caches.match(request, options);
+    if (!name) return undefined;
     return caches.open(name).then(function (cache) { return cache.match(request, options); });
   });
 }
@@ -187,6 +241,8 @@ self.__novaSw = {
   cacheNameFor: cacheNameFor,
   filesToCache: filesToCache,
   cachesToDelete: cachesToDelete,
+  isOwnCache: isOwnCache,
+  isComplete: isComplete,
   refreshPrecache: refreshPrecache,
   currentCache: currentCache,
 };
