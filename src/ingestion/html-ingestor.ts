@@ -990,6 +990,88 @@ export function labelCommentSections(root: Element, doc: Document): void {
   }
 }
 
+/** The URL relative links resolve against: the page's own `<base>` (itself relative to the page), else the page URL */
+function pageBaseUrl(url: string | undefined, baseHref: string | undefined): string | undefined {
+  const usable = (u: string | undefined) => {
+    if (!u) return undefined;
+    try {
+      const parsed = new URL(u);
+      return /^https?:$/.test(parsed.protocol) ? parsed.href : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const page = usable(url);
+  if (baseHref) {
+    try {
+      const resolved = usable(page ? new URL(baseHref, page).href : baseHref);
+      if (resolved) return resolved;
+    } catch {
+      // fall through to the page URL
+    }
+  }
+  return page;
+}
+
+const BASE_TAG_RE = /<base\b[^>]*>/gi;
+
+/**
+ * Take `<base>` elements out of an HTML string, returning the first one's href. A page with a CSP
+ * `base-uri 'none'` (the web build) would log a violation for every `<base>` a DOMParser document
+ * meets and ignore it anyway; `absolutizeUrls` applies it instead.
+ */
+export function takeBaseHref(html: string): { html: string; baseHref?: string } {
+  let baseHref: string | undefined;
+  const out = html.replace(BASE_TAG_RE, (tag) => {
+    if (baseHref === undefined) {
+      const m = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
+      const href = m ? (m[1] ?? m[2] ?? m[3] ?? '').trim() : '';
+      if (href) baseHref = href;
+    }
+    return '';
+  });
+  return baseHref === undefined && out === html ? { html } : { html: out, baseHref };
+}
+
+function absolutize(value: string, base: string): string {
+  const v = value.trim();
+  if (!v || v.startsWith('#') || /^(?:data|blob|mailto|tel|javascript):/i.test(v)) return value;
+  try {
+    return new URL(v, base).href;
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Make relative `href` / `src` / `srcset` / `poster` URLs absolute against `base`, so extraction
+ * (Defuddle, Readability, our own walk) never depends on the parsing document's base URL. In-page
+ * `#fragment` links stay as written (footnotes and cross-references rely on them).
+ */
+export function absolutizeUrls(root: ParentNode, base: string): void {
+  for (const el of Array.from(root.querySelectorAll('[href], [src], [srcset], [poster]'))) {
+    for (const attr of ['href', 'src', 'poster']) {
+      const v = el.getAttribute(attr);
+      if (v !== null) {
+        const next = absolutize(v, base);
+        if (next !== v) el.setAttribute(attr, next);
+      }
+    }
+    const srcset = el.getAttribute('srcset');
+    if (srcset && !/data:/i.test(srcset)) {
+      const next = srcset
+        .split(',')
+        .map((part) => {
+          const [url, ...desc] = part.trim().split(/\s+/);
+          return url ? [absolutize(url, base), ...desc].join(' ') : '';
+        })
+        .filter(Boolean)
+        .join(', ');
+      if (next !== srcset) el.setAttribute('srcset', next);
+    }
+  }
+}
+
 export function ingestHtml(
   html: string,
   opts: {
@@ -1000,7 +1082,10 @@ export function ingestHtml(
   },
 ): RawIngestResult {
   const parser = new DOMParser();
-  const parsedDoc = parser.parseFromString(html, 'text/html');
+  const based = takeBaseHref(html);
+  const parsedDoc = parser.parseFromString(based.html, 'text/html');
+  const pageBase = pageBaseUrl(opts.url, based.baseHref);
+  if (pageBase) absolutizeUrls(parsedDoc, pageBase);
   const rootEl = parsedDoc.body ?? parsedDoc.documentElement;
 
   deduplicateMathElements(rootEl, parsedDoc);

@@ -197,14 +197,3 @@ export async function fetchPage(url: string, opts: FetchPageOptions = {}): Promi
   }
   throw new FetchPageError(`Couldn't fetch ${hostOf(url)}`, attempts);
 }
-
-/**
- * Add `<base href>` so relative links and images resolve against the page's own URL
- * (DOMParser documents otherwise resolve against the reader's origin).
- */
-export function withBaseHref(html: string, url: string): string {
-  if (/<base\s[^>]*href=/i.test(html)) return html;
-  const tag = `<base href="${url.replace(/"/g, '&quot;')}">`;
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}${tag}`);
-  return `${tag}${html}`;
-}

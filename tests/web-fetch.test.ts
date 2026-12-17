@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { findBackSections } from '../src/engine/sections';
 import { documentFromHtml } from '../src/web/app/open-input';
 import { arxivCandidates, parseArxivUrl } from '../src/web/fetch/arxiv';
-import { asFetchableUrl, fetchPage, FetchPageError, isPrivateHost, withBaseHref } from '../src/web/fetch/fetch-url';
+import { asFetchableUrl, fetchPage, FetchPageError, isPrivateHost } from '../src/web/fetch/fetch-url';
+import { absolutizeUrls, ingestHtml, takeBaseHref } from '../src/ingestion/html-ingestor';
 
 const fixture = (name: string) => readFileSync(resolve(process.cwd(), 'tests/fixtures', name), 'utf8');
 
@@ -148,9 +149,26 @@ describe('fetchPage', () => {
     expect(ok).toMatchObject({ kind: 'html', url: 'https://arxiv.org/html/2407.04622' });
   });
 
-  it('adds a base href once', () => {
-    expect(withBaseHref('<html><head><title>x</title></head></html>', 'https://a.example/p/')).toContain('<head><base href="https://a.example/p/">');
-    expect(withBaseHref('<head><base href="https://b/"></head>', 'https://a/')).not.toContain('https://a/');
+  it('resolves relative URLs against the page (or its own <base>) without leaving a <base> to parse', () => {
+    expect(takeBaseHref('<head><base href="/sub/"><title>x</title></head>')).toEqual({ html: '<head><title>x</title></head>', baseHref: '/sub/' });
+    expect(takeBaseHref('<p>no base</p>')).toEqual({ html: '<p>no base</p>' });
+    const doc = new DOMParser().parseFromString(
+      '<a href="b.html">b</a><a href="#fn1">1</a><img src="i.png" srcset="i-2x.png 2x, /i-3x.png 3x"><a href="mailto:x@y.z">m</a>',
+      'text/html',
+    );
+    absolutizeUrls(doc, 'https://a.example/p/page');
+    expect([...doc.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['https://a.example/p/b.html', '#fn1', 'mailto:x@y.z']);
+    expect(doc.querySelector('img')!.getAttribute('src')).toBe('https://a.example/p/i.png');
+    expect(doc.querySelector('img')!.getAttribute('srcset')).toBe('https://a.example/p/i-2x.png 2x, https://a.example/i-3x.png 3x');
+
+    const words = Array.from({ length: 80 }, (_, i) => `word${i}`).join(' ');
+    const res = ingestHtml(
+      `<html><head><base href="/docs/"><title>T</title></head><body><article><h1>T</h1><p>${words} <a href="next.html">next</a></p><figure><img src="fig.png" alt="f"><figcaption>Figure 1</figcaption></figure><p>${words}</p></article></body></html>`,
+      { url: 'https://site.example/a/b' },
+    );
+    const json = JSON.stringify(res);
+    expect(json).toContain('https://site.example/docs/next.html');
+    expect(json).toContain('https://site.example/docs/fig.png');
   });
 });
 

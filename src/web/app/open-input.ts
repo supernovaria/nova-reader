@@ -7,7 +7,7 @@ import { assembleDocument } from '../../ingestion/assemble';
 import { ingestFileToDocument, ingestPasteToDocument } from '../../ingestion/client-ingest';
 import { ingestHtml } from '../../ingestion/html-ingestor';
 import type { NovaDocument, RawIngestResult } from '../../shared/types';
-import { asFetchableUrl, fetchPage, withBaseHref, type FetchedPage, type FetchPageOptions } from '../fetch/fetch-url';
+import { asFetchableUrl, fetchPage, type FetchedPage, type FetchPageOptions } from '../fetch/fetch-url';
 
 /** A title for pasted text: its first Markdown heading, else its first line */
 export function pastedTitle(text: string): string | undefined {
@@ -28,7 +28,8 @@ function fileNameFromUrl(url: string, ext: string): string {
 }
 
 export function documentFromHtml(html: string, url: string, title?: string): NovaDocument {
-  const raw = ingestHtml(withBaseHref(html, url), { url, title, sourceType: 'webpage' });
+  // Relative URLs resolve against `url` inside ingestHtml (no <base>: the CSP has base-uri 'none')
+  const raw = ingestHtml(html, { url, title, sourceType: 'webpage' });
   if (raw.blocks.length === 0) throw new Error('No readable text found on that page.');
   return assembleDocument(raw);
 }

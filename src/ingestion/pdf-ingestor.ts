@@ -184,6 +184,8 @@ export async function ingestPdf(buffer: ArrayBuffer, fileName: string): Promise<
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(buffer).slice(),
     verbosity: 0,
+    // Text only: no font programs to compile, and the web build's CSP (script-src 'self') forbids eval
+    isEvalSupported: false,
   });
 
   const pdfDoc = await loadingTask.promise;
