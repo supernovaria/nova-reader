@@ -16,6 +16,10 @@ import { WebApp } from '../web/app/WebApp';
 import { clearShareQuery, parseShareParams } from '../web/share';
 import { importV1SettingsOnce } from '../web/v1-import';
 
+/** Hashed ingest worker path (`app/ingest.worker-<hash>.js`), defined by scripts/build.mjs */
+declare const __NOVA_WEB_WORKER__: string | undefined;
+const WORKER_PATH = typeof __NOVA_WEB_WORKER__ === 'string' ? __NOVA_WEB_WORKER__ : undefined;
+
 function registerServiceWorker(): void {
   if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
   addEventListener('load', () => {
@@ -24,7 +28,7 @@ function registerServiceWorker(): void {
 }
 
 async function boot() {
-  setPlatform(createWebPlatform());
+  setPlatform(createWebPlatform({ workerPath: WORKER_PATH }));
   await importV1SettingsOnce().catch(() => undefined);
   await initSettingsStore();
   const shared = parseShareParams(location.search);

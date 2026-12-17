@@ -312,16 +312,17 @@ describe('scripts/check-web.mjs', () => {
     const root = mkdtempSync(join(tmpdir(), 'nova-check-web-'));
     dirs.push(root);
     const files: Record<string, string> = {
-      'index.html': '<link rel="manifest" href="manifest.json"><script type="module" src="app/web-A.js"></script>',
+      'index.html': '<link rel="manifest" href="manifest.json"><link rel="stylesheet" href="./app/fonts-F1.css"><script type="module" src="app/web-A.js"></script>',
       'sw.js': 'self.addEventListener("fetch", () => {})',
       'manifest.json': readFileSync(resolve(process.cwd(), 'src/web/pwa/manifest.json'), 'utf8'),
       'reader.html': '<meta http-equiv="refresh" content="0; url=./">',
       'icon-192.png': 'png',
       'icon-512.png': 'png',
-      'app/web-A.js': 'const w = new Worker(new URL("./ingest.worker.js", import.meta.url)); fetch("precache.json");',
-      'app/web-A.css': '@font-face { src: url(fonts/a.woff2) }',
+      'app/web-A.js': 'const w = new Worker(new URL("app/ingest.worker-W1.js", document.baseURI)); fetch("precache.json");',
+      'app/web-A.css': 'a{}',
+      'app/fonts-F1.css': '@font-face { src: url(fonts/a.woff2) }',
       'app/fonts/a.woff2': 'font',
-      'app/ingest.worker.js': 'postMessage(1)',
+      'app/ingest.worker-W1.js': 'postMessage(1)',
       ...extra,
     };
     for (const f of omit) delete files[f];
@@ -345,6 +346,11 @@ describe('scripts/check-web.mjs', () => {
 
   it.each<[string, () => string, string]>([
     ['a missing contract file', () => site({}, ['reader.html']), 'missing contract file: reader.html'],
+    ['an un-hashed worker', () => site({ 'app/ingest.worker.js': 'x' }), 'un-hashed file would be served stale across deploys: app/ingest.worker.js'],
+    ['an un-hashed fonts.css', () => site({ 'app/fonts.css': 'x' }), 'un-hashed file would be served stale across deploys: app/fonts.css'],
+    ['no hashed worker', () => site({}, ['app/ingest.worker-W1.js']), 'missing contract file: app/ingest.worker-<hash>.js'],
+    ['a worker the app does not name', () => site({ 'app/web-A.js': 'fetch("precache.json")' }), 'no app script names the worker'],
+    ['a fonts.css index.html does not link', () => site({ 'index.html': '<script type="module" src="app/web-A.js"></script>' }), 'index.html does not link app/fonts-F1.css'],
     ['chrome.storage in JS', () => site({ 'app/web-B.js': 'chrome.storage.local.get()' }), 'chrome.storage'],
     ['chrome?.runtime in JS', () => site({ 'app/web-B.js': 'x=chrome?.runtime?.id' }), 'chrome?.runtime'],
     ['an absolute href', () => site({ 'index.html': '<script src="/app/web-A.js"></script>' }), 'root-absolute'],

@@ -1,4 +1,5 @@
 import esbuild from 'esbuild';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -123,9 +124,12 @@ async function buildWeb() {
     cpSync(srcPath, resolve(webFontsDir, destName));
     emitted.add(`app/fonts/${destName}`);
   }
-  // fonts.css refers to ./fonts/<file>: relative to app/ that is app/fonts/
-  cpSync(resolve(rootDir, 'src/ui/styles/fonts.css'), resolve(appDir, 'fonts.css'));
-  emitted.add('app/fonts.css');
+  // fonts.css refers to ./fonts/<file>: relative to app/ that is app/fonts/. Content-hashed name, so a
+  // deploy never serves last deploy's copy from the HTTP cache (Pages: max-age=600) or the SW cache.
+  const fontsCss = readFileSync(resolve(rootDir, 'src/ui/styles/fonts.css'));
+  const fontsCssRel = `app/fonts-${createHash('sha256').update(fontsCss).digest('hex').slice(0, 8).toUpperCase()}.css`;
+  writeFileSync(resolve(webDistDir, fontsCssRel), fontsCss);
+  emitted.add(fontsCssRel);
 
   for (const name of PWA_FILES) {
     const srcPath = resolve(rootDir, 'src/web/pwa', name);
@@ -151,9 +155,24 @@ async function buildWeb() {
     logLevel: 'info',
   };
 
+  // The ingest worker: one hashed file; its path reaches the app through a define
+  const worker = await esbuild.build({
+    ...common,
+    entryPoints: { 'ingest.worker': resolve(rootDir, 'src/ingestion/ingest.worker.ts') },
+    outdir: appDir,
+    entryNames: '[name]-[hash]',
+    format: 'esm',
+    splitting: false,
+  });
+  const workerJs = Object.keys(worker.metafile.outputs)
+    .map((out) => toPosix(relative(webDistDir, resolve(rootDir, out))))
+    .find((rel) => /^app\/ingest\.worker-[^/]+\.js$/.test(rel));
+  if (!workerJs) throw new Error('[build] ingest worker missing from the metafile');
+
   // The app: hashed entry + chunks (pdf.js, EPUB and the rest load lazily)
   const app = await esbuild.build({
     ...common,
+    define: { ...common.define, __NOVA_WEB_WORKER__: JSON.stringify(workerJs) },
     entryPoints: { web: resolve(rootDir, 'src/entrypoints/web.tsx') },
     outdir: appDir,
     entryNames: '[name]-[hash]',
@@ -162,15 +181,6 @@ async function buildWeb() {
     format: 'esm',
     splitting: true,
     loader: { '.css': 'css' },
-  });
-
-  // The ingest worker: fixed name (platform/web.ts resolves app/ingest.worker.js), one file
-  const worker = await esbuild.build({
-    ...common,
-    entryPoints: [resolve(rootDir, 'src/ingestion/ingest.worker.ts')],
-    outfile: resolve(appDir, 'ingest.worker.js'),
-    format: 'esm',
-    splitting: false,
   });
 
   let entryJs = null;
@@ -190,6 +200,7 @@ async function buildWeb() {
 
   const template = readFileSync(resolve(rootDir, 'src/entrypoints/web.html'), 'utf8');
   const html = template
+    .replace('<!-- nova:fonts -->', `<link rel="stylesheet" href="./${fontsCssRel}" />`)
     .replace('<!-- nova:css -->', entryCss ? `<link rel="stylesheet" href="./${entryCss}" />` : '')
     .replace('<!-- nova:js -->', `<script type="module" src="./${entryJs}"></script>`);
   writeFileSync(resolve(webDistDir, 'index.html'), html);
@@ -201,7 +212,7 @@ async function buildWeb() {
     if (!existsSync(resolve(webDistDir, f))) throw new Error(`[build] precache lists a missing file: ${f}`);
   }
   writeFileSync(resolve(webDistDir, 'precache.json'), `${JSON.stringify(precache, null, 1)}\n`);
-  console.log(`[build] dist-web: ${precache.length} files precached (entry ${entryJs})`);
+  console.log(`[build] dist-web: ${precache.length} files precached (entry ${entryJs}, worker ${workerJs})`);
 }
 
 async function build() {

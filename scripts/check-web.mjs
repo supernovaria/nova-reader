@@ -6,6 +6,8 @@
 //   - references a root-absolute URL ("/x") in HTML, CSS, JS loaders or the manifest: the site is
 //     served from a subpath (/nova-reader/), so every URL must be relative,
 //   - still ships v1 file names (reader.js, reader.css, settings.js) that the old worker cached,
+//   - has an un-hashed ingest worker or fonts.css (stale across deploys), or the app does not name the
+//     hashed worker / index.html does not link the hashed fonts.css,
 //   - has a precache.json that is not an array of strings or lists files that do not exist.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
@@ -34,8 +36,23 @@ const has = (f) => files.includes(f);
 
 // 1. Output contract
 for (const f of ['index.html', 'sw.js', 'manifest.json', 'reader.html', 'icon-192.png', 'icon-512.png',
-  'precache.json', 'app/ingest.worker.js']) {
+  'precache.json']) {
   if (!has(f)) fail(`missing contract file: ${f}`);
+}
+const workerFile = files.find((f) => /^app\/ingest\.worker-[A-Za-z0-9]+\.js$/.test(f));
+const fontsCssFile = files.find((f) => /^app\/fonts-[A-Za-z0-9]+\.css$/.test(f));
+if (!workerFile) fail('missing contract file: app/ingest.worker-<hash>.js');
+if (!fontsCssFile) fail('missing contract file: app/fonts-<hash>.css');
+for (const f of ['app/ingest.worker.js', 'app/fonts.css']) {
+  if (has(f)) fail(`un-hashed file would be served stale across deploys: ${f}`);
+}
+if (workerFile) {
+  const name = workerFile.slice('app/'.length);
+  const named = files.some((f) => /^app\/[^/]+\.js$/.test(f) && f !== workerFile && readFileSync(join(dir, f), 'utf8').includes(name));
+  if (!named) fail(`no app script names the worker ${workerFile}`);
+}
+if (fontsCssFile && has('index.html') && !readFileSync(join(dir, 'index.html'), 'utf8').includes(fontsCssFile)) {
+  fail(`index.html does not link ${fontsCssFile}`);
 }
 if (!files.some((f) => /^app\/[^/]+\.js$/.test(f))) fail('missing contract files: app/*.js');
 if (!files.some((f) => /^app\/[^/]+\.css$/.test(f))) fail('missing contract files: app/*.css');

@@ -17,7 +17,7 @@ export interface WebPlatformOptions {
   storage?: Storage;
   /** Window to listen on for `storage` events; defaults to globalThis */
   eventTarget?: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
-  /** Ingest worker, relative to the document (dist-web output contract) */
+  /** Ingest worker, relative to the document: the hashed `app/ingest.worker-<hash>.js` the web entry gets from the build */
   workerPath?: string;
   /** Defaults to navigator.locks when present */
   locks?: Pick<LockManager, 'request'> | null;

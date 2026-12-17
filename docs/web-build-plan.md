@@ -160,8 +160,10 @@ there (word pill still works); check module workers on Safari/Firefox (classic w
 | 4 | review | Fable code review of the whole diff | 2-3 |
 
 **`dist-web` output contract:** `index.html`, `sw.js`, `manifest.json`, `reader.html` (redirect),
-`icon-192.png`, `icon-512.png`, `app/*.js|css` (hashed chunks), `app/fonts/*`, `app/ingest.worker.js`,
-`precache.json` (written by build.mjs from the metafile). All URLs relative.
+`icon-192.png`, `icon-512.png`, `app/*.js|css` (hashed chunks), `app/fonts/*`, `app/fonts-<hash>.css`,
+`app/ingest.worker-<hash>.js` (its path reaches the entry as the `__NOVA_WEB_WORKER__` define),
+`precache.json` (written by build.mjs from the metafile). All URLs relative; nothing the app loads
+keeps one name across deploys except `index.html`, `sw.js`, `manifest.json`, `reader.html` and icons.
 
 Each phase: typecheck, all tests, both builds; commit on `extension`; push to `extension` after review.
 Version 3.3.0 when the web build lands.
