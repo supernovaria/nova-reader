@@ -7,6 +7,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "node scripts/build.mjs",
+    "build:web": "node scripts/build.mjs --target web",
     "check:web": "node scripts/check-web.mjs"
   },
   "dependencies": {

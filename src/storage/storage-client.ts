@@ -41,7 +41,7 @@ function direct(): boolean {
 
 async function sendDbRpc<T>(call: DbRpcCall): Promise<T> {
   if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-    throw new Error('chrome.runtime.sendMessage is unavailable for NOVA_DB_RPC');
+    throw new Error('NOVA_DB_RPC needs the extension runtime (no extension messaging here)');
   }
   const response: unknown = await chrome.runtime.sendMessage({
     type: 'NOVA_DB_RPC',
