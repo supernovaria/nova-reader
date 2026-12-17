@@ -64,7 +64,33 @@ describe('arXiv HTML extraction (2407.04622 fixture)', () => {
 });
 
 describe('LaTeXML clean-ups', () => {
-  const parse = (html: string) => new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html').body;
+  const parse = (html: string, latexml = true) =>
+    new DOMParser().parseFromString(
+      latexml ? `<body><div class="ltx_page_main">${html}</div></body>` : `<body>${html}</body>`,
+      'text/html',
+    ).body;
+
+  it('leaves ordinary pages alone: watermark-ish classes, ltx-like errors, bibliography-ish lists', () => {
+    const root = parse(
+      `<div class="watermark-note"><p>keep</p></div><div id="watermark-tr">also keep</div>
+       <div class="ltx_para"><span class="ltx_ERROR">\\x</span><p>001</p></div>
+       <a href="#main">Skip to main content</a>`,
+      false,
+    );
+    removePageFurniture(root);
+    compactAuthors(root);
+    normalizeBibliography(root);
+    expect(root.querySelector('.watermark-note')?.textContent).toBe('keep');
+    expect(root.querySelector('#watermark-tr')?.textContent).toBe('also keep');
+    expect(root.querySelector('.ltx_ERROR')).not.toBeNull();
+    expect(root.textContent).toContain('001');
+  });
+
+  it('removes only arXiv\'s own watermark element on a LaTeXML page', () => {
+    const root = parse(`<div class="watermark-note"><p>keep</p></div><div id="watermark-tr">arXiv:1 [cs.LG]</div>`);
+    removePageFurniture(root);
+    expect(root.textContent!.replace(/\s+/g, ' ').trim()).toBe('keep');
+  });
 
   it('numbered bibliographies become an ordered list, labels and links kept', () => {
     const root = parse(`
@@ -79,7 +105,7 @@ describe('LaTeXML clean-ups', () => {
     normalizeBibliography(root);
     const list = root.querySelector('ol');
     expect(list).not.toBeNull();
-    expect(root.querySelector('[class]')).toBeNull();
+    expect(root.querySelector('.ltx_page_main')!.querySelector('[class]')).toBeNull();
     const items = Array.from(list!.querySelectorAll('li')).map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
     expect(items).toEqual([
       'Martin Abadi et al. “Deep Learning with Differential Privacy”, 2016',

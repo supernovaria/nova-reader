@@ -1,8 +1,17 @@
 /**
  * Clean-ups for arXiv / LaTeXML HTML (and the skip links many sites carry), applied
  * before Defuddle sees the page. Selectors are LaTeXML's own classes, so they match
- * any LaTeXML document, not one paper.
+ * any LaTeXML document, not one paper. Every LaTeXML clean-up runs only on a LaTeXML
+ * document (`isLatexmlDocument`), so ordinary pages that happen to share a class or id
+ * fragment keep their content.
  */
+
+const LATEXML_ROOT = '.ltx_page_main, .ltx_document';
+
+/** True when `root` is, sits in, or contains a LaTeXML page (`.ltx_page_main` / `.ltx_document`). */
+export function isLatexmlDocument(root: Element): boolean {
+  return Boolean(root.closest(LATEXML_ROOT) || root.querySelector(LATEXML_ROOT));
+}
 
 function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -12,15 +21,17 @@ const SKIP_LINK_RE = /^skip\s+(?:to|navigation)\b/i;
 
 /**
  * Page furniture above the article: skip links ("Skip to main content"; once our
- * in-page-link protection strips their class, Defuddle no longer recognises them),
- * arXiv's "arXiv:2407.04622v2 [cs.LG] 12 Jul 2024" watermark, and LaTeXML's leftovers
- * of unknown macros (`\reportnumber` with its argument "001").
+ * in-page-link protection strips their class, Defuddle no longer recognises them; any page),
+ * and on LaTeXML pages only: arXiv's "arXiv:2407.04622v2 [cs.LG] 12 Jul 2024" watermark
+ * (`#watermark-tr` in the infobox) and LaTeXML's leftovers of unknown macros (`\reportnumber`
+ * with its argument "001").
  */
 export function removePageFurniture(root: Element): void {
   for (const a of Array.from(root.querySelectorAll('a[href^="#"]'))) {
     if (SKIP_LINK_RE.test(normalizeWhitespace(a.textContent ?? ''))) a.remove();
   }
-  for (const el of Array.from(root.querySelectorAll('[id*="watermark" i], [class*="watermark" i]'))) {
+  if (!isLatexmlDocument(root)) return;
+  for (const el of Array.from(root.querySelectorAll('div#watermark-tr'))) {
     el.remove();
   }
   // An unknown macro is printed as `.ltx_ERROR` followed by its argument. A paragraph
@@ -45,6 +56,7 @@ const NOTE_AFFILIATION_RE =
  * Thanks notes, footnote marks and e-mail addresses are left out.
  */
 export function compactAuthors(root: Element): void {
+  if (!isLatexmlDocument(root)) return;
   const doc = root.ownerDocument;
   for (const block of Array.from(root.querySelectorAll('.ltx_authors'))) {
     const names: string[] = [];
@@ -115,6 +127,7 @@ function stripClasses(el: Element): void {
  * - anything else (alpha keys such as "[VSP+17]") is kept as printed.
  */
 export function normalizeBibliography(root: Element): void {
+  if (!isLatexmlDocument(root)) return;
   const doc = root.ownerDocument;
   for (const list of Array.from(root.querySelectorAll('.ltx_biblist'))) {
     const items = Array.from(list.querySelectorAll(':scope > .ltx_bibitem, :scope > li'));
