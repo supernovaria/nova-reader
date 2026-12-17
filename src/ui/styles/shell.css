@@ -1188,7 +1188,7 @@
   }
 }
 
-.nova-reader-shell .nova-control-bar:focus-within,
+.nova-reader-shell .nova-control-bar:has(:focus-visible),
 .nova-reader-shell .nova-control-bar.is-hints {
   --nova-bar-dim: 1;
 }
@@ -1209,7 +1209,7 @@
   transition: background-color var(--nova-dur-slow) var(--nova-ease-out), border-color var(--nova-dur-slow) var(--nova-ease-out);
 }
 
-.nova-reader-shell[data-nova-calm="true"] .nova-control-bar:not(:hover):not(:focus-within):not(.is-hints) :is(.nova-mode-switcher, .nova-speed-stepper) {
+.nova-reader-shell[data-nova-calm="true"] .nova-control-bar:not(:hover):not(:has(:focus-visible)):not(.is-hints) :is(.nova-mode-switcher, .nova-speed-stepper) {
   background-color: transparent;
   border-color: transparent;
 }
@@ -1327,7 +1327,7 @@
   }
 }
 
-.nova-reader-shell .nova-hud-row:focus-within {
+.nova-reader-shell .nova-hud-row:has(:focus-visible) {
   opacity: 1;
 }
 
