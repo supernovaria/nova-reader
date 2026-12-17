@@ -16,6 +16,7 @@ import {
   promoteNoscriptImages,
   resolveUrl,
 } from './dom-capture';
+import { compactAuthors, normalizeBibliography, removePageFurniture } from './latexml';
 
 type DefuddleConstructor = new (
   doc: Document,
@@ -1014,9 +1015,12 @@ export function ingestHtml(
 
   const mathTable: Record<string, string> = {};
   encodeMathForExtractors(rootEl, parsedDoc, mathTable);
+  removePageFurniture(rootEl);
+  compactAuthors(rootEl);
   extractInlineNotes(rootEl, footnotes);
   protectInPageReferences(rootEl);
   normalizeStyledEmphasis(rootEl, parsedDoc);
+  normalizeBibliography(rootEl);
   labelCommentSections(rootEl, parsedDoc);
   const anchorTargets = collectAnchorTargets(rootEl, parsedDoc);
 
