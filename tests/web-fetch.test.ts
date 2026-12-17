@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { findBackSections } from '../src/engine/sections';
 import { documentFromHtml } from '../src/web/app/open-input';
 import { arxivCandidates, parseArxivUrl } from '../src/web/fetch/arxiv';
-import { asFetchableUrl, fetchPage, FetchPageError, withBaseHref } from '../src/web/fetch/fetch-url';
+import { asFetchableUrl, fetchPage, FetchPageError, isPrivateHost, withBaseHref } from '../src/web/fetch/fetch-url';
 
 const fixture = (name: string) => readFileSync(resolve(process.cwd(), 'tests/fixtures', name), 'utf8');
 
@@ -95,6 +95,39 @@ describe('fetchPage', () => {
     });
     const page = await fetchPage('https://slow.example/', { fetchImpl: fetchImpl as unknown as typeof fetch, timeoutMs: 20 });
     expect(page.route).toBe('allorigins');
+  });
+
+  it.each([401, 403, 404, 500])('does not proxy after the site itself answered HTTP %i', async (status) => {
+    const fetchImpl = vi.fn(async () => res('no', { status }));
+    const err = await fetchPage('https://site.example/a', { fetchImpl: fetchImpl as unknown as typeof fetch }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(FetchPageError);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect((err as FetchPageError).attempts).toEqual([{ url: 'https://site.example/a', route: 'direct', error: `HTTP ${status}` }]);
+  });
+
+  it.each([
+    'http://localhost:8080/x',
+    'http://foo.localhost/x',
+    'http://127.0.0.1/x',
+    'http://0x7f.1/x',
+    'http://10.0.0.5/x',
+    'http://[::1]/x',
+    'http://intranet/x',
+    'http://printer.local/x',
+    'http://wiki.corp.internal/x',
+    'http://router.home.arpa/',
+  ])('never sends the private host %s to a proxy', async (url) => {
+    expect(isPrivateHost(url)).toBe(true);
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    await expect(fetchPage(url, { fetchImpl: fetchImpl as unknown as typeof fetch })).rejects.toBeInstanceOf(FetchPageError);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect((fetchImpl.mock.calls[0] as unknown as [string])[0]).toBe(url);
+  });
+
+  it('treats public hosts as public', () => {
+    for (const u of ['https://example.com/', 'https://arxiv.org/abs/1', 'https://a.b.co.uk/x']) expect(isPrivateHost(u)).toBe(false);
   });
 
   it('reads arXiv abs links from the HTML version and falls back to the PDF', async () => {

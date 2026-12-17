@@ -2,7 +2,10 @@
  * Fetching a web page for the web reader (the extension never fetches: it captures the
  * live DOM). Direct fetch first, then each CORS proxy in turn, every attempt with its own
  * timeout. Privacy: a proxy only ever receives the target URL; requests carry no
- * credentials, no referrer and no custom headers.
+ * credentials, no referrer and no custom headers. Proxies are tried only when the direct
+ * fetch failed at the network level (CORS, offline, DNS) or timed out: an HTTP answer from
+ * the site itself (401, 403, 404, …) is final. Private hosts (localhost, IP literals,
+ * single-label names, `.local` / `.internal`) are never sent to a proxy.
  */
 import { arxivCandidates } from './arxiv';
 
@@ -68,6 +71,34 @@ export function asFetchableUrl(input: string): string | null {
   }
 }
 
+/** An error from one route; `network` covers CORS refusals, DNS and offline (fetch rejects alike). */
+class RouteError extends Error {
+  constructor(
+    message: string,
+    readonly kind: 'network' | 'timeout' | 'http' | 'content' | 'aborted',
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * True for hosts a public proxy must never see: localhost, IP literals (v4 / v6), single-label
+ * names (intranet), and the private-use suffixes `.local`, `.internal`, `.localhost`, `.home.arpa`.
+ */
+export function isPrivateHost(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return true;
+  }
+  if (!host || host === 'localhost') return true;
+  if (host.startsWith('[') || host.includes(':')) return true; // IPv6 literal
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return true; // IPv4 literal (the URL parser normalises 0x7f.1 etc.)
+  if (!host.includes('.')) return true;
+  return /\.(?:local|internal|localhost|home\.arpa)$/.test(host);
+}
+
 function hostOf(url: string): string {
   try {
     return new URL(url).hostname;
@@ -99,33 +130,40 @@ async function attempt(
       referrerPolicy: 'no-referrer',
       redirect: 'follow',
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw new RouteError(`HTTP ${res.status}`, 'http');
     // Base for relative links: where a direct fetch ended up; through a proxy, the target
     const finalUrl = !route.build && res.url ? res.url : target;
     const type = res.headers.get('content-type') ?? '';
     if (looksLikePdf(type, finalUrl)) {
       const buffer = await res.arrayBuffer();
       const head = new Uint8Array(buffer.slice(0, 5));
-      if (String.fromCharCode(...head) !== '%PDF-') throw new Error('not a PDF');
+      if (String.fromCharCode(...head) !== '%PDF-') throw new RouteError('not a PDF', 'content');
       return { kind: 'pdf', buffer, url: finalUrl, route: route.name };
     }
     const text = await res.text();
-    if (!text.trim()) throw new Error('empty response');
+    if (!text.trim()) throw new RouteError('empty response', 'content');
     if (/^text\/(?:plain|markdown)/i.test(type)) return { kind: 'text', text, url: finalUrl, route: route.name };
     return { kind: 'html', html: text, url: finalUrl, route: route.name };
   } catch (err) {
-    if (ctrl.signal.aborted && !outer?.aborted) throw new Error(`timed out after ${Math.round(timeoutMs / 1000)} s`);
-    throw err instanceof Error ? err : new Error(String(err));
+    if (err instanceof RouteError) throw err;
+    if (outer?.aborted) throw new RouteError('aborted', 'aborted');
+    if (ctrl.signal.aborted) throw new RouteError(`timed out after ${Math.round(timeoutMs / 1000)} s`, 'timeout');
+    // fetch() rejects (TypeError) for CORS refusals, DNS failures and offline alike
+    throw new RouteError(err instanceof Error ? err.message : String(err), 'network');
   } finally {
     clearTimeout(timer);
     outer?.removeEventListener('abort', onOuter);
   }
 }
 
-/** Fetch one URL: direct, then the proxies. Throws FetchPageError listing every attempt. */
+/**
+ * Fetch one URL: direct, then the proxies (only after a network failure or timeout, and never for
+ * a private host). Throws FetchPageError listing every attempt.
+ */
 export async function fetchOne(target: string, opts: FetchPageOptions = {}): Promise<FetchedPage> {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
-  const routes = [DIRECT_ROUTE, ...(opts.proxies ?? DEFAULT_PROXIES)];
+  const proxies = isPrivateHost(target) ? [] : (opts.proxies ?? DEFAULT_PROXIES);
+  const routes = [DIRECT_ROUTE, ...proxies];
   const attempts: FetchAttempt[] = [];
   for (const route of routes) {
     if (opts.signal?.aborted) break;
@@ -134,8 +172,9 @@ export async function fetchOne(target: string, opts: FetchPageOptions = {}): Pro
       return await attempt(target, route, fetchImpl, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, opts.signal);
     } catch (err) {
       attempts.push({ url: target, route: route.name, error: err instanceof Error ? err.message : String(err) });
-      // A 404 from the site itself won't improve through a proxy
-      if (!route.build && /^HTTP 404$/.test(attempts[attempts.length - 1].error)) break;
+      // The site answered (401/403/404, not a PDF, empty): a proxy would only leak the URL
+      const kind = err instanceof RouteError ? err.kind : 'network';
+      if (!route.build && kind !== 'network' && kind !== 'timeout') break;
     }
   }
   throw new FetchPageError(`Couldn't fetch ${hostOf(target)}`, attempts);
