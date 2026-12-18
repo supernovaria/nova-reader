@@ -1586,3 +1586,522 @@
 .nova-control-bar {
   padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
 }
+
+/* ===========================
+   Phones (data-nova-phone, set for touch-only, phone-sized viewports): one compact top
+   band, one bottom row (mode chip, play, speed) and a sheet pulled up from that row.
+   Both bars stay in the flow, so they never cover the reading text.
+   =========================== */
+
+/* --- Top band: close, section · title, time left --- */
+.nova-reader-shell[data-nova-phone] .nova-phone-hud {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.nova-reader-shell[data-nova-phone] .nova-phone-hud-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  min-height: 0;
+  padding: 0 12px 0 2px;
+}
+
+.nova-phone-hud-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nova-radius-control);
+  background: none;
+  color: var(--nova-text-muted);
+  cursor: pointer;
+}
+
+.nova-phone-hud-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--nova-text-sm);
+  color: var(--nova-text-muted);
+}
+
+.nova-phone-hud-title b {
+  font-weight: var(--nova-weight-semibold);
+  color: var(--nova-text);
+}
+
+.nova-phone-hud-left {
+  flex: none;
+  font-size: var(--nova-text-xs);
+  color: var(--nova-text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nova-phone-hud-row.is-reward .nova-phone-hud-left {
+  color: var(--nova-accent-text);
+}
+
+/* Landscape: a slim line, no border */
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-hud {
+  border-bottom: 0;
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-hud-row {
+  height: 24px;
+  gap: 8px;
+  padding: 0 calc(18px + env(safe-area-inset-right, 0px)) 0 calc(6px + env(safe-area-inset-left, 0px));
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-hud-close {
+  width: 28px;
+  height: 24px;
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-hud-close svg {
+  width: 15px;
+  height: 15px;
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-hud-title {
+  font-size: var(--nova-text-xs);
+  color: var(--nova-text-faint);
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-hud-title b {
+  color: var(--nova-text-muted);
+}
+
+/* --- Bottom row --- */
+.nova-reader-shell[data-nova-phone] .nova-phone-bar {
+  display: block;
+  min-height: 0;
+  gap: 0;
+  padding: 0 10px calc(6px + env(safe-area-inset-bottom, 0px));
+  /* The bar is dragged up into the sheet: no browser scrolling or zoom from it */
+  touch-action: none;
+}
+
+.nova-phone-grip {
+  display: block;
+  width: 100%;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: grab;
+}
+
+.nova-phone-grip i {
+  display: block;
+  width: 38px;
+  height: 4px;
+  margin: 6px auto 4px;
+  border-radius: var(--nova-radius-pill);
+  background: var(--nova-text-faint);
+  opacity: 0.5;
+}
+
+.nova-phone-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+}
+
+.nova-phone-grow {
+  flex: 1 1 0;
+}
+
+.nova-phone-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-control);
+  background: none;
+  color: var(--nova-text);
+  font-family: inherit;
+  font-size: var(--nova-text-md);
+  cursor: pointer;
+}
+
+.nova-phone-chip svg {
+  opacity: 0.6;
+}
+
+.nova-phone-chip.is-open {
+  border-color: var(--nova-orp);
+  color: var(--nova-accent-text);
+}
+
+.nova-reader-shell[data-nova-phone] .nova-phone-play {
+  flex: none;
+  width: 56px;
+  height: 44px;
+}
+
+.nova-phone-wpm {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-control);
+}
+
+.nova-phone-wpm-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--nova-text-muted);
+  font-family: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.nova-phone-wpm-n {
+  min-width: 4.6em;
+  text-align: center;
+  font-size: var(--nova-text-md);
+  font-weight: var(--nova-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--nova-text);
+  white-space: nowrap;
+}
+
+.nova-phone-wpm-n small {
+  font-size: var(--nova-text-2xs);
+  font-weight: var(--nova-weight-regular, 400);
+  color: var(--nova-text-faint);
+}
+
+.nova-phone-wpm-n.is-ramping {
+  color: var(--nova-accent-text);
+}
+
+/* Go back / your line: reserved slots, shown without moving anything */
+.nova-phone-slot {
+  flex: none;
+  width: 34px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nova-radius-control);
+  background: none;
+  color: var(--nova-accent-text);
+  font-family: inherit;
+  font-size: 18px;
+  visibility: hidden;
+  cursor: pointer;
+}
+
+.nova-phone-slot.is-shown {
+  visibility: visible;
+}
+
+.nova-phone-ib {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--nova-radius-control);
+  background: none;
+  color: var(--nova-text-muted);
+  cursor: pointer;
+}
+
+.nova-phone-ib:disabled {
+  color: var(--nova-text-faint);
+  cursor: not-allowed;
+}
+
+/* Calm: each control fades on its own (as the desktop bar), so a key-changed WPM or mode
+   can still rise alone */
+.nova-phone-row > .nova-phone-chip,
+.nova-phone-row > .nova-phone-play,
+.nova-phone-row > .nova-phone-ib,
+.nova-phone-row > .nova-phone-slot,
+.nova-phone-row > .nova-phone-wpm > *,
+.nova-phone-bar > .nova-phone-grip i {
+  opacity: var(--nova-bar-dim);
+  transition-property: opacity, color, border-color;
+  transition-duration: var(--nova-dur-slow);
+  transition-timing-function: var(--nova-ease-out);
+}
+
+.nova-phone-bar > .nova-phone-grip i {
+  opacity: calc(var(--nova-bar-dim) * 0.5);
+}
+
+.nova-phone-row > .nova-phone-wpm {
+  transition: border-color var(--nova-dur-slow) var(--nova-ease-out);
+}
+
+.nova-reader-shell[data-nova-calm="true"] .nova-phone-bar:not(:has(:focus-visible)) .nova-phone-row > .nova-phone-wpm {
+  border-color: transparent;
+}
+
+.nova-control-bar .nova-phone-chip.is-key-flash,
+.nova-control-bar .nova-phone-wpm-n.is-key-flash {
+  animation: nova-key-flash var(--nova-dur-flash) var(--nova-ease-in-out) 1 both;
+}
+
+/* --- Mode menu (from the chip) --- */
+.nova-phone-menu-catch {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+}
+
+.nova-phone-menu {
+  position: absolute;
+  left: 10px;
+  bottom: calc(100% + 6px);
+  z-index: 1;
+  width: 230px;
+  padding: 6px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-panel);
+  background: var(--nova-bg-elevated);
+  box-shadow: var(--nova-shadow-3);
+}
+
+.nova-phone-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--nova-radius-control);
+  background: none;
+  color: var(--nova-text);
+  font-family: inherit;
+  font-size: var(--nova-text-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+.nova-phone-menu-item small {
+  margin-left: auto;
+  font-size: var(--nova-text-xs);
+  color: var(--nova-text-faint);
+}
+
+.nova-phone-menu-item.is-active {
+  border-color: var(--nova-orp);
+  color: var(--nova-accent-text);
+}
+
+/* --- Pull-up sheet --- */
+.nova-phone-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--nova-z-sheet) - 1);
+  background: var(--nova-bg-backdrop);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 250ms var(--nova-ease-out);
+}
+
+.nova-phone-scrim.is-shown {
+  opacity: 0.5;
+  pointer-events: auto;
+}
+
+.nova-phone-scrim.is-dragging {
+  transition: none;
+}
+
+.nova-phone-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--nova-z-sheet);
+  max-height: 100%;
+  overflow: hidden;
+  padding: 0 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-radius: var(--nova-radius-panel) var(--nova-radius-panel) 0 0;
+  background: var(--nova-bg-elevated);
+  color: var(--nova-text);
+  box-shadow: var(--nova-shadow-3);
+  transform: translateY(105%);
+  visibility: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 280ms var(--nova-ease-out), visibility 0s linear 280ms;
+}
+
+.nova-phone-sheet.is-open {
+  transform: none;
+  visibility: visible;
+  transition: transform 280ms var(--nova-ease-out), visibility 0s;
+}
+
+.nova-phone-sheet.is-dragging {
+  visibility: visible;
+  transition: none;
+}
+
+.nova-phone-sheet > .nova-phone-grip {
+  height: 24px;
+}
+
+.nova-phone-sheet > .nova-phone-grip i {
+  margin: 10px auto;
+}
+
+.nova-phone-transport {
+  display: flex;
+  justify-content: space-between;
+}
+
+.nova-phone-label {
+  margin: 12px 0 6px;
+  font-size: var(--nova-text-xs);
+  color: var(--nova-text-faint);
+}
+
+.nova-phone-seg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.nova-phone-seg-btn,
+.nova-phone-pill {
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-control);
+  background: none;
+  color: var(--nova-text);
+  font-family: inherit;
+  font-size: var(--nova-text-md);
+  cursor: pointer;
+}
+
+.nova-phone-pill {
+  height: 36px;
+}
+
+.nova-phone-seg-btn.is-active,
+.nova-phone-pill.is-active,
+.nova-phone-tile.is-active {
+  border-color: var(--nova-orp);
+  color: var(--nova-accent-text);
+}
+
+.nova-phone-speed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.nova-phone-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.nova-phone-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 62px;
+  padding: 0 2px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-control);
+  background: none;
+  color: var(--nova-text-muted);
+  font-family: inherit;
+  font-size: var(--nova-text-2xs);
+  text-align: center;
+  cursor: pointer;
+}
+
+/* --- Landscape: slim bar with the word / sentence buttons; the sheet in two columns --- */
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-bar {
+  padding: 0 calc(18px + env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px)
+    calc(18px + env(safe-area-inset-left, 0px));
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-bar > .nova-phone-grip {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 96px;
+  height: 12px;
+  margin-left: -48px;
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-bar > .nova-phone-grip i {
+  margin: 4px auto 0;
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-row {
+  height: 51px;
+  gap: 6px;
+}
+
+.nova-reader-shell[data-nova-phone="landscape"] .nova-phone-play {
+  width: 52px;
+  height: 38px;
+}
+
+.nova-phone-sheet.is-landscape {
+  width: min(780px, 100%);
+  margin: 0 auto;
+  padding: 0 calc(20px + env(safe-area-inset-right, 0px)) 12px calc(20px + env(safe-area-inset-left, 0px));
+}
+
+.nova-phone-sheet.is-landscape .nova-phone-sheet-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 24px;
+}
+
+.nova-phone-sheet.is-landscape .nova-phone-label {
+  margin: 8px 0 5px;
+}
+
+.nova-phone-sheet.is-landscape .nova-phone-seg-btn {
+  height: 36px;
+  padding: 0 6px;
+}
+
+.nova-phone-sheet.is-landscape .nova-phone-tile {
+  height: 52px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-phone-sheet,
+  .nova-phone-sheet.is-open,
+  .nova-phone-scrim,
+  .nova-phone-row > *,
+  .nova-phone-row > .nova-phone-wpm > * {
+    transition: none;
+  }
+}

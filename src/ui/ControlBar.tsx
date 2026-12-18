@@ -4,12 +4,20 @@ import { keymapSignal, updateSettings } from '../storage/settings-store';
 import { BACK_LABELS } from '../shared/types';
 import { keyFlashSeq } from './feedback/key-flash';
 import { hintsVisible, KeyCaps, useKeyHintsHold, withKeys } from './feedback/key-hints';
+import type { PhoneLayout } from './phone/phone-layout';
+import { PhoneControls } from './phone/PhoneControls';
 
 export interface ControlBarProps {
   engine: IReaderEngine;
   onOpenCommandPalette?: () => void;
   /** Reader mode: shown when your focus line is scrolled off screen */
   lineNav?: LineNav | null;
+  /** A phone viewport: the compact row with the pull-up sheet instead of this bar */
+  layout?: PhoneLayout;
+  /** For the phone sheet's theme tile */
+  currentlyDark?: boolean;
+  onToggleTypography?: () => void;
+  onToggleHighlights?: () => void;
 }
 
 const MODE_OPTIONS: ReadonlyArray<{ id: ReaderMode; action: ActionId; label: string; title: string }> = [
@@ -26,6 +34,23 @@ const MODE_OPTIONS: ReadonlyArray<{ id: ReaderMode; action: ActionId; label: str
 ];
 
 export function ControlBar(props: ControlBarProps) {
+  if (props.layout) {
+    return (
+      <PhoneControls
+        engine={props.engine}
+        layout={props.layout}
+        lineNav={props.lineNav}
+        currentlyDark={Boolean(props.currentlyDark)}
+        onOpenCommandPalette={props.onOpenCommandPalette}
+        onToggleTypography={props.onToggleTypography}
+        onToggleHighlights={props.onToggleHighlights}
+      />
+    );
+  }
+  return <DesktopControlBar {...props} />;
+}
+
+function DesktopControlBar(props: ControlBarProps) {
   const { engine } = props;
   const doc = engine.doc.value;
   const settings = engine.settings.value;

@@ -179,7 +179,7 @@ export function MediaInspector({ engine }: { engine: IReaderEngine }) {
         }
       }}
     >
-      <div class="nova-media-card" onClick={(e) => e.stopPropagation()}>
+      <div class={`nova-media-card${block.type === 'figure' ? ' is-figure' : ''}`} onClick={(e) => e.stopPropagation()}>
         <div class="nova-media-header">
           <span class="nova-media-kind">
             {block.type === 'figure'

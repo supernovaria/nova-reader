@@ -37,6 +37,8 @@ import { KeyHelp } from './settings/KeyHelp';
 import { SettingsSheet } from './settings/SettingsSheet';
 import type { StageHandle } from './stage-handle';
 import { useTouchGestures } from './touch/useTouchGestures';
+import { usePhoneLayout } from './phone/phone-layout';
+import { closePhoneOverlays, phoneModeMenuOpen, phoneSheetOpen } from './phone/sheet';
 
 export interface ReaderAppProps {
   engine: IReaderEngine;
@@ -90,6 +92,8 @@ export function ReaderApp(props: ReaderAppProps) {
     setPausedInPlace(false);
   }, [mode, doc?.id]);
   const [pointerIdle, setPointerIdle] = useState(false);
+  /** Phone portrait / landscape chrome (touch-only, phone-sized viewports), else null */
+  const phoneLayout = usePhoneLayout();
   const [nearChrome, setNearChrome] = useState(false);
   /** Touch woke the chrome (a tap on it, an edge, or empty space); it fades again on its own */
   const [touchWake, setTouchWake] = useState(false);
@@ -112,6 +116,29 @@ export function ReaderApp(props: ReaderAppProps) {
   useEffect(() => () => {
     if (touchWakeTimer.current !== null) clearTimeout(touchWakeTimer.current);
   }, []);
+  // Phones: pausing brings the faded chrome back for a moment (there is no mouse to wake it)
+  const wasPlayingRef = useRef(playing);
+  useEffect(() => {
+    if (wasPlayingRef.current && !playing && phoneLayout) setWake(true);
+    wasPlayingRef.current = playing;
+  }, [playing]);
+  useEffect(() => {
+    if (!phoneLayout) closePhoneOverlays();
+  }, [phoneLayout]);
+  // Landscape phones fit a figure to the stage height (stages.css reads --nova-stage-h)
+  const stageViewportRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = stageViewportRef.current;
+    if (!el || phoneLayout !== 'landscape') return;
+    const set = () => el.style.setProperty('--nova-stage-h', `${Math.round(el.clientHeight)}px`);
+    set();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(set) : null;
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      el.style.removeProperty('--nova-stage-h');
+    };
+  }, [phoneLayout]);
 
   // Calm chrome: fade HUD / controls / outline while reading, wake on pointer near them
   useEffect(() => {
@@ -261,6 +288,7 @@ export function ReaderApp(props: ReaderAppProps) {
       return true;
     }
     if (closeHoverCard()) return true;
+    if (closePhoneOverlays()) return true;
     if (paletteOpen) {
       setPaletteOpen(false);
       return true;
@@ -405,7 +433,8 @@ export function ReaderApp(props: ReaderAppProps) {
   });
 
   const resolvedTheme = resolveTheme(settings.theme, systemPrefersDark, settings.customThemeBg);
-  const anyOverlayOpen = typoOpen || highlightsOpen || paletteOpen || Boolean(contextMenu);
+  const phoneOverlayOpen = phoneSheetOpen.value || phoneModeMenuOpen.value;
+  const anyOverlayOpen = typoOpen || highlightsOpen || paletteOpen || Boolean(contextMenu) || phoneOverlayOpen;
   const calm = Boolean(doc) && !anyOverlayOpen && !nearChrome && !touchWake && (playing || pointerIdle);
 
   /** An action run by touch, with the same feedback as its key */
@@ -422,7 +451,7 @@ export function ReaderApp(props: ReaderAppProps) {
     mode,
     isPlaying: () => engine.playing.value,
     gestures: settings.touchGestures,
-    blocked: paletteOpen || Boolean(contextMenu) || Boolean(engine.sectionPrompt.value),
+    blocked: paletteOpen || Boolean(contextMenu) || Boolean(engine.sectionPrompt.value) || phoneOverlayOpen,
     calm,
     runAction,
     setWake,
@@ -558,6 +587,7 @@ export function ReaderApp(props: ReaderAppProps) {
       data-nova-surface={surface}
       data-nova-calm={calm ? 'true' : undefined}
       data-nova-mode={mode}
+      data-nova-phone={phoneLayout ?? undefined}
       data-nova-touch={settings.touchGestures && mode !== 'prose' ? 'paced' : undefined}
       style={shellStyle}
     >
@@ -571,6 +601,7 @@ export function ReaderApp(props: ReaderAppProps) {
         }}
         onToggleTypography={handleToggleTypography}
         onToggleHighlights={handleToggleHighlights}
+        layout={phoneLayout}
       />
 
       <SettingsPopover
@@ -585,7 +616,7 @@ export function ReaderApp(props: ReaderAppProps) {
         onClose={() => setHighlightsOpen(false)}
       />
 
-      <main class="nova-stage-viewport">
+      <main class="nova-stage-viewport" ref={stageViewportRef}>
         <OutlineRail engine={engine} />
         {stageContent}
 
@@ -631,6 +662,10 @@ export function ReaderApp(props: ReaderAppProps) {
       <ControlBar
         engine={engine}
         lineNav={lineNav}
+        layout={phoneLayout}
+        currentlyDark={resolvedTheme === 'dark' || resolvedTheme === 'oled'}
+        onToggleTypography={handleToggleTypography}
+        onToggleHighlights={handleToggleHighlights}
         onOpenCommandPalette={() => {
           setTypoOpen(false);
           setHighlightsOpen(false);

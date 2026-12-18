@@ -1635,12 +1635,25 @@ export class ReaderEngine implements IReaderEngine {
     }, SESSION_SAVE_DEBOUNCE_MS);
   }
 
-  private flushSessionSave(): void {
-    if (!this.sessionDirty) return;
+  /**
+   * Write the reading session now, whether or not it changed, and resolve once it is
+   * stored: for leaving the page (the web reader's "Show on page" navigates this tab away).
+   */
+  saveSessionNow(): Promise<void> {
+    if (this.sessionSaveTimer !== null) {
+      clearTimeout(this.sessionSaveTimer);
+      this.sessionSaveTimer = null;
+    }
+    this.sessionDirty = true;
+    return this.flushSessionSave();
+  }
+
+  private flushSessionSave(): Promise<void> {
+    if (!this.sessionDirty) return Promise.resolve();
     const d = this.doc.value;
-    if (!d) return;
+    if (!d) return Promise.resolve();
     this.sessionDirty = false;
-    void storageClient
+    return storageClient
       .saveSession({
         docId: d.id,
         url: d.meta.url,

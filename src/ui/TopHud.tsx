@@ -4,6 +4,7 @@ import { resolveTheme } from '../shared/settings';
 import type { IReaderEngine } from '../shared/types';
 import { keymapSignal, updateSettings } from '../storage/settings-store';
 import { hintsVisible, KeyCaps, withKeys } from './feedback/key-hints';
+import type { PhoneLayout } from './phone/phone-layout';
 import { searchMarks } from './search/search-state';
 
 export interface TopHudProps {
@@ -12,6 +13,8 @@ export interface TopHudProps {
   onOpenCommandPalette?: () => void;
   onToggleHighlights?: () => void;
   onToggleTypography?: () => void;
+  /** A phone viewport: one compact line (close, section · title, time left) */
+  layout?: PhoneLayout;
 }
 
 interface HoverPreview {
@@ -33,6 +36,18 @@ function formatDuration(ms: number): string {
     return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
   }
   return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+/** Compact time for the phone's top band: "45s", "7m", "1h 5m" */
+export function formatShortDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0m';
+  const totalSec = Math.max(1, Math.round(ms / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const totalMin = Math.round(totalSec / 60);
+  if (totalMin < 60) return `${totalMin}m`;
+  const hrs = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
 function getSystemPrefersDark(): boolean {
@@ -209,98 +224,143 @@ export function TopHud(props: TopHudProps) {
 
   const displayWord = totalTokens > 0 ? Math.min(totalTokens, currentIndex + 1) : 0;
 
-  return (
-    <header class="nova-top-hud">
+  const progressTrack = (
+    <div
+      ref={trackRef}
+      class="nova-progress-track"
+      role="slider"
+      tabIndex={0}
+      aria-label="Reading progress"
+      aria-valuemin={0}
+      aria-valuemax={Math.max(0, totalTokens - 1)}
+      aria-valuenow={currentIndex}
+      onPointerDown={handleTrackPointerDown}
+      onPointerMove={handleTrackPointerMove}
+      onPointerUp={handleTrackPointerEnd}
+      onPointerCancel={handleTrackPointerEnd}
+      onPointerLeave={handleTrackPointerLeave}
+      onKeyDown={handleTrackKeyDown}
+    >
       <div
-        ref={trackRef}
-        class="nova-progress-track"
-        role="slider"
-        tabIndex={0}
-        aria-label="Reading progress"
-        aria-valuemin={0}
-        aria-valuemax={Math.max(0, totalTokens - 1)}
-        aria-valuenow={currentIndex}
-        onPointerDown={handleTrackPointerDown}
-        onPointerMove={handleTrackPointerMove}
-        onPointerUp={handleTrackPointerEnd}
-        onPointerCancel={handleTrackPointerEnd}
-        onPointerLeave={handleTrackPointerLeave}
-        onKeyDown={handleTrackKeyDown}
-      >
-        <div
-          key={glowSeq !== null ? `fill-${glowSeq}` : 'fill'}
-          class={`nova-progress-fill${glowSeq !== null ? ' is-complete-glow' : ''}`}
+        key={glowSeq !== null ? `fill-${glowSeq}` : 'fill'}
+        class={`nova-progress-fill${glowSeq !== null ? ' is-complete-glow' : ''}`}
+        style={{
+          transform: `scaleX(${Math.max(0, Math.min(1, progressRatio))})`,
+          transformOrigin: 'left center',
+        }}
+      />
+      {/* Sections marked unread: a faint hatched span over the line, not counted as read */}
+      {totalTokens > 0 &&
+        engine.unreadRanges.value.map(([a, b]) => {
+          const hi = Math.min(b, totalTokens);
+          if (hi <= a) return null;
+          const all = engine.getRangeDurationMs(0, totalTokens);
+          const at = (t: number) => (all > 0 ? engine.getRangeDurationMs(0, t) / all : t / totalTokens) * 100;
+          const left = at(a);
+          return (
+            <span
+              key={`u${a}`}
+              class="nova-progress-unread"
+              title="Marked unread"
+              style={{ left: `${left}%`, width: `${Math.max(0.4, at(hi) - left)}%` }}
+            />
+          );
+        })}
+      {headingTicks.map((h) => (
+        <span
+          key={h.headingIndex}
+          class={`nova-progress-tick nova-progress-tick-h${h.level}`}
+          style={{ left: `${(h.startToken / totalTokens) * 100}%` }}
+        />
+      ))}
+      {searchMarks.value.ratios.map((r, i) => (
+        <span
+          key={`s${i}`}
+          class={`nova-progress-search-mark${searchMarks.value.active === r ? ' is-active' : ''}`}
+          style={{ left: `${Math.max(0, Math.min(1, r)) * 100}%` }}
+        />
+      ))}
+      {showLineTick && totalTokens > 0 && (
+        <span
+          class="nova-progress-line-tick"
+          title="Your line"
           style={{
-            transform: `scaleX(${Math.max(0, Math.min(1, progressRatio))})`,
-            transformOrigin: 'left center',
+            left: `${
+              Math.min(
+                100,
+                engine.getRangeDurationMs(0, totalTokens) > 0
+                  ? (engine.getRangeDurationMs(0, lineIndex) / engine.getRangeDurationMs(0, totalTokens)) * 100
+                  : (lineIndex / totalTokens) * 100,
+              )
+            }%`,
           }}
         />
-        {/* Sections marked unread: a faint hatched span over the line, not counted as read */}
-        {totalTokens > 0 &&
-          engine.unreadRanges.value.map(([a, b]) => {
-            const hi = Math.min(b, totalTokens);
-            if (hi <= a) return null;
-            const all = engine.getRangeDurationMs(0, totalTokens);
-            const at = (t: number) => (all > 0 ? engine.getRangeDurationMs(0, t) / all : t / totalTokens) * 100;
-            const left = at(a);
-            return (
-              <span
-                key={`u${a}`}
-                class="nova-progress-unread"
-                title="Marked unread"
-                style={{ left: `${left}%`, width: `${Math.max(0.4, at(hi) - left)}%` }}
-              />
-            );
-          })}
-        {headingTicks.map((h) => (
-          <span
-            key={h.headingIndex}
-            class={`nova-progress-tick nova-progress-tick-h${h.level}`}
-            style={{ left: `${(h.startToken / totalTokens) * 100}%` }}
-          />
-        ))}
-        {searchMarks.value.ratios.map((r, i) => (
-          <span
-            key={`s${i}`}
-            class={`nova-progress-search-mark${searchMarks.value.active === r ? ' is-active' : ''}`}
-            style={{ left: `${Math.max(0, Math.min(1, r)) * 100}%` }}
-          />
-        ))}
-        {showLineTick && totalTokens > 0 && (
-          <span
-            class="nova-progress-line-tick"
-            title="Your line"
-            style={{
-              left: `${
-                Math.min(
-                  100,
-                  engine.getRangeDurationMs(0, totalTokens) > 0
-                    ? (engine.getRangeDurationMs(0, lineIndex) / engine.getRangeDurationMs(0, totalTokens)) * 100
-                    : (lineIndex / totalTokens) * 100,
-                )
-              }%`,
-            }}
-          />
-        )}
-        {hoverInfo && (
-          <div
-            class="nova-progress-tooltip"
-            style={{
-              left: `${hoverInfo.xPct}%`,
-              transform:
-                hoverInfo.xPct < 14
-                  ? 'translateX(0%)'
-                  : hoverInfo.xPct > 86
-                    ? 'translateX(-100%)'
-                    : 'translateX(-50%)',
-            }}
-          >
-            {hoverInfo.headingTitle ? `${hoverInfo.headingTitle} • ` : ''}
-            {hoverInfo.pct}% • {formatDuration(hoverInfo.remMs)} left
-          </div>
-        )}
-      </div>
+      )}
+      {hoverInfo && (
+        <div
+          class="nova-progress-tooltip"
+          style={{
+            left: `${hoverInfo.xPct}%`,
+            transform:
+              hoverInfo.xPct < 14
+                ? 'translateX(0%)'
+                : hoverInfo.xPct > 86
+                  ? 'translateX(-100%)'
+                  : 'translateX(-50%)',
+          }}
+        >
+          {hoverInfo.headingTitle ? `${hoverInfo.headingTitle} • ` : ''}
+          {hoverInfo.pct}% • {formatDuration(hoverInfo.remMs)} left
+        </div>
+      )}
+    </div>
+  );
 
+  if (props.layout) {
+    const section = activeHeading && activeHeading.title !== docTitle ? activeHeading.title : null;
+    const left =
+      swapSeq !== null && completion
+        ? `${completion.words.toLocaleString()} words`
+        : totalTokens > 0
+          ? inBackMatter
+            ? 'main text done'
+            : `${formatShortDuration(remainingMs)} left`
+          : '';
+    return (
+      <header class={`nova-top-hud nova-phone-hud is-${props.layout}`}>
+        {progressTrack}
+        <div class={`nova-hud-row nova-phone-hud-row${swapSeq !== null ? ' is-reward' : ''}`}>
+          {props.onClose ? (
+            <button type="button" class="nova-phone-hud-close" onClick={props.onClose} aria-label="Close reader" title="Close">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          ) : null}
+          <div class="nova-phone-hud-title" title={section ? `${section} · ${docTitle}` : docTitle}>
+            {props.layout === 'landscape' ? (
+              <>
+                <b>{docTitle}</b>
+                {section ? <span> · {section}</span> : null}
+              </>
+            ) : (
+              <>
+                <b>{section ?? docTitle}</b>
+                {section ? <span> · {docTitle}</span> : null}
+              </>
+            )}
+          </div>
+          <span class="nova-phone-hud-left" role={swapSeq !== null ? 'status' : undefined}>
+            {left}
+          </span>
+        </div>
+      </header>
+    );
+  }
+
+  return (
+    <header class="nova-top-hud">
+      {progressTrack}
       <div class={`nova-hud-row${showHints ? ' is-hints' : ''}${swapSeq !== null ? ' is-reward' : ''}`}>
         <div class="nova-hud-left">
           <span class="nova-hud-title" title={docTitle}>

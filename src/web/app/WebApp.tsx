@@ -3,7 +3,7 @@
  * browser's back button work. One ReaderEngine per opened document (disposed on leaving,
  * which saves the session).
  */
-import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { ReaderEngine } from '../../engine/reader-engine';
 import { resolveTheme } from '../../shared/settings';
 import type { NovaDocument, ReaderMode, ReadingSession } from '../../shared/types';
@@ -25,7 +25,7 @@ import { asFetchableUrl, FetchPageError } from '../fetch/fetch-url';
 import type { SharedInput } from '../share';
 import { leadInfo, sessionLeftMs, sessionProgress, type LeadInfo } from './library';
 import { openFile, openInput, type OpenResult } from './open-input';
-import { textFragmentUrl } from './show-on-page';
+import { leaveForOriginal, textFragmentUrl } from './show-on-page';
 import { Icons, StartScreen, type StartError, type StartItem } from './StartScreen';
 
 export function docIdFromHash(hash: string): string | null {
@@ -86,6 +86,8 @@ export function SaveNotice() {
 function ReaderView(props: { docId: string; mode?: ReaderMode; onLibrary: () => void; onOpened: (doc: NovaDocument) => void; onMissing: () => void }) {
   const engine = useMemo(() => new ReaderEngine(), []);
   const [status, setStatus] = useState<string | null>(null);
+  /** The document and its saved place are in: only then may leaving write the session */
+  const loadedRef = useRef(false);
 
   useEffect(() => () => engine.dispose(), [engine]);
 
@@ -100,6 +102,7 @@ function ReaderView(props: { docId: string; mode?: ReaderMode; onLibrary: () => 
       }
       document.title = `${doc.meta.title} — Nova Reader`;
       await engine.loadDocument(doc);
+      if (!cancelled) loadedRef.current = true;
       if (!cancelled && props.mode && engine.mode.value !== props.mode) engine.setMode(props.mode);
     })();
     return () => {
@@ -119,10 +122,29 @@ function ReaderView(props: { docId: string; mode?: ReaderMode; onLibrary: () => 
       .catch((err: unknown) => setStatus(err instanceof Error ? err.message : String(err)));
   };
 
+  // Same tab (Back returns here): pause and save the place first, the page then unloads
   const onShowOnPage = (text: string) => {
     const url = engine.doc.value?.meta.url;
-    if (url) window.open(textFragmentUrl(url, text), '_blank', 'noopener');
+    if (!url) return;
+    engine.pause();
+    void leaveForOriginal(textFragmentUrl(url, text), () => (loadedRef.current ? engine.saveSessionNow() : Promise.resolve()));
   };
+
+  // Leaving or hiding the tab any other way also writes the place at once
+  useEffect(() => {
+    const save = () => {
+      if (loadedRef.current) void engine.saveSessionNow();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') save();
+    };
+    addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      removeEventListener('pagehide', save);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [engine]);
 
   return (
     <>
