@@ -907,8 +907,35 @@
   font-size: var(--nova-text-2xs);
 }
 
+.nova-palette-close {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: -8px -8px -8px 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--nova-radius-control);
+  background: none;
+  color: var(--nova-text-muted);
+  cursor: pointer;
+}
+
+/* An on-screen keyboard is up: the backdrop covers only the part above it */
+.nova-palette-backdrop.is-keyboard {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.nova-palette-backdrop.is-keyboard .nova-palette-dialog {
+  max-height: 100%;
+}
+
 .nova-palette-list {
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -1556,6 +1583,20 @@
   .nova-media-hint {
     display: none !important;
   }
+
+  /* No Esc key: a close button. 16 px text so focusing the field does not zoom the page;
+     roomier rows for fingers. */
+  .nova-palette-close {
+    display: inline-flex;
+  }
+
+  .nova-palette-input {
+    font-size: 16px;
+  }
+
+  .nova-palette-item {
+    min-height: 44px;
+  }
 }
 
 /* RSVP on a phone (narrow, or touch only): the reader looks at one word in the middle,
@@ -1567,7 +1608,7 @@
     transition: opacity var(--nova-dur-slow) var(--nova-ease-out), visibility 0s linear 0s;
   }
 
-  .nova-reader-shell[data-nova-mode="rsvp"][data-nova-calm="true"] .nova-outline-rail:not(.is-expanded) {
+  .nova-reader-shell:not([data-nova-phone])[data-nova-mode="rsvp"][data-nova-calm="true"] .nova-outline-rail:not(.is-expanded) {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
@@ -1575,8 +1616,51 @@
   }
 }
 
+/* Phone chrome: the rail sits at the very edge, in the margin the text leaves it, in every
+   mode. OutlineRail sets data-rail (phoneRailVisibility): shown while the chrome is awake,
+   faint while calm, gone in RSVP while playing. */
+.nova-reader-shell[data-nova-phone] .nova-outline-rail {
+  left: env(safe-area-inset-left, 0px);
+  transition: opacity var(--nova-dur-slow) var(--nova-ease-out), visibility 0s linear 0s;
+}
+
+.nova-reader-shell[data-nova-phone] .nova-outline-ticks {
+  padding: 10px 6px;
+}
+
+.nova-reader-shell[data-nova-phone] .nova-outline-rail[data-rail="shown"] {
+  opacity: 1;
+}
+
+.nova-reader-shell[data-nova-phone] .nova-outline-rail[data-rail="faded"] {
+  opacity: var(--nova-rail-calm-opacity, 0.35);
+}
+
+.nova-reader-shell[data-nova-phone] .nova-outline-rail[data-rail="hidden"] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--nova-dur-slow) var(--nova-ease-out), visibility 0s linear var(--nova-dur-slow);
+}
+
+/* The text keeps clear of the rail: a wider left margin (the rail is ~23 px wide, and the
+   Reader line bar sits 12-16 px left of the text) */
+.nova-reader-shell[data-nova-phone="portrait"] .nova-prose-scroller {
+  padding-left: calc(34px + env(safe-area-inset-left, 0px));
+  padding-right: 18px;
+}
+
+.nova-reader-shell[data-nova-phone] .nova-prose-scroller--compact {
+  padding-left: calc(34px + env(safe-area-inset-left, 0px));
+}
+
+.nova-reader-shell[data-nova-phone="portrait"] .nova-prose-scroller--compact {
+  padding-right: 16px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .nova-reader-shell[data-nova-mode="rsvp"] .nova-outline-rail {
+  .nova-reader-shell[data-nova-mode="rsvp"] .nova-outline-rail,
+  .nova-reader-shell[data-nova-phone] .nova-outline-rail {
     transition: none !important;
   }
 }
@@ -2042,6 +2126,17 @@
   cursor: pointer;
 }
 
+/* "Search commands": one row across the tile grid, icon and label side by side */
+.nova-phone-tile.is-wide {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  font-size: var(--nova-text-md);
+}
+
 /* --- Landscape: slim bar with the word / sentence buttons; the sheet in two columns --- */
 .nova-reader-shell[data-nova-phone="landscape"] .nova-phone-bar {
   padding: 0 calc(18px + env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px)
@@ -2094,6 +2189,10 @@
 
 .nova-phone-sheet.is-landscape .nova-phone-tile {
   height: 52px;
+}
+
+.nova-phone-sheet.is-landscape .nova-phone-tile.is-wide {
+  height: 40px;
 }
 
 @media (prefers-reduced-motion: reduce) {

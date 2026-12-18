@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { buildSearchIndex } from '../search/search-index';
 import {
   type IReaderEngine,
@@ -34,6 +34,18 @@ interface PaletteItem {
 }
 
 const MAX_TEXT_MATCHES = 15;
+/** The visual viewport this much shorter than the window: an on-screen keyboard is up */
+const KEYBOARD_MIN_PX = 120;
+
+/** The visible part of the window (above an on-screen keyboard), or null when it is all visible */
+export function keyboardViewport(
+  win: Pick<Window, 'innerHeight'> & { visualViewport?: Pick<VisualViewport, 'height' | 'offsetTop'> | null },
+): { top: number; height: number } | null {
+  const vv = win.visualViewport;
+  if (!vv || !(vv.height > 0)) return null;
+  if (win.innerHeight - vv.height < KEYBOARD_MIN_PX) return null;
+  return { top: Math.round(vv.offsetTop), height: Math.round(vv.height) };
+}
 
 function fuzzyMatchScore(text: string, query: string): number {
   const hay = text.toLowerCase();
@@ -83,11 +95,19 @@ export function CommandPalette(props: CommandPaletteProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  /** Phones: the part of the screen the on-screen keyboard leaves (null: no keyboard) */
+  const [kb, setKb] = useState<{ top: number; height: number } | null>(null);
 
   const doc = engine.doc.value;
   const settings = engine.settings.value;
   const mode = engine.mode.value;
   const targetRampActive = engine.targetRampActive.value;
+
+  // Focus at once (still inside the tap that opened it, so a phone raises its keyboard),
+  // and again on the next frame in case the dialog was not attached yet
+  useLayoutEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -97,6 +117,23 @@ export function CommandPalette(props: CommandPaletteProps) {
       inputRef.current?.focus();
     });
     return () => cancelAnimationFrame(id);
+  }, [open]);
+
+  // An on-screen keyboard covers the bottom of the window without resizing it: keep the
+  // dialog in the part above it, so every result can be scrolled into reach
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const vv = window.visualViewport;
+    const update = () => setKb(keyboardViewport(window));
+    update();
+    if (!vv) return;
+    vv.addEventListener('resize', update);
+    vv.addEventListener('scroll', update);
+    return () => {
+      vv.removeEventListener('resize', update);
+      vv.removeEventListener('scroll', update);
+      setKb(null);
+    };
   }, [open]);
 
   // The current section's mark (rebuild the list when either changes)
@@ -330,7 +367,8 @@ export function CommandPalette(props: CommandPaletteProps) {
 
   return (
     <div
-      class="nova-palette-backdrop"
+      class={`nova-palette-backdrop${kb ? ' is-keyboard' : ''}`}
+      style={kb ? { top: `${kb.top}px`, height: `${kb.height}px`, bottom: 'auto' } : undefined}
       onClick={onClose}
       onKeyDown={handleKeyDown}
     >
@@ -354,8 +392,18 @@ export function CommandPalette(props: CommandPaletteProps) {
             value={query}
             onInput={(e) => setQuery((e.currentTarget as HTMLInputElement).value)}
             aria-label="Search commands, headings, and document text"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellcheck={false}
+            enterKeyHint="go"
           />
           <kbd class="nova-palette-esc">Esc</kbd>
+          {/* Touch screens have no Esc key: a close button (hidden where there is a mouse) */}
+          <button type="button" class="nova-palette-close" onClick={onClose} aria-label="Close" title="Close">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
         </div>
 
         <div ref={listRef} class="nova-palette-list" role="listbox">

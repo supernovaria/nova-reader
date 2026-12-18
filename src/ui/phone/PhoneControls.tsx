@@ -97,6 +97,7 @@ const ICON = {
       <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" />
     </>,
   ),
+  commands: svg(<path d="M5 7l5 5-5 5M12 18h7" />),
   cite: svg(<path d="M8 4H5v16h3M16 4h3v16h-3" />),
   asides: svg(<path d="M9 4c-3 3-3 13 0 16M15 4c3 3 3 13 0 16" />),
   gear: svg(
@@ -317,10 +318,10 @@ export function PhoneControls(props: PhoneControlsProps) {
   const scrimStyle: JSX.CSSProperties | undefined =
     dragging && sheetHeight > 0 ? { opacity: String(0.5 * (1 - (offset ?? 0) / sheetHeight)) } : undefined;
 
-  const tile = (label: string, icon: JSX.Element, onClick: () => void, active = false) => (
+  const tile = (label: string, icon: JSX.Element, onClick: () => void, active = false, cls = '') => (
     <button
       type="button"
-      class={`nova-phone-tile${active ? ' is-active' : ''}`}
+      class={`nova-phone-tile${active ? ' is-active' : ''}${cls ? ` ${cls}` : ''}`}
       aria-pressed={active ? true : undefined}
       onClick={onClick}
     >
@@ -470,6 +471,8 @@ export function PhoneControls(props: PhoneControlsProps) {
               {tile('Hide citations', ICON.cite, () => engine.toggleSkipCitations(), settings.skipCitations)}
               {tile('Dim asides', ICON.asides, () => updateSettings({ dimAsides: !settings.dimAsides }), settings.dimAsides)}
               {tile('Settings', ICON.gear, thenClose(() => (settingsSheetOpen.value = true)))}
+              {/* The command palette (Ctrl/⌘+K on a keyboard): a full-width row under the tiles */}
+              {tile('Search commands', ICON.commands, thenClose(() => props.onOpenCommandPalette?.()), false, 'is-wide')}
             </div>
           </div>
         </div>

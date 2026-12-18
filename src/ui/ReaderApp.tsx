@@ -617,7 +617,7 @@ export function ReaderApp(props: ReaderAppProps) {
       />
 
       <main class="nova-stage-viewport" ref={stageViewportRef}>
-        <OutlineRail engine={engine} />
+        <OutlineRail engine={engine} layout={phoneLayout} calm={calm} />
         {stageContent}
 
         {dropError && (

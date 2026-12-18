@@ -8,7 +8,9 @@ import { DEFAULT_SETTINGS } from '../src/shared/settings';
 import { resetDbConnectionForTest } from '../src/storage/idb-store';
 import { storageClient } from '../src/storage/storage-client';
 import { updateSettings } from '../src/storage/settings-store';
+import { CommandPalette, keyboardViewport } from '../src/ui/CommandPalette';
 import { ControlBar } from '../src/ui/ControlBar';
+import { OutlineRail, phoneRailVisibility } from '../src/ui/OutlineRail';
 import { phoneLayoutFor } from '../src/ui/phone/phone-layout';
 import {
   closePhoneOverlays,
@@ -35,6 +37,34 @@ describe('phone layout detection', () => {
     expect(phoneLayoutFor({ width: 820, height: 1180, touchOnly: true })).toBeNull();
     expect(phoneLayoutFor({ width: 1180, height: 820, touchOnly: true })).toBeNull();
     expect(phoneLayoutFor({ width: 0, height: 0, touchOnly: true })).toBeNull();
+  });
+});
+
+describe('outline rail on phones', () => {
+  it('shows while the chrome is awake, fades with it while calm, and leaves RSVP while playing', () => {
+    const v = (mode: 'rsvp' | 'guided' | 'split' | 'prose', playing: boolean, calm: boolean, expanded = false) =>
+      phoneRailVisibility({ mode, playing, calm, expanded });
+    for (const mode of ['rsvp', 'guided', 'split', 'prose'] as const) {
+      // Awake (paused or tapped): shown in every mode
+      expect(v(mode, false, false)).toBe('shown');
+      expect(v(mode, true, false)).toBe('shown');
+      // Calm and paused: faint, still there to tap
+      expect(v(mode, false, true)).toBe('faded');
+      // An open outline card always shows
+      expect(v(mode, true, true, true)).toBe('shown');
+    }
+    // Calm while playing: faint beside the text, gone beside the one RSVP word
+    expect(v('guided', true, true)).toBe('faded');
+    expect(v('split', true, true)).toBe('faded');
+    expect(v('prose', true, true)).toBe('faded');
+    expect(v('rsvp', true, true)).toBe('hidden');
+  });
+
+  it('keyboardViewport: the part above an on-screen keyboard, or null when nothing covers the window', () => {
+    expect(keyboardViewport({ innerHeight: 915 })).toBeNull();
+    expect(keyboardViewport({ innerHeight: 915, visualViewport: { height: 915, offsetTop: 0 } })).toBeNull();
+    expect(keyboardViewport({ innerHeight: 915, visualViewport: { height: 860, offsetTop: 0 } })).toBeNull();
+    expect(keyboardViewport({ innerHeight: 915, visualViewport: { height: 560.4, offsetTop: 12.2 } })).toEqual({ top: 12, height: 560 });
   });
 });
 
@@ -220,6 +250,60 @@ describe('phone chrome', () => {
     });
     expect(phoneSheetOpen.value).toBe(false);
     expect(toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('"Search commands" in the sheet closes the sheet and opens the command palette', async () => {
+    const onOpenCommandPalette = vi.fn();
+    await act(() => render(<ControlBar engine={engine} layout="portrait" onOpenCommandPalette={onOpenCommandPalette} />, container));
+    await act(() => (container.querySelector('.nova-phone-bar > .nova-phone-grip') as HTMLButtonElement).click());
+    expect(phoneSheetOpen.value).toBe(true);
+    const tile = [...container.querySelectorAll<HTMLButtonElement>('.nova-phone-sheet .nova-phone-tile')].find(
+      (b) => b.textContent === 'Search commands',
+    )!;
+    expect(tile).toBeTruthy();
+    expect(tile.classList.contains('is-wide')).toBe(true);
+    await act(() => tile.click());
+    expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
+    expect(phoneSheetOpen.value).toBe(false);
+  });
+
+  it('the command palette has a close button (no Esc key on a phone) and a tapped command runs', async () => {
+    const onClose = vi.fn();
+    // jsdom has no scrollIntoView
+    Element.prototype.scrollIntoView ??= function () {};
+    await act(() => render(<CommandPalette engine={engine} open onClose={onClose} />, container));
+    const input = container.querySelector('.nova-palette-input') as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute('enterkeyhint')).toBe('go');
+    await act(() => (container.querySelector('.nova-palette-close') as HTMLButtonElement).click());
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const item = [...container.querySelectorAll<HTMLButtonElement>('.nova-palette-item')].find((b) =>
+      b.textContent?.includes('Switch mode: Guided'),
+    )!;
+    await act(() => item.click());
+    expect(engine.mode.value).toBe('guided');
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('the outline rail carries its phone visibility; desktop leaves it to the calm CSS', async () => {
+    const rail = () => container.querySelector('.nova-outline-rail')!;
+    await act(() => render(<OutlineRail engine={engine} />, container));
+    expect(rail().hasAttribute('data-rail')).toBe(false);
+    await act(() => render(<OutlineRail engine={engine} layout="portrait" calm={false} />, container));
+    expect(rail().getAttribute('data-rail')).toBe('shown');
+    await act(() => render(<OutlineRail engine={engine} layout="portrait" calm />, container));
+    expect(rail().getAttribute('data-rail')).toBe('faded');
+    await act(() => {
+      engine.playing.value = true;
+    });
+    expect(engine.mode.value).toBe('rsvp');
+    expect(rail().getAttribute('data-rail')).toBe('hidden');
+    await act(() => engine.setMode('prose'));
+    expect(rail().getAttribute('data-rail')).toBe('faded');
+    await act(() => {
+      engine.playing.value = false;
+    });
   });
 
   it('the phone top band is one line: close, section · title, time left', async () => {

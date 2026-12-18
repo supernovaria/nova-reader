@@ -249,7 +249,10 @@ close (fixed).
   2 uses (`src/ui/feedback/hints.ts`).
 - **Phone layout** (`src/ui/phone/`): touch-only devices only (`PHONE_NEEDS_TOUCH`); bottom row
   (mode chip, play, WPM) with a pull-up sheet, one-line top band that fades when calm, slim bars and
-  side captions in landscape.
+  side captions in landscape. The sheet's "Search commands" row opens the command palette (which
+  has a close button and keyboard-aware sizing on touch). The outline rail stays at the left edge
+  in every mode (`phoneRailVisibility` → `data-rail`: shown awake, faint calm, hidden in RSVP
+  while playing); the prose text gets a 34 px left margin there so the rail never sits on it.
 - jsdom has no `onpointer*` properties, so Preact listens for `PointerDown` (camel case) there;
   tests dispatch that name (see `tests/media-zoom.test.tsx`).
 

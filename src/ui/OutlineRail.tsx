@@ -1,8 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { HeadingNode, IReaderEngine } from '../shared/types';
+import type { HeadingNode, IReaderEngine, ReaderMode } from '../shared/types';
+import type { PhoneLayout } from './phone/phone-layout';
 
 export interface OutlineRailProps {
   engine: IReaderEngine;
+  /** Phone chrome (touch-only, phone sized): the rail follows `phoneRailVisibility` */
+  layout?: PhoneLayout;
+  /** The shell's calm state (chrome faded while reading) */
+  calm?: boolean;
+}
+
+/** How the outline rail shows on a phone: full, faint like the calm chrome, or gone */
+export type RailVisibility = 'shown' | 'faded' | 'hidden';
+
+/**
+ * Phones: the rail sits at the screen edge in every mode. Awake chrome (paused, tapped,
+ * an overlay open) shows it in full; calm chrome fades it; RSVP while playing hides it,
+ * because the reader looks only at the one word. An open outline card always shows.
+ */
+export function phoneRailVisibility(s: {
+  mode: ReaderMode;
+  playing: boolean;
+  calm: boolean;
+  expanded: boolean;
+}): RailVisibility {
+  if (s.expanded || !s.calm) return 'shown';
+  if (s.mode === 'rsvp' && s.playing) return 'hidden';
+  return 'faded';
 }
 
 const MAX_COLLAPSED_TICKS = 36;
@@ -76,6 +100,8 @@ export function OutlineRail(props: OutlineRailProps) {
   const doc = engine.doc.value;
   const currentIndex = engine.displayIndex.value;
   const activeHeadingIndex = engine.activeHeadingIndex.value;
+  const mode = engine.mode.value;
+  const playing = engine.playing.value;
   // Sections marked unread: subscribe, then ask per heading
   void engine.unreadSections.value;
 
@@ -186,6 +212,11 @@ export function OutlineRail(props: OutlineRailProps) {
     }, CLOSE_GRACE_MS);
   };
 
+  /** On touch the whole rail is the target (the ticks are a few px tall): a tap opens the card */
+  const handleTicksClick = () => {
+    if (touchedRecently() && !expanded) openCard();
+  };
+
   const handleFocusIn = (e: FocusEvent) => {
     if (touchedRecently() || !isKeyboardFocus(e.target)) return;
     openCard();
@@ -199,10 +230,15 @@ export function OutlineRail(props: OutlineRailProps) {
     scheduleClose();
   };
 
+  const visibility = props.layout
+    ? phoneRailVisibility({ mode, playing, calm: Boolean(props.calm), expanded })
+    : undefined;
+
   return (
     <nav
       ref={navRef}
       class={`nova-outline-rail${expanded ? ' is-expanded' : ''}`}
+      data-rail={visibility}
       aria-label="Document outline"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
@@ -210,7 +246,7 @@ export function OutlineRail(props: OutlineRailProps) {
       onFocusIn={handleFocusIn}
       onFocusOut={handleFocusOut}
     >
-      <div class="nova-outline-ticks" aria-hidden={expanded ? 'true' : undefined}>
+      <div class="nova-outline-ticks" aria-hidden={expanded ? 'true' : undefined} onClick={handleTicksClick}>
         {collapsedTicks.map((h) => {
           const isActive = activeHeadingIndex === h.headingIndex;
           const isPast = !isActive && h.endToken <= currentIndex;
