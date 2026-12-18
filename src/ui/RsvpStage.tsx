@@ -6,6 +6,9 @@ import { TokenFlag, type StageProps, type Token } from '../shared/types';
 import { CUE_SCALE, cueLift, measureContext, shiftPivot, type CueKind } from './rsvp/cues';
 import { headingDepths, headingMark } from './rsvp/heading-mark';
 import { pieceOrp, pieceShares, planLongWord, type LongWordPlan } from './rsvp/long-word';
+import { focalFraction, isStackedStage, STACK_ALIGN, stackOpacity, STACK_ROWS } from './rsvp/peek-stack';
+import { isTouchDevice, SpeedButtons, SpeedReadout, TouchHint, WordNavChevron } from './rsvp/TouchOverlays';
+import { registerWpmSource } from './touch/touch-feedback';
 
 export interface RsvpStageProps extends StageProps {
   compact?: boolean;
@@ -85,11 +88,41 @@ function cueSpan(c: CueSpec, family: string, after = false) {
   );
 }
 
+interface StackRow {
+  key: string;
+  before: string;
+  orp: string;
+  after: string;
+  opacity: number;
+}
+
 export function RsvpStage({ engine, compact }: RsvpStageProps) {
   const lastRewindAtRef = useRef(0);
+  const stageRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState<StageGeometry | null>(null);
+  const [stageBox, setStageBox] = useState<{ width: number; height: number } | null>(null);
   const [fontsTick, setFontsTick] = useState(0);
+  const [touch] = useState(isTouchDevice);
+
+  // The speed readout measures each stroke from the engine's speed
+  useEffect(() => registerWpmSource(() => engine.effectiveWpm.value), [engine]);
+
+  // Portrait / narrow stages stack the paused context above and below the word
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const read = () => {
+      const width = stage.clientWidth;
+      const height = stage.clientHeight;
+      setStageBox((b) => (b && b.width === width && b.height === height ? b : { width, height }));
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, []);
 
   const doc = engine.doc.value;
   const chunk = engine.activeChunk.value;
@@ -204,8 +237,15 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
         after: width(t.slice(p.orpOffset + p.orpLength), font) + rightCueWidth + orpW / 2,
       };
     };
+    // The pivot sits at the focal point: the room left and right of it differ. Scale each
+    // side to the room of a centred pivot, so the planner can keep thinking in halves.
+    const f = focalFraction(settings.rsvpFocalPoint);
     const half = geometry.width / 2;
-    return planLongWord(text, half, measure, settings.rsvpLongWordMinScale, settings.rsvpSplitLongWords && isSingle);
+    const fitted = (t: string) => {
+      const m = measure(t);
+      return { before: (m.before * 0.5) / f, after: (m.after * 0.5) / (1 - f) };
+    };
+    return planLongWord(text, half, fitted, settings.rsvpLongWordMinScale, settings.rsvpSplitLongWords && isSingle);
     // leftCues/closers derive from primaryToken and block, both in the deps through currentIndex
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -220,6 +260,7 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
     settings.rsvpPivotOffset,
     settings.rsvpLongWordMinScale,
     settings.rsvpSplitLongWords,
+    settings.rsvpFocalPoint,
     leftCues.length,
     closers.length,
   ]);
@@ -270,26 +311,40 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
   const paused = !playing;
   const skipCitations = settings.skipCitations;
   const CONTEXT_WORDS = 4;
-  let contextBefore = '';
-  let contextAfter = '';
-  if (doc && chunk && block && 'startToken' in block) {
+  // Portrait / narrow: one word per line above and below instead of beside the word
+  const stacked = paused && Boolean(stageBox && isStackedStage(stageBox.width, stageBox.height));
+  const rows = STACK_ROWS[compact ? 'compact' : 'full'];
+  const speedButtons = touch && settings.touchGestures && settings.touchSpeedControl === 'buttons';
+  const wantBefore = stacked ? rows.before : CONTEXT_WORDS;
+  // The - / + buttons sit below the word: fewer stacked words there
+  const wantAfter = stacked ? (speedButtons ? Math.min(rows.after, 3) : rows.after) : CONTEXT_WORDS;
+  const before: string[] = [];
+  const after: string[] = [];
+  if (paused && doc && chunk && block && 'startToken' in block) {
     const wordOf = (t: Token): string | null => {
       if (skipCitations && t.flags & TokenFlag.Citation) return null;
       return skipCitations && t.strippedDisplay ? t.strippedDisplay : t.display;
     };
-    const before: string[] = [];
-    for (let i = chunk.startToken - 1; i >= block.startToken && before.length < CONTEXT_WORDS; i--) {
+    for (let i = chunk.startToken - 1; i >= block.startToken && before.length < wantBefore; i--) {
       const w = wordOf(doc.tokens[i]);
       if (w) before.unshift(w);
     }
-    const after: string[] = [];
-    for (let i = chunk.endToken; i < block.endToken && after.length < CONTEXT_WORDS; i++) {
+    for (let i = chunk.endToken; i < block.endToken && after.length < wantAfter; i++) {
       const w = wordOf(doc.tokens[i]);
       if (w) after.push(w);
     }
-    contextBefore = before.join(' ');
-    contextAfter = after.join(' ');
   }
+  const contextBefore = stacked ? '' : before.join(' ');
+  const contextAfter = stacked ? '' : after.join(' ');
+  const stackRow = (w: string, distance: number, key: string): StackRow => {
+    if (STACK_ALIGN === 'left') return { key, before: '', orp: '', after: w, opacity: stackOpacity(distance) };
+    const p = shiftPivot(w, ...orpPair(w), settings.rsvpPivotOffset);
+    const end = p.orpOffset + p.orpLength;
+    return { key, before: w.slice(0, p.orpOffset), orp: w.slice(p.orpOffset, end), after: w.slice(end), opacity: stackOpacity(distance) };
+  };
+  // Keyed by distance from the word, so stepping through words updates rows in place
+  const stackAbove = stacked ? before.map((w, i) => stackRow(w, before.length - i, `b${before.length - i}`)) : [];
+  const stackBelow = stacked ? after.map((w, i) => stackRow(w, i + 1, `a${i + 1}`)) : [];
 
   const handleWheel = (e: WheelEvent) => {
     if (e.ctrlKey) return;
@@ -303,10 +358,29 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
     }
   };
 
+  const focal = focalFraction(settings.rsvpFocalPoint);
   const stageStyle = {
     '--nova-rsvp-cue-opacity': String(settings.rsvpCueOpacity),
     '--nova-rsvp-context-scale': String(settings.rsvpPauseContextScale),
+    '--nova-rsvp-focal': `${(focal * 100).toFixed(2)}%`,
+    '--nova-rsvp-focal-l': `${(focal * 100).toFixed(2)}fr`,
+    '--nova-rsvp-focal-r': `${((1 - focal) * 100).toFixed(2)}fr`,
   } as JSX.CSSProperties;
+
+  const touchOn = touch && settings.touchGestures;
+  const speedDrag = settings.touchGestures && settings.touchSpeedControl === 'drag';
+  const renderStack = (list: StackRow[], where: 'above' | 'below') =>
+    list.length ? (
+      <div class={`nova-rsvp-stack nova-rsvp-stack--${where}`} data-align={STACK_ALIGN} aria-hidden="true">
+        {list.map((r) => (
+          <div key={r.key} class="nova-rsvp-stack-row" style={{ opacity: r.opacity }}>
+            <span class="nova-rsvp-stack-before">{r.before}</span>
+            <span class="nova-rsvp-stack-orp">{r.orp}</span>
+            <span class="nova-rsvp-stack-after">{r.after}</span>
+          </div>
+        ))}
+      </div>
+    ) : null;
 
   return (
     <div
@@ -314,13 +388,25 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
         'nova-rsvp-stage',
         compact ? 'nova-rsvp-stage--compact' : '',
         paused ? 'is-paused' : '',
+        stacked ? 'is-stacked' : '',
       ]
         .filter(Boolean)
         .join(' ')}
       style={stageStyle}
       onWheel={handleWheel}
+      ref={stageRef}
+      data-nova-speed-drag={speedDrag ? '' : undefined}
     >
       <div class="nova-rsvp-focal-frame">
+        {/* Above the word: the speed readout and side-step chevron on top, then the
+            stacked context; anchored to the frame's top so nothing moves the word */}
+        <div class="nova-rsvp-overhead">
+          <div class="nova-rsvp-indicators">
+            <SpeedReadout engine={engine} />
+            <WordNavChevron />
+          </div>
+          {renderStack(stackAbove, 'above')}
+        </div>
         <div class="nova-focus-line-top" aria-hidden="true" />
         <div class="nova-word-grid" aria-live="off" ref={gridRef}>
           <div class="nova-word-before-cell" style={scaleStyle}>
@@ -365,7 +451,10 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
           </span>
         </div>
         <div class="nova-focus-line-bottom" aria-hidden="true" />
+        {renderStack(stackBelow, 'below')}
       </div>
+      {speedButtons ? <SpeedButtons engine={engine} /> : null}
+      {touchOn ? <TouchHint engine={engine} playing={playing} speedDrag={speedDrag} /> : null}
     </div>
   );
 }

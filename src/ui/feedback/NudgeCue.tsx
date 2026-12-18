@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { BLINK_FLASH_HOLD_MS, BLINK_FLASH_IN_MS, BLINK_FLASH_OUT_MS, isFlashStyle } from '../../shared/blink';
 import type { IReaderEngine, NudgeEvent } from '../../shared/types';
-import { readUiState, writeUiState } from '../../storage/settings-store';
+import { HINT_RETIRE_AFTER, hintActive, loadHints, recordHintUse, resetHintsForTests } from './hints';
 
 export interface NudgeCueProps {
   engine: IReaderEngine;
@@ -10,19 +10,16 @@ export interface NudgeCueProps {
 /** How long the rest card asks you to look away */
 export const REST_SECONDS = 20;
 
-/** null: not looked up yet (stored in the per-device UI state) */
-let blinkHintSeen: boolean | null = null;
-
-/** Tests: forget whether the one-time hint was shown */
+/** Tests: true = the blink hint has retired, false = never shown, null = not looked up yet */
 export function resetBlinkHintForTests(seen: boolean | null = null): void {
-  blinkHintSeen = seen;
+  resetHintsForTests(seen === null ? null : { blink: seen ? HINT_RETIRE_AFTER : 0 });
 }
 
 /**
  * Blink nudge (19D): at a sentence end the engine holds progression and the reading
  * word (RSVP word, Guided pill) fades to the background and back, like an eyelid; with
- * the flash style the whole reading area briefly lightens instead. The first time, a
- * quiet line says what it is for.
+ * the flash style the whole reading area briefly lightens instead. For the first
+ * blinks (HINT_RETIRE_AFTER, see hints.ts) a quiet line says what it is for.
  * Rest card (19F): "Look far away" with a whole-second countdown. It can only be
  * skipped by holding Space for the configured time; a tap does nothing.
  */
@@ -86,23 +83,12 @@ export function NudgeCue(props: NudgeCueProps) {
     }, out + hold + back);
 
     const showHint = () => {
+      if (!hintActive('blink')) return;
       hintMsRef.current = out + hold + back + 1600;
       setHintOn(true);
-      void writeUiState({ blinkHintSeen: true });
+      recordHintUse('blink');
     };
-    if (blinkHintSeen === false) {
-      blinkHintSeen = true;
-      showHint();
-    } else if (blinkHintSeen === null) {
-      void readUiState().then((ui) => {
-        if (ui.blinkHintSeen === true) {
-          blinkHintSeen = true;
-          return;
-        }
-        blinkHintSeen = true;
-        showHint();
-      });
-    }
+    void loadHints().then(showHint);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);

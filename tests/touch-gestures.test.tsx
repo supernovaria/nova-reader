@@ -8,40 +8,57 @@ import { resetDbConnectionForTest } from '../src/storage/idb-store';
 import { disposeSettingsStore, updateSettings } from '../src/storage/settings-store';
 import { closeHoverCard, hoverCard } from '../src/ui/cards/hover-state';
 import { ReaderApp } from '../src/ui/ReaderApp';
-import { TouchGesture, inWakeEdge, touchZone, type GestureOptions } from '../src/ui/touch/gesture';
+import {
+  ratchetSteps,
+  repeatIntervalMs,
+  REPEAT_MIN_MS,
+  sideOf,
+  TouchGesture,
+  inWakeEdge,
+  touchZone,
+  type GestureConfig,
+  type GestureOptions,
+} from '../src/ui/touch/gesture';
 
-const CFG = { slopPx: 10, holdMs: 200, longPressMs: 450, swipeStepPx: 40 };
-const PACED_PLAYING: GestureOptions = { hold: true, swipe: true, longPress: false };
-const PACED_PAUSED: GestureOptions = { hold: false, swipe: true, longPress: true };
-const READER: GestureOptions = { hold: false, swipe: false, longPress: true };
+const CFG: GestureConfig = { slopPx: 10, holdMs: 200, longPressMs: 450, speedStepPx: 30, scrubStepPx: 40, repeatDelayMs: 400 };
+/** RSVP word area, playing: hold = peek, vertical drag = speed */
+const RSVP_PLAYING: GestureOptions = { hold: true, longPress: false, speedDrag: true, scrub: false, side: 0 };
+/** RSVP word area, paused, centre third */
+const RSVP_PAUSED: GestureOptions = { hold: false, longPress: true, speedDrag: true, scrub: true, side: 0 };
+const RSVP_PAUSED_RIGHT: GestureOptions = { ...RSVP_PAUSED, side: 1 };
+const RSVP_PAUSED_LEFT: GestureOptions = { ...RSVP_PAUSED, side: -1 };
+/** Guided text, paused: no speed drag (vertical scrolls), sideways scrubs */
+const GUIDED_PAUSED: GestureOptions = { hold: false, longPress: true, speedDrag: false, scrub: true, side: 0 };
+const GUIDED_PLAYING: GestureOptions = { hold: true, longPress: false, speedDrag: false, scrub: false, side: 0 };
+const READER: GestureOptions = { hold: false, longPress: true, speedDrag: false, scrub: false, side: 0 };
 
 describe('touch gesture recognition', () => {
   it('a quick release is a tap', () => {
     const g = new TouchGesture(CFG);
-    g.down(100, 200, 0, PACED_PLAYING);
+    g.down(100, 200, 0, RSVP_PLAYING);
     expect(g.move(104, 203, 50)).toEqual([]);
     expect(g.up(104, 203, 120)).toEqual([{ type: 'tap', x: 104, y: 203 }]);
     expect(g.active).toBe(false);
   });
 
-  it('holding while playing freezes until release (no tap)', () => {
+  it('holding while playing peeks until release (no tap)', () => {
     const g = new TouchGesture(CFG);
-    g.down(100, 200, 0, PACED_PLAYING);
+    g.down(100, 200, 0, GUIDED_PLAYING);
     expect(g.nextDeadline()).toBe(200);
     expect(g.timeout(150)).toEqual([]);
     expect(g.timeout(200)).toEqual([{ type: 'holdStart' }]);
     expect(g.nextDeadline()).toBeNull();
-    // Dragging up or down while held stays a hold
+    // Without the speed drag, dragging while held stays a hold
     expect(g.move(100, 260, 400)).toEqual([]);
     expect(g.up(100, 260, 900)).toEqual([{ type: 'holdEnd' }]);
   });
 
   it('a hold interrupted by the browser still ends', () => {
     const g = new TouchGesture(CFG);
-    g.down(0, 0, 0, PACED_PLAYING);
+    g.down(0, 0, 0, RSVP_PLAYING);
     g.timeout(250);
     expect(g.cancel()).toEqual([{ type: 'holdEnd' }]);
-    g.down(0, 0, 0, PACED_PLAYING);
+    g.down(0, 0, 0, RSVP_PLAYING);
     expect(g.cancel()).toEqual([]);
   });
 
@@ -61,36 +78,150 @@ describe('touch gesture recognition', () => {
     expect(g.move(2, 2, 600)).toEqual([{ type: 'longPress', x: 0, y: 0 }]);
   });
 
-  it('a sideways swipe reports one speed step per 40 px, signed, incrementally', () => {
+  it('speed drag is a ratchet: one step per 30 px from the press, up = faster, incrementally', () => {
     const g = new TouchGesture(CFG);
-    g.down(100, 300, 0, PACED_PAUSED);
-    expect(g.move(115, 302, 20)).toEqual([]); // past the slop, under one step
-    expect(g.move(141, 302, 40)).toEqual([{ type: 'swipeStep', steps: 1 }]);
-    expect(g.move(225, 305, 60)).toEqual([{ type: 'swipeStep', steps: 2 }]);
-    expect(g.move(150, 305, 80)).toEqual([{ type: 'swipeStep', steps: -2 }]);
-    expect(g.move(20, 305, 100)).toEqual([{ type: 'swipeStep', steps: -3 }]);
-    expect(g.up(20, 305, 120)).toEqual([]);
+    g.down(200, 500, 0, RSVP_PLAYING);
+    expect(g.move(202, 485, 20)).toEqual([{ type: 'speedStart' }]); // past the slop, under a notch
+    expect(g.move(202, 469, 40)).toEqual([{ type: 'speedStep', steps: 1 }]);
+    expect(g.move(204, 410, 60)).toEqual([{ type: 'speedStep', steps: 2 }]); // 90 px: 3 notches
+    expect(g.move(204, 440, 80)).toEqual([{ type: 'speedStep', steps: -1 }]);
+    expect(g.move(204, 560, 100)).toEqual([{ type: 'speedStep', steps: -4 }]);
+    expect(g.up(204, 560, 120)).toEqual([{ type: 'speedEnd', steps: -2 }]);
+    // The next stroke starts from zero again (no fixed scale)
+    g.down(200, 500, 200, RSVP_PLAYING);
+    expect(g.move(200, 410, 220)).toEqual([{ type: 'speedStart' }, { type: 'speedStep', steps: 3 }]);
+    expect(g.up(200, 410, 240)).toEqual([{ type: 'speedEnd', steps: 3 }]);
   });
 
-  it('hold then swipe keeps the freeze and changes speed (v1)', () => {
+  it('peek then drag up changes speed and keeps the peek until release', () => {
     const g = new TouchGesture(CFG);
-    g.down(100, 300, 0, PACED_PLAYING);
+    g.down(100, 300, 0, RSVP_PLAYING);
     expect(g.timeout(200)).toEqual([{ type: 'holdStart' }]);
-    expect(g.move(190, 300, 300)).toEqual([{ type: 'swipeStep', steps: 2 }]);
-    expect(g.up(190, 300, 400)).toEqual([{ type: 'holdEnd' }]);
+    expect(g.move(100, 240, 300)).toEqual([{ type: 'speedStart' }, { type: 'speedStep', steps: 2 }]);
+    expect(g.up(100, 240, 400)).toEqual([{ type: 'speedEnd', steps: 2 }, { type: 'holdEnd' }]);
   });
 
-  it('a vertical drag is a scroll: nothing is reported, and no swipe without the option', () => {
+  it('playing: a sideways drag does nothing (no speed, no scrub)', () => {
     const g = new TouchGesture(CFG);
-    g.down(100, 300, 0, PACED_PAUSED);
-    expect(g.move(103, 260, 30)).toEqual([]);
-    expect(g.move(200, 200, 60)).toEqual([]);
-    expect(g.timeout(600)).toEqual([]);
-    expect(g.up(200, 200, 700)).toEqual([]);
+    g.down(100, 300, 0, RSVP_PLAYING);
+    expect(g.move(200, 305, 30)).toEqual([]);
+    expect(g.up(200, 305, 60)).toEqual([]);
+  });
 
+  it('paused: dragging the text sideways scrubs one word per 40 px (left = forward)', () => {
+    const g = new TouchGesture(CFG);
+    g.down(300, 400, 0, RSVP_PAUSED);
+    expect(g.move(285, 402, 20)).toEqual([]); // past the slop, under a word
+    expect(g.move(259, 402, 40)).toEqual([{ type: 'wordStep', steps: 1, via: 'scrub' }]);
+    expect(g.move(180, 405, 60)).toEqual([{ type: 'wordStep', steps: 2, via: 'scrub' }]); // 120 px: 3 words
+    expect(g.move(330, 405, 80)).toEqual([{ type: 'wordStep', steps: -3, via: 'scrub' }]);
+    expect(g.up(330, 405, 100)).toEqual([{ type: 'wordNavEnd', steps: 0, via: 'scrub' }]);
+  });
+
+  it('paused: a vertical drag on the word changes speed; on Guided text it is a scroll', () => {
+    const g = new TouchGesture(CFG);
+    g.down(200, 400, 0, RSVP_PAUSED);
+    expect(g.move(203, 340, 30)).toEqual([{ type: 'speedStart' }, { type: 'speedStep', steps: 2 }]);
+    expect(g.up(203, 340, 60)).toEqual([{ type: 'speedEnd', steps: 2 }]);
+
+    g.down(200, 400, 0, GUIDED_PAUSED);
+    expect(g.move(203, 340, 30)).toEqual([]);
+    expect(g.move(300, 340, 60)).toEqual([]); // decided: a scroll, sideways later does not scrub
+    expect(g.up(300, 340, 90)).toEqual([]);
+  });
+
+  it('paused: a tap on a side third steps one word instead of playing', () => {
+    const g = new TouchGesture(CFG);
+    g.down(380, 400, 0, RSVP_PAUSED_RIGHT);
+    expect(g.up(380, 400, 120)).toEqual([
+      { type: 'wordStep', steps: 1, via: 'side' },
+      { type: 'wordNavEnd', steps: 1, via: 'side' },
+    ]);
+    g.down(20, 400, 0, RSVP_PAUSED_LEFT);
+    expect(g.up(20, 400, 120)).toEqual([
+      { type: 'wordStep', steps: -1, via: 'side' },
+      { type: 'wordNavEnd', steps: -1, via: 'side' },
+    ]);
+    // The centre third is a tap (plays)
+    g.down(200, 400, 0, RSVP_PAUSED);
+    expect(g.up(200, 400, 120)).toEqual([{ type: 'tap', x: 200, y: 400 }]);
+  });
+
+  it('paused: holding a side keeps stepping, gently accelerating; no long-press menu there', () => {
+    const g = new TouchGesture(CFG);
+    g.down(380, 400, 0, RSVP_PAUSED_RIGHT);
+    expect(g.nextDeadline()).toBe(400);
+    expect(g.timeout(399)).toEqual([]);
+    expect(g.timeout(400)).toEqual([{ type: 'wordStep', steps: 1, via: 'side' }]);
+    expect(g.nextDeadline()).toBe(400 + 280);
+    expect(g.timeout(680)).toEqual([{ type: 'wordStep', steps: 1, via: 'side' }]);
+    expect(g.nextDeadline()).toBe(680 + 238);
+    // A late timer catches up in one report
+    expect(g.timeout(1200)).toEqual([{ type: 'wordStep', steps: 2, via: 'side' }]);
+    // Small wobbles of the finger do not stop it
+    expect(g.move(395, 420, 1310)).toEqual([]);
+    expect(g.up(395, 420, 1320)).toEqual([{ type: 'wordNavEnd', steps: 4, via: 'side' }]);
+  });
+
+  it('paused: a side press that turns into a drag scrubs or changes speed instead', () => {
+    const g = new TouchGesture(CFG);
+    g.down(380, 400, 0, RSVP_PAUSED_RIGHT);
+    expect(g.move(300, 400, 100)).toEqual([{ type: 'wordStep', steps: 2, via: 'scrub' }]);
+    expect(g.timeout(600)).toEqual([]);
+    expect(g.up(300, 400, 700)).toEqual([{ type: 'wordNavEnd', steps: 2, via: 'scrub' }]);
+    g.down(380, 400, 0, RSVP_PAUSED_RIGHT);
+    expect(g.move(380, 460, 100)).toEqual([{ type: 'speedStart' }, { type: 'speedStep', steps: -2 }]);
+    expect(g.up(380, 460, 200)).toEqual([{ type: 'speedEnd', steps: -2 }]);
+  });
+
+  it('Reader: no drag gestures at all', () => {
+    const g = new TouchGesture(CFG);
     g.down(100, 300, 0, READER);
     expect(g.move(200, 300, 30)).toEqual([]);
     expect(g.up(200, 300, 60)).toEqual([]);
+    g.down(100, 300, 0, READER);
+    expect(g.move(100, 200, 30)).toEqual([]);
+    expect(g.up(100, 200, 60)).toEqual([]);
+  });
+
+  it('a scrub or speed drag cut off by the browser still ends', () => {
+    const g = new TouchGesture(CFG);
+    g.down(300, 400, 0, RSVP_PAUSED);
+    g.move(200, 400, 30);
+    expect(g.cancel()).toEqual([{ type: 'wordNavEnd', steps: 2, via: 'scrub' }]);
+    g.down(300, 400, 0, RSVP_PLAYING);
+    g.timeout(200);
+    g.move(300, 330, 300);
+    expect(g.cancel()).toEqual([{ type: 'speedEnd', steps: 2 }, { type: 'holdEnd' }]);
+  });
+});
+
+describe('gesture maths', () => {
+  it('ratchet: whole notches only, signed, truncated toward zero', () => {
+    expect(ratchetSteps(29, 30)).toBe(0);
+    expect(ratchetSteps(30, 30)).toBe(1);
+    expect(ratchetSteps(95, 30)).toBe(3);
+    expect(ratchetSteps(-59, 30)).toBe(-1);
+    expect(ratchetSteps(-60, 30)).toBe(-2);
+    expect(ratchetSteps(-0.5, 30)).toBe(0);
+    expect(Object.is(ratchetSteps(-5, 30), -0)).toBe(false);
+    expect(ratchetSteps(100, 0)).toBe(0);
+  });
+
+  it('side hold repeats accelerate gently to a floor', () => {
+    const seq = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(repeatIntervalMs);
+    expect(seq[0]).toBe(280);
+    for (let i = 1; i < seq.length; i++) expect(seq[i]).toBeLessThanOrEqual(seq[i - 1]);
+    expect(repeatIntervalMs(50)).toBe(REPEAT_MIN_MS);
+    expect(REPEAT_MIN_MS).toBeGreaterThanOrEqual(80);
+  });
+
+  it('sideOf splits a box into thirds', () => {
+    expect(sideOf(10, 0, 412)).toBe(-1);
+    expect(sideOf(206, 0, 412)).toBe(0);
+    expect(sideOf(400, 0, 412)).toBe(1);
+    expect(sideOf(150, 100, 300)).toBe(-1);
+    expect(sideOf(200, 0, 0)).toBe(0);
   });
 });
 
@@ -227,19 +358,21 @@ describe('touch in the reader', () => {
     expect(engine.playing.value).toBe(false);
   });
 
-  it('a sideways swipe changes the speed by one step per 40 px', async () => {
+  it('Guided, paused: a sideways drag scrubs words; it no longer changes speed', async () => {
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     await flushUi();
     const p = paragraph();
-    touch(p, 'pointerdown', 100, 400);
-    touch(p, 'pointermove', 150, 402);
-    touch(p, 'pointermove', 225, 404);
-    touch(p, 'pointerup', 225, 404);
-    expect(engine.settings.value.wpm).toBe(300 + 3 * 25);
+    const start = engine.currentIndex.value;
     touch(p, 'pointerdown', 300, 400);
-    touch(p, 'pointermove', 215, 400);
-    touch(p, 'pointerup', 215, 400);
-    expect(engine.settings.value.wpm).toBe(300 + 25);
+    touch(p, 'pointermove', 250, 402);
+    touch(p, 'pointermove', 180, 404);
+    touch(p, 'pointerup', 180, 404);
+    expect(engine.currentIndex.value).toBe(start + 3);
+    expect(engine.settings.value.wpm).toBe(300);
+    touch(p, 'pointerdown', 180, 400);
+    touch(p, 'pointermove', 265, 400);
+    touch(p, 'pointerup', 265, 400);
+    expect(engine.currentIndex.value).toBe(start + 1);
     expect(engine.playing.value).toBe(false);
   });
 

@@ -37,7 +37,8 @@
 .nova-focus-line-top,
 .nova-focus-line-bottom {
   position: absolute;
-  left: 50%;
+  /* The focal point (setting rsvpFocalPoint, 46 % by default) */
+  left: var(--nova-rsvp-focal, 50%);
   transform: translateX(-50%);
   width: var(--nova-focus-w);
   height: var(--nova-focus-h);
@@ -56,7 +57,9 @@
 
 .nova-word-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* Split at the focal point: the pivot's centre lands within (0.5 - focal) x its own
+     width of the focal line, under a pixel for one letter */
+  grid-template-columns: minmax(0, var(--nova-rsvp-focal-l, 1fr)) auto minmax(0, var(--nova-rsvp-focal-r, 1fr));
   align-items: baseline;
   width: 100%;
   font-size: var(--nova-rsvp-size);
@@ -222,8 +225,8 @@
   font-size: 1em;
 }
 
-/* Touch (ui/touch): taps, holds and long-presses are the reader's; sideways swipes
-   change speed in the paced modes */
+/* Touch (ui/touch): taps, holds and drags on the word are the reader's (speed up / down,
+   words sideways) */
 .nova-rsvp-stage {
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
@@ -231,4 +234,247 @@
 
 [data-nova-touch='paced'] .nova-rsvp-stage {
   touch-action: pinch-zoom;
+}
+
+/* ============================================================================
+   4. Touch feedback (ui/rsvp/TouchOverlays.tsx) and the stacked peek (ui/rsvp/peek-stack.ts)
+   ============================================================================ */
+
+/* Everything above the word hangs from the top of the focal frame: indicators on top,
+   then the stacked context, so neither ever covers the word */
+.nova-rsvp-overhead {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.nova-rsvp-indicators {
+  position: relative;
+  height: 84px;
+  flex-shrink: 0;
+}
+
+.nova-rsvp-stage--compact .nova-rsvp-indicators {
+  height: 64px;
+}
+
+/* Speed stroke readout: large WPM and the change this stroke, centred on the focal line */
+.nova-rsvp-readout {
+  position: absolute;
+  bottom: 10px;
+  left: var(--nova-rsvp-focal, 50%);
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+  color: var(--nova-text);
+  opacity: 0;
+  transition: opacity var(--nova-dur-base) var(--nova-ease-out);
+}
+
+.nova-rsvp-readout.is-on {
+  opacity: 1;
+  transition-duration: 60ms;
+}
+
+.nova-rsvp-readout-wpm b {
+  font-size: 46px;
+  line-height: 1.05;
+  font-weight: var(--nova-weight-semibold, 600);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.nova-rsvp-readout-wpm small {
+  margin-left: 5px;
+  font-size: 15px;
+  color: var(--nova-text-faint);
+}
+
+.nova-rsvp-readout em {
+  display: block;
+  font-style: normal;
+  font-size: 16px;
+  color: var(--nova-accent-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.nova-rsvp-stage--compact .nova-rsvp-readout-wpm b {
+  font-size: 34px;
+}
+
+/* Side-step chevron over the tapped third, at the readout's height */
+.nova-rsvp-nav-chevron {
+  position: absolute;
+  bottom: 14px;
+  transform: translateX(-50%);
+  font-size: 34px;
+  line-height: 1;
+  color: var(--nova-text-faint);
+  opacity: 0;
+  transition: opacity 220ms var(--nova-ease-out);
+}
+
+.nova-rsvp-nav-chevron.is-back {
+  left: 16.67%;
+}
+
+.nova-rsvp-nav-chevron.is-forward {
+  left: 83.33%;
+}
+
+.nova-rsvp-nav-chevron.is-on {
+  opacity: 0.7;
+  transition-duration: 40ms;
+}
+
+/* Stacked: no context beside the word, so its ends must not fade */
+.nova-rsvp-stage.is-stacked .nova-word-before-cell,
+.nova-rsvp-stage.is-stacked .nova-word-after {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* Stacked peek: one word per line, each word's pivot on the focal column */
+.nova-rsvp-stack {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  font-size: var(--nova-rsvp-size);
+  pointer-events: none;
+  animation: nova-rsvp-stack-in 140ms ease both;
+}
+
+.nova-rsvp-stage--compact .nova-rsvp-stack {
+  font-size: clamp(24px, calc(var(--nova-rsvp-size) * 0.88), 64px);
+}
+
+.nova-rsvp-stack--below {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+}
+
+.nova-rsvp-stack-row {
+  display: grid;
+  grid-template-columns: minmax(0, var(--nova-rsvp-focal-l, 1fr)) auto minmax(0, var(--nova-rsvp-focal-r, 1fr));
+  align-items: baseline;
+  font-size: calc(var(--nova-rsvp-context-scale, 0.8) * 0.8em);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--nova-text);
+  white-space: pre;
+}
+
+.nova-rsvp-stack-before {
+  justify-self: end;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.nova-rsvp-stack-after {
+  justify-self: start;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+@keyframes nova-rsvp-stack-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Option 1d: large - / + below the word */
+.nova-rsvp-speed-btns {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 13%;
+  display: flex;
+  justify-content: center;
+  gap: 56px;
+  z-index: 1;
+  transition: opacity var(--nova-dur-base) var(--nova-ease-out);
+}
+
+.nova-rsvp-stage--compact .nova-rsvp-speed-btns {
+  bottom: 8px;
+  gap: 40px;
+}
+
+.nova-rsvp-speed-btn {
+  width: 112px;
+  height: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: 1px solid var(--nova-border);
+  border-radius: var(--nova-radius-panel, 6px);
+  background: none;
+  color: var(--nova-text-muted);
+  font: inherit;
+  font-size: 26px;
+  line-height: 1;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.nova-rsvp-stage--compact .nova-rsvp-speed-btn {
+  width: 88px;
+  height: 48px;
+}
+
+.nova-rsvp-speed-btn small {
+  font-size: var(--nova-text-2xs, 11px);
+  color: var(--nova-text-faint);
+}
+
+.nova-rsvp-stage:not(.is-paused) .nova-rsvp-speed-btns {
+  opacity: 0.18;
+}
+
+/* Touch hints (retire after two uses, ui/feedback/hints.ts): quiet, at the foot */
+.nova-rsvp-touch-hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 30px;
+  text-align: center;
+  font-size: var(--nova-text-sm);
+  color: var(--nova-text-faint);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--nova-dur-slow, 400ms) var(--nova-ease-out);
+}
+
+.nova-rsvp-touch-hint.is-on {
+  opacity: 1;
+}
+
+/* With the buttons, the hint goes above them */
+.nova-rsvp-speed-btns ~ .nova-rsvp-touch-hint {
+  bottom: calc(13% + 76px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-rsvp-readout,
+  .nova-rsvp-nav-chevron,
+  .nova-rsvp-touch-hint,
+  .nova-rsvp-speed-btns {
+    transition: none;
+  }
+
+  .nova-rsvp-stack {
+    animation: none;
+  }
 }

@@ -395,6 +395,12 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
     },
     default: 'bold',
   },
+  num('rsvpFocalPoint', 'Focal point', 'rsvp', 46, 35, 55, 1, {
+    unit: '%',
+    integer: true,
+    description: 'Where the red focus letter sits across the width. A little left of centre leaves more room for the end of the word.',
+    keywords: ['orp', 'focus', 'centre', 'center', 'position', 'pivot'],
+  }),
   num('rsvpLongWordMinScale', 'Shrink long words down to', 'rsvp', 0.9, 0.8, 1, 0.01, {
     description: 'A word that still does not fit is split at a hyphen.',
   }),
@@ -593,9 +599,25 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
     description: 'The mode or speed lights up briefly when changed by key.',
   }),
   toggle('touchGestures', 'Touch gestures', 'feedback', true, {
-    description: 'On touch screens, in RSVP, Guided and Split: tap to play or pause, hold to freeze, swipe sideways to change speed.',
-    keywords: ['tap', 'swipe', 'hold', 'phone', 'mobile', 'tablet'],
+    description: 'On touch screens, in RSVP, Guided and Split: tap to play or pause, hold to freeze; paused, tap the sides or drag sideways to move through words.',
+    keywords: ['tap', 'swipe', 'hold', 'phone', 'mobile', 'tablet', 'scrub'],
   }),
+  {
+    key: 'touchSpeedControl',
+    label: 'Speed on touch screens',
+    description: 'RSVP and Split: drag up or down on the word for faster or slower, or use large - / + buttons below it.',
+    group: 'feedback',
+    control: {
+      type: 'segmented',
+      options: [
+        { value: 'drag', label: 'Drag up / down' },
+        { value: 'buttons', label: '- / + buttons' },
+      ],
+    },
+    default: 'drag',
+    keywords: ['touch', 'phone', 'mobile', 'tablet', 'speed', 'wpm', 'swipe', 'drag', 'buttons'],
+    enabledWhen: (s) => s.touchGestures,
+  },
   toggle('showKeyHints', 'Shortcut hints on controls', 'feedback', true, { keywords: ['keyboard'] }),
   toggle('completionReward', 'Mark finishing a text', 'feedback', true, { keywords: ['animation', 'reward'] }),
   {

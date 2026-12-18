@@ -7,11 +7,26 @@
  * One tap does one thing: it closes an open card, or wakes the calm chrome, or opens
  * a card, or plays / pauses, or (Reader) lands on a word as a click does. When the tap
  * was handled here its click is swallowed, so the stage underneath never acts twice.
+ *
+ * The RSVP word area (RSVP, and Split's upper half) adds: drag up / down for speed (when
+ * the stage carries `data-nova-speed-drag`), and while paused, a tap on a side third
+ * steps a word (hold keeps stepping); a stage tap there pauses in place, so the word
+ * stays on screen for that. Paused in any paced mode, a sideways drag scrubs words.
  */
 import { useEffect, useRef } from 'preact/hooks';
 import type { ActionId } from '../../shared/actions';
 import type { ReaderMode } from '../../shared/types';
-import { DEFAULT_GESTURE_CONFIG, TouchGesture, inWakeEdge, isVisuallyFaded, touchZone, type GestureEvent } from './gesture';
+import { recordHintUse } from '../feedback/hints';
+import {
+  DEFAULT_GESTURE_CONFIG,
+  TouchGesture,
+  inWakeEdge,
+  isVisuallyFaded,
+  sideOf,
+  touchZone,
+  type GestureEvent,
+} from './gesture';
+import { beginSpeedStroke, endSpeedStroke, flashWordNav } from './touch-feedback';
 
 export interface TouchGestureOptions {
   rootNode: Document | ShadowRoot;
@@ -59,6 +74,8 @@ export function useTouchGestures(options: TouchGestureOptions): void {
     let timer: ReturnType<typeof setTimeout> | null = null;
     /** The hold paused playback (resume on release) */
     let froze = false;
+    /** The press is on the RSVP word area */
+    let onWord = false;
     let swallowUntil = 0;
     /** A touch press on the stage is under way or just ended (native menus / selection stay off) */
     let stagePressUntil = 0;
@@ -91,7 +108,8 @@ export function useTouchGestures(options: TouchGestureOptions): void {
         return;
       }
       if (o.mode !== 'prose' && o.gestures) {
-        o.runAction('playback.toggle');
+        // RSVP word: pause in place (the word stays, for stepping / scrubbing / speed)
+        o.runAction(o.mode === 'rsvp' && onWord ? 'playback.toggleInPlace' : 'playback.toggle');
         swallowClick();
         return;
       }
@@ -117,6 +135,7 @@ export function useTouchGestures(options: TouchGestureOptions): void {
             break;
           case 'holdEnd':
             if (froze && !o.isPlaying()) o.runAction('playback.toggleInPlace');
+            if (froze) recordHintUse('peek');
             froze = false;
             break;
           case 'longPress':
@@ -125,12 +144,30 @@ export function useTouchGestures(options: TouchGestureOptions): void {
             }
             swallowClick();
             break;
-          case 'swipeStep': {
+          case 'speedStart':
+            beginSpeedStroke();
+            swallowClick();
+            break;
+          case 'speedStep': {
             const id: ActionId = ev.steps > 0 ? 'speed.faster' : 'speed.slower';
             for (let i = 0; i < Math.abs(ev.steps); i++) o.runAction(id);
             swallowClick();
             break;
           }
+          case 'speedEnd':
+            endSpeedStroke();
+            if (ev.steps !== 0) recordHintUse('speedDrag');
+            break;
+          case 'wordStep': {
+            const id: ActionId = ev.steps > 0 ? 'nav.wordForward' : 'nav.wordBack';
+            for (let i = 0; i < Math.abs(ev.steps); i++) o.runAction(id);
+            if (ev.via === 'side') flashWordNav(ev.steps > 0 ? 1 : -1);
+            swallowClick();
+            break;
+          }
+          case 'wordNavEnd':
+            if (ev.steps !== 0) recordHintUse('wordNav');
+            break;
         }
       }
     };
@@ -180,13 +217,22 @@ export function useTouchGestures(options: TouchGestureOptions): void {
       }
       const paced = o.mode !== 'prose' && o.gestures;
       const playing = o.isPlaying();
+      const word = paced && el && typeof el.closest === 'function' ? (el.closest('.nova-rsvp-stage') as HTMLElement | null) : null;
+      onWord = Boolean(word);
+      let side: -1 | 0 | 1 = 0;
+      if (word && !playing) {
+        const r = word.getBoundingClientRect();
+        side = sideOf(e.clientX, r.left, r.width);
+      }
       pointerId = e.pointerId;
       target = el;
       stagePressUntil = Number.POSITIVE_INFINITY;
       gesture.down(e.clientX, e.clientY, now(), {
         hold: paced && playing,
-        swipe: paced,
         longPress: !(paced && playing),
+        speedDrag: Boolean(word?.hasAttribute('data-nova-speed-drag')),
+        scrub: paced && !playing,
+        side,
       });
       schedule();
     };

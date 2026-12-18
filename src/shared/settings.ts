@@ -154,6 +154,8 @@ export interface NovaSettings {
   /** Size of the faint context words shown when RSVP is paused with `.` (1 = same as the word) */
   rsvpPauseContextScale: number;
   rsvpHeadingWeight: 'bold' | 'semibold';
+  /** Where the ORP letter and focus lines sit, as a percentage of the stage width */
+  rsvpFocalPoint: number;
   proseFontSize: number;
   proseMeasureCh: number;
   proseLineHeight: number;
@@ -169,8 +171,10 @@ export interface NovaSettings {
   // Feedback
   /** Mode pill / speed readout light up when changed by key */
   keyFeedback: boolean;
-  /** Touch: tap plays / pauses, hold freezes, a sideways swipe changes speed (paced modes) */
+  /** Touch (paced modes): tap plays / pauses, hold peeks; paused, side taps and sideways drags move through words */
   touchGestures: boolean;
+  /** Touch, RSVP / Split: change speed by dragging up / down, or with large - / + buttons */
+  touchSpeedControl: 'drag' | 'buttons';
   showKeyHints: boolean;
   completionReward: boolean;
   /** Effect drawn on finishing (with completionReward on) */
