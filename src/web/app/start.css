@@ -52,10 +52,8 @@
   letter-spacing: -0.01em;
 }
 .nw-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--nova-orp);
+  width: 20px;
+  height: 20px;
   flex: none;
 }
 .nw-ver {
@@ -498,8 +496,8 @@
   margin-bottom: 10px;
 }
 .nw-a .nw-brand .nw-dot {
-  width: 11px;
-  height: 11px;
+  width: 30px;
+  height: 30px;
 }
 .nw-ta {
   width: 100%;

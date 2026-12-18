@@ -238,7 +238,7 @@ function EmptyStart(props: StartScreenProps) {
       </div>
       <main class="nw-a">
         <h1 class="nw-brand">
-          <i class="nw-dot" />
+          <NovaMark />
           Nova Reader
         </h1>
         <textarea
@@ -343,7 +343,7 @@ function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenPr
     <>
       <div class="nw-top">
         <div class="nw-brand">
-          <i class="nw-dot" />
+          <NovaMark />
           Nova Reader
         </div>
         <TopIcons {...props} />
@@ -451,4 +451,14 @@ function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenPr
 
 export function StartScreen(props: StartScreenProps) {
   return props.lead ? <ResumeStart {...props} lead={props.lead} /> : <EmptyStart {...props} />;
+}
+
+/** The app logo (same as the extension and home-screen icon): red rounded square, white bar */
+function NovaMark() {
+  return (
+    <svg class="nw-dot" viewBox="0 0 512 512" aria-hidden="true">
+      <rect width="512" height="512" rx="112" fill="#e63946" />
+      <rect x="158" y="113" width="25" height="286" fill="#fff" />
+    </svg>
+  );
 }

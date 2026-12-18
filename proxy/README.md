@@ -8,7 +8,7 @@ proxy, then the public proxies (allorigins, corsproxy.io).
 GET /?url=<encoded http(s) URL>
 ```
 
-- Answers only `https://supernovaria.github.io` and `http://localhost:*` / `http://127.0.0.1:*`
+- Answers only `https://supernovaria.github.io`, `https://reader.nova-projects.cc` and `http://localhost:*` / `http://127.0.0.1:*`
   (dev); any other origin, or none, gets 403. Change `ALLOWED_ORIGINS` in `src/rules.ts` if the
   app moves.
 - Refuses non-http(s) URLs, non-default ports, credentials in the URL, IP literals, `localhost`,

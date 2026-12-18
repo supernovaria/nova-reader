@@ -4,7 +4,7 @@
  */
 
 /** Sites allowed to call the proxy. Dev servers on localhost / 127.0.0.1 (any port) too. */
-export const ALLOWED_ORIGINS: readonly string[] = ['https://supernovaria.github.io'];
+export const ALLOWED_ORIGINS: readonly string[] = ['https://supernovaria.github.io', 'https://reader.nova-projects.cc'];
 
 export const MAX_BYTES = 15 * 1024 * 1024;
 export const TIMEOUT_MS = 12_000;
