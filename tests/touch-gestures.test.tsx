@@ -370,4 +370,26 @@ describe('touch in the reader', () => {
     await flushUi();
     expect(shell.getAttribute('data-nova-calm')).toBeNull();
   });
+  it('Reader: a tap on a figure opens the figure viewer (its click is not swallowed)', async () => {
+    await engine.loadDocument(
+      assembleDocument({
+        meta: { sourceType: 'webpage', title: 'Figures', url: 'https://example.org/f' },
+        blocks: [
+          { type: 'paragraph', inlines: [t('Some words before the figure.')] },
+          { type: 'figure', src: 'https://example.org/a.png', alt: 'A plot' },
+          { type: 'paragraph', inlines: [t('Some words after the figure.')] },
+        ],
+        footnotes: {},
+      }),
+      0,
+    );
+    engine.setMode('prose');
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    const img = container.querySelector('.nova-figure img') as HTMLElement;
+    expect(img).not.toBeNull();
+    expect(tapOn(img)).toBe(true);
+    await flushUi();
+    expect(container.querySelector('.nova-media-img-viewport')).not.toBeNull();
+  });
 });

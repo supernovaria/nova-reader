@@ -7,6 +7,18 @@ export interface OutlineRailProps {
 
 const MAX_COLLAPSED_TICKS = 36;
 const CLOSE_GRACE_MS = 120;
+/** Mouse events this soon after a touch are the browser's emulation of that touch */
+const TOUCH_MOUSE_GHOST_MS = 800;
+
+/** Keyboard focus (Tab) rather than focus from a tap or click */
+function isKeyboardFocus(el: EventTarget | null): boolean {
+  if (!(el instanceof Element)) return true;
+  try {
+    return el.matches(':focus-visible');
+  } catch {
+    return true;
+  }
+}
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '0s';
@@ -71,6 +83,9 @@ export function OutlineRail(props: OutlineRailProps) {
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const navRef = useRef<HTMLElement>(null);
   const activeItemRef = useRef<HTMLButtonElement>(null);
+  /** When a finger last touched the rail (0: never) */
+  const lastTouchRef = useRef(0);
+  const touchedRecently = () => Date.now() - lastTouchRef.current < TOUCH_MOUSE_GHOST_MS;
 
   const headings = doc?.headings ?? [];
 
@@ -98,6 +113,21 @@ export function OutlineRail(props: OutlineRailProps) {
     }
   }, [expanded]);
 
+  // On touch there is no mouseleave to close the card: a press anywhere outside closes it
+  useEffect(() => {
+    if (!expanded) return;
+    const nav = navRef.current;
+    const doc = nav?.ownerDocument;
+    if (!nav || !doc) return;
+    const onDown = (e: Event) => {
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+      if (path.includes(nav) || nav.contains(e.target as Node)) return;
+      setExpanded(false);
+    };
+    doc.addEventListener('pointerdown', onDown, true);
+    return () => doc.removeEventListener('pointerdown', onDown, true);
+  }, [expanded]);
+
   if (!doc || headings.length === 0) {
     return null;
   }
@@ -114,6 +144,40 @@ export function OutlineRail(props: OutlineRailProps) {
     setExpanded(true);
   };
 
+  // A tap's emulated mouseenter / focus must not open the card on its own: on a phone the
+  // card would stay up with nothing to close it. Taps open it explicitly (tick click).
+  const handleMouseEnter = () => {
+    if (touchedRecently()) return;
+    openCard();
+  };
+
+  const handleMouseLeave = () => {
+    if (touchedRecently()) return;
+    scheduleClose();
+  };
+
+  const handlePointerDown = (e: PointerEvent) => {
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') lastTouchRef.current = Date.now();
+  };
+
+  /** A tick: jumps with a mouse; with a finger the first tap opens the outline instead */
+  const handleTickClick = (h: HeadingNode) => {
+    if (touchedRecently() && !expanded) {
+      openCard();
+      return;
+    }
+    engine.navigate(h.startToken, 'outline');
+  };
+
+  /** A row in the card: jumps; on touch the card then closes (no mouseleave there) */
+  const handleItemClick = (h: HeadingNode) => {
+    engine.navigate(h.startToken, 'outline');
+    if (touchedRecently()) {
+      cancelScheduledClose();
+      setExpanded(false);
+    }
+  };
+
   const scheduleClose = () => {
     cancelScheduledClose();
     closeTimerRef.current = setTimeout(() => {
@@ -122,7 +186,8 @@ export function OutlineRail(props: OutlineRailProps) {
     }, CLOSE_GRACE_MS);
   };
 
-  const handleFocusIn = () => {
+  const handleFocusIn = (e: FocusEvent) => {
+    if (touchedRecently() || !isKeyboardFocus(e.target)) return;
     openCard();
   };
 
@@ -139,8 +204,9 @@ export function OutlineRail(props: OutlineRailProps) {
       ref={navRef}
       class={`nova-outline-rail${expanded ? ' is-expanded' : ''}`}
       aria-label="Document outline"
-      onMouseEnter={openCard}
-      onMouseLeave={scheduleClose}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      onPointerDown={handlePointerDown}
       onFocusIn={handleFocusIn}
       onFocusOut={handleFocusOut}
     >
@@ -155,7 +221,7 @@ export function OutlineRail(props: OutlineRailProps) {
               key={h.headingIndex}
               type="button"
               class={`nova-outline-tick ${levelClass}${isActive ? ' is-active' : ''}${isPast ? ' is-past' : ''}${unread ? ' is-unread' : ''}`}
-              onClick={() => engine.navigate(h.startToken, 'outline')}
+              onClick={() => handleTickClick(h)}
               aria-label={`Jump to ${h.title}`}
               title={h.title}
             />
@@ -168,8 +234,8 @@ export function OutlineRail(props: OutlineRailProps) {
           class="nova-outline-card"
           role="region"
           aria-label="Document sections"
-          onMouseEnter={openCard}
-          onMouseLeave={scheduleClose}
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
         >
           <div class="nova-outline-card-header">
             <span>Outline</span>
@@ -196,7 +262,7 @@ export function OutlineRail(props: OutlineRailProps) {
                     type="button"
                     class={`nova-outline-item${isActive ? ' is-active' : ''}${isPast ? ' is-past' : ''}${unread ? ' is-unread' : ''}`}
                     style={{ paddingLeft: `${indentPx}px` }}
-                    onClick={() => engine.navigate(h.startToken, 'outline')}
+                    onClick={() => handleItemClick(h)}
                   >
                     <span class="nova-outline-item-title">{h.title}</span>
                     <span class="nova-outline-item-eta">

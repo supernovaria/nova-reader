@@ -271,6 +271,25 @@ describe('bar and feedback (S4)', () => {
     expect(viewport.hasAttribute('data-nova-blink')).toBe(false);
   });
 
+  it('the one-time blink hint goes away after the engine clears the nudge, and never comes back', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    updateSettings({ blinkNudgeFadeOutMs: 250, blinkNudgeHoldMs: 400, blinkNudgeFadeInMs: 250 });
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    resetBlinkHintForTests(false);
+    setNudge(engine, { seq: 11, kind: 'blink', holdMs: 900 });
+    await vi.advanceTimersByTimeAsync(110);
+    expect(container.querySelector('.nova-blink-hint.is-on')).not.toBeNull();
+    // The engine drops the blink when it ends: this used to cancel the hint's hide timer
+    (engine as unknown as { _nudge: { value: NudgeEvent | null } })._nudge.value = null;
+    await vi.advanceTimersByTimeAsync(110);
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(container.querySelector('.nova-blink-hint.is-on')).toBeNull();
+    // Later blinks do not show it again
+    setNudge(engine, { seq: 12, kind: 'blink', holdMs: 900 });
+    await vi.advanceTimersByTimeAsync(110);
+    expect(container.querySelector('.nova-blink-hint.is-on')).toBeNull();
+  });
+
   it('blink nudge in the flash style lightens the reading area and clears', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     updateSettings({ blinkNudgeStyle: 'flash' });

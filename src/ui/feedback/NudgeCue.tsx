@@ -38,6 +38,17 @@ export function NudgeCue(props: NudgeCueProps) {
   const [holding, setHolding] = useState(false);
   const restRef = useRef<NudgeEvent | null>(null);
   restRef.current = rest;
+  /** How long the one-time hint stays up once shown */
+  const hintMsRef = useRef(0);
+
+  // The hint hides on its own timer: the blink effect below is cleaned up as soon as the
+  // engine clears the nudge (when the blink ends), which is before the hint is due to go,
+  // so a timer owned by that effect was cancelled and the hint stayed on for good.
+  useEffect(() => {
+    if (!hintOn) return;
+    const t = setTimeout(() => setHintOn(false), hintMsRef.current);
+    return () => clearTimeout(t);
+  }, [hintOn]);
 
   // ---- Blink ----
   useEffect(() => {
@@ -74,10 +85,9 @@ export function NudgeCue(props: NudgeCueProps) {
       viewport.removeAttribute('data-nova-blink-style');
     }, out + hold + back);
 
-    let t3: ReturnType<typeof setTimeout> | null = null;
     const showHint = () => {
+      hintMsRef.current = out + hold + back + 1600;
       setHintOn(true);
-      t3 = setTimeout(() => setHintOn(false), out + hold + back + 1600);
       void writeUiState({ blinkHintSeen: true });
     };
     if (blinkHintSeen === false) {
@@ -96,7 +106,6 @@ export function NudgeCue(props: NudgeCueProps) {
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
-      if (t3) clearTimeout(t3);
       viewport.removeAttribute('data-nova-blink');
       viewport.removeAttribute('data-nova-blink-style');
     };

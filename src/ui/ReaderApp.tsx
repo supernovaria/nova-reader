@@ -557,6 +557,7 @@ export function ReaderApp(props: ReaderAppProps) {
       data-nova-theme={resolvedTheme}
       data-nova-surface={surface}
       data-nova-calm={calm ? 'true' : undefined}
+      data-nova-mode={mode}
       data-nova-touch={settings.touchGestures && mode !== 'prose' ? 'paced' : undefined}
       style={shellStyle}
     >

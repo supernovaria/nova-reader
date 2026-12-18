@@ -5,6 +5,7 @@
   z-index: var(--nova-z-card);
   width: min(360px, calc(100vw - 24px));
   max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
   overflow-y: auto;
   padding: var(--nova-space-4) var(--nova-space-6) var(--nova-space-5);
   border: 1px solid transparent;

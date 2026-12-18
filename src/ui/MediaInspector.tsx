@@ -1,84 +1,160 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { safeImageUrl } from '../shared/safe-url';
 import type { IReaderEngine } from '../shared/types';
+import { clampPan, doubleTapTransform, FITTED, pinchTransform, zoomAt, type Point, type ZoomState } from './media-zoom';
+
+/** Two taps this close in time and space make a double tap */
+const DOUBLE_TAP_MS = 320;
+const DOUBLE_TAP_PX = 30;
+/** A touch that travels less than this is a tap, not a pan */
+const TAP_SLOP_PX = 10;
 
 export function MediaInspector({ engine }: { engine: IReaderEngine }) {
   const block = engine.activeMediaBlock.value;
 
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [view, setView] = useState<ZoomState>(FITTED);
   const [copied, setCopied] = useState(false);
+  const viewRef = useRef<ZoomState>(FITTED);
+  viewRef.current = view;
+  const viewportRef = useRef<HTMLDivElement>(null);
 
-  const dragRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-  }>({ active: false, startX: 0, startY: 0, originX: 0, originY: 0 });
+  /** Active pointers on the image (client coordinates) */
+  const pointersRef = useRef(new Map<number, { x: number; y: number; type: string }>());
+  /** The gesture in progress: one-pointer pan or two-pointer pinch, from its start state */
+  const gestureRef = useRef<
+    | { kind: 'pan'; start: ZoomState; from: Point; moved: boolean }
+    | { kind: 'pinch'; start: ZoomState; mid: Point; dist: number }
+    | null
+  >(null);
+  const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
+  /** The last press was a finger: the browser's own dblclick after a double tap is ignored */
+  const lastPointerTypeRef = useRef('mouse');
 
   useEffect(() => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    setView(FITTED);
     setCopied(false);
-    dragRef.current.active = false;
+    pointersRef.current.clear();
+    gestureRef.current = null;
+    lastTapRef.current = null;
   }, [block]);
 
   if (!block) return null;
 
-  const resetZoom = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+  const zoom = view.zoom;
+  const pan = view.pan;
+
+  /** Viewport size and a client point relative to the viewport centre */
+  const geometry = () => {
+    const el = viewportRef.current;
+    const r = el?.getBoundingClientRect();
+    const width = r?.width || 1;
+    const height = r?.height || 1;
+    const cx = (r?.left ?? 0) + width / 2;
+    const cy = (r?.top ?? 0) + height / 2;
+    return { size: { width, height }, rel: (x: number, y: number): Point => ({ x: x - cx, y: y - cy }) };
   };
 
+  const resetZoom = () => setView(FITTED);
+
   const stepZoom = (delta: number) => {
-    setZoom((prev) => {
-      const next = Math.max(1, Math.min(6, Number((prev + delta).toFixed(2))));
-      if (next <= 1) {
-        setPan({ x: 0, y: 0 });
-      }
-      return next;
-    });
+    const { size } = geometry();
+    const cur = viewRef.current;
+    setView(zoomAt(cur, Number((cur.zoom + delta).toFixed(2)), { x: 0, y: 0 }, size));
   };
 
   const handleImageWheel = (e: WheelEvent) => {
     e.preventDefault();
     const factor = e.ctrlKey ? -e.deltaY * 0.015 : -e.deltaY * 0.004;
     const step = factor !== 0 ? factor : e.deltaY < 0 ? 0.25 : -0.25;
-    setZoom((prev) => {
-      const next = Math.max(1, Math.min(6, Number((prev + step).toFixed(2))));
-      if (next <= 1) {
-        setPan({ x: 0, y: 0 });
-      }
-      return next;
-    });
+    const { size, rel } = geometry();
+    const cur = viewRef.current;
+    setView(zoomAt(cur, Number((cur.zoom + step).toFixed(2)), rel(e.clientX, e.clientY), size));
+  };
+
+  /** Start a pan with one pointer or a pinch with two, from the current view */
+  const beginGesture = () => {
+    const pts = [...pointersRef.current.values()];
+    const { rel } = geometry();
+    if (pts.length >= 2) {
+      const [a, b] = pts;
+      gestureRef.current = {
+        kind: 'pinch',
+        start: viewRef.current,
+        mid: rel((a.x + b.x) / 2, (a.y + b.y) / 2),
+        dist: Math.hypot(a.x - b.x, a.y - b.y),
+      };
+    } else if (pts.length === 1) {
+      gestureRef.current = { kind: 'pan', start: viewRef.current, from: { x: pts[0].x, y: pts[0].y }, moved: false };
+    } else {
+      gestureRef.current = null;
+    }
   };
 
   const handlePointerDown = (e: PointerEvent) => {
-    if (zoom <= 1) return;
+    lastPointerTypeRef.current = e.pointerType || 'mouse';
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // A mouse only drags a zoomed image; fingers can always pinch
+    if (e.pointerType === 'mouse' && viewRef.current.zoom <= 1) return;
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    dragRef.current = {
-      active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      originX: pan.x,
-      originY: pan.y,
-    };
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+    beginGesture();
   };
 
   const handlePointerMove = (e: PointerEvent) => {
-    if (!dragRef.current.active) return;
-    setPan({
-      x: dragRef.current.originX + (e.clientX - dragRef.current.startX),
-      y: dragRef.current.originY + (e.clientY - dragRef.current.startY),
+    const p = pointersRef.current.get(e.pointerId);
+    const g = gestureRef.current;
+    if (!p || !g) return;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    const { size, rel } = geometry();
+    if (g.kind === 'pinch') {
+      const [a, b] = [...pointersRef.current.values()];
+      if (!a || !b) return;
+      setView(
+        pinchTransform(g.start, g.mid, g.dist, rel((a.x + b.x) / 2, (a.y + b.y) / 2), Math.hypot(a.x - b.x, a.y - b.y), size),
+      );
+      return;
+    }
+    const dx = e.clientX - g.from.x;
+    const dy = e.clientY - g.from.y;
+    if (!g.moved && Math.hypot(dx, dy) < TAP_SLOP_PX && e.pointerType !== 'mouse') return;
+    g.moved = true;
+    if (g.start.zoom <= 1) return;
+    setView({
+      zoom: g.start.zoom,
+      pan: clampPan({ x: g.start.pan.x + dx, y: g.start.pan.y + dy }, g.start.zoom, size),
     });
   };
 
   const handlePointerUp = (e: PointerEvent) => {
-    if (!dragRef.current.active) return;
-    dragRef.current.active = false;
+    const p = pointersRef.current.get(e.pointerId);
+    if (!p) return;
+    const g = gestureRef.current;
+    pointersRef.current.delete(e.pointerId);
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+    // A finger tap (no pinch, no pan): two in quick succession toggle the zoom
+    if (e.type.toLowerCase() === 'pointerup' && e.pointerType !== 'mouse' && g?.kind === 'pan' && !g.moved) {
+      const now = Date.now();
+      const last = lastTapRef.current;
+      if (last && now - last.t < DOUBLE_TAP_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < DOUBLE_TAP_PX) {
+        lastTapRef.current = null;
+        const { size, rel } = geometry();
+        setView(doubleTapTransform(viewRef.current, rel(e.clientX, e.clientY), size));
+      } else {
+        lastTapRef.current = { t: now, x: e.clientX, y: e.clientY };
+      }
+    } else if (g?.kind === 'pinch') {
+      lastTapRef.current = null;
+    }
+    // A pinch that loses a finger carries on as a pan from where it is now
+    beginGesture();
+  };
+
+  const handleDblClick = (e: MouseEvent) => {
+    if (lastPointerTypeRef.current !== 'mouse') return;
+    const { size, rel } = geometry();
+    setView(doubleTapTransform(viewRef.current, rel(e.clientX, e.clientY), size));
   };
 
   const handleCopyCode = async (code: string) => {
@@ -167,13 +243,14 @@ export function MediaInspector({ engine }: { engine: IReaderEngine }) {
           {block.type === 'figure' && (
             <figure class="nova-media-figure">
               <div
+                ref={viewportRef}
                 class={zoom > 1 ? 'nova-media-img-viewport is-zoomed' : 'nova-media-img-viewport'}
                 onWheel={handleImageWheel}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
-                onDblClick={resetZoom}
+                onDblClick={handleDblClick}
               >
                 <img
                   src={safeImageUrl(block.src)}

@@ -680,6 +680,7 @@
   flex-direction: column;
   width: min(860px, 100%);
   max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
   border-radius: var(--nova-radius-panel);
   border: 1px solid var(--nova-border);
   background: var(--nova-bg-elevated);
@@ -851,6 +852,77 @@
 
 .nova-media-continue:hover {
   filter: brightness(1.06);
+}
+
+/* Phones and short windows: the figure viewer takes the whole screen and the image gets
+   all the room the header, caption and footer leave (pinch, pan and double tap zoom) */
+@media (max-width: 640px), (max-height: 560px) {
+  .nova-media-backdrop {
+    padding: 0;
+  }
+
+  .nova-media-card {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+  }
+
+  .nova-media-header {
+    padding: 6px 10px;
+    padding-top: calc(6px + env(safe-area-inset-top, 0px));
+  }
+
+  .nova-media-body {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+  }
+
+  .nova-media-figure {
+    flex: 1 1 auto;
+    min-height: 0;
+    gap: 6px;
+  }
+
+  .nova-media-figure .nova-media-img-viewport {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+    border-radius: 0;
+  }
+
+  .nova-media-figure .nova-media-img-viewport img {
+    max-height: 100%;
+  }
+
+  .nova-media-caption {
+    flex: 0 1 auto;
+    max-height: 28%;
+    overflow-y: auto;
+    padding: 0 12px;
+    font-size: var(--nova-text-sm);
+  }
+
+  .nova-media-code-pre,
+  .nova-media-table-wrap,
+  .nova-media-math {
+    margin: 10px;
+  }
+
+  .nova-media-footer {
+    justify-content: flex-end;
+    padding: 6px 10px;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (pointer: coarse) {
+  .nova-media-icon-btn {
+    min-width: 40px;
+    min-height: 36px;
+  }
 }
 
 /* While dragging the line width, overlays follow the reflow instantly (no glide) */

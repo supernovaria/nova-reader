@@ -19,6 +19,9 @@
 .nova-reader-shell[data-nova-surface="window"],
 .nova-reader-shell[data-nova-surface="sidepanel"] {
   height: 100vh;
+  /* The visible viewport: on a phone 100vh is the height with the browser's toolbars
+     hidden, which put the bottom bar behind them */
+  height: 100dvh;
 }
 
 .nova-reader-shell *,
@@ -1541,4 +1544,45 @@
 .nova-outline-unread-toggle:focus-visible {
   border-color: var(--nova-orp);
   color: var(--nova-accent-text);
+}
+
+/* Touch-only devices (no fine pointer, no hover: phones, tablets without a trackpad):
+   keyboard hints mean nothing there. A touch laptop keeps them (its primary pointer is
+   fine). */
+@media (hover: none) and (pointer: coarse) {
+  .nova-kbd-hint,
+  .nova-key-caps,
+  .nova-palette-esc,
+  .nova-media-hint {
+    display: none !important;
+  }
+}
+
+/* RSVP on a phone (narrow, or touch only): the reader looks at one word in the middle,
+   and the faded outline rail beside it is just clutter on a small screen. While calm it
+   goes away completely (and takes no taps); a tap that wakes the chrome brings it back.
+   Desktop keeps the faint rail. */
+@media (max-width: 640px), (hover: none) and (pointer: coarse) {
+  .nova-reader-shell[data-nova-mode="rsvp"] .nova-outline-rail {
+    transition: opacity var(--nova-dur-slow) var(--nova-ease-out), visibility 0s linear 0s;
+  }
+
+  .nova-reader-shell[data-nova-mode="rsvp"][data-nova-calm="true"] .nova-outline-rail:not(.is-expanded) {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity var(--nova-dur-slow) var(--nova-ease-out), visibility 0s linear var(--nova-dur-slow);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nova-reader-shell[data-nova-mode="rsvp"] .nova-outline-rail {
+    transition: none !important;
+  }
+}
+
+/* Phones draw the browser's own toolbar or the home indicator over the bottom of the
+   page: keep the controls above it (web.html sets viewport-fit=cover) */
+.nova-control-bar {
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
 }

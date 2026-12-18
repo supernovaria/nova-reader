@@ -233,6 +233,16 @@ close (fixed).
   properties.
 - Hover cards, footnote/citation/figure previews: one layer (`src/ui/cards/HoverCardLayer.tsx`)
   listening on the root; the stages only mark trigger elements.
+- **Phones:** size to the viewport with `100dvh` (after a `100vh` fallback); on Android `100vh` and
+  `height: 100%` on `html` are the toolbar-hidden height, which hid the bottom bar behind Edge's
+  toolbar. A tap also fires emulated `mouseenter` and focus, with no `mouseleave` to undo them:
+  anything opened on hover/focus needs a touch path (see `OutlineRail`). Keyboard hints hide under
+  `(hover: none) and (pointer: coarse)`.
+- **Timers that must outlive an effect** (e.g. "hide this hint in 2 s") get their own effect keyed
+  on the state they reset; the blink hint's timer lived in the nudge effect, whose cleanup ran when
+  the engine cleared the nudge, so the hint never hid.
+- jsdom has no `onpointer*` properties, so Preact listens for `PointerDown` (camel case) there;
+  tests dispatch that name (see `tests/media-zoom.test.tsx`).
 
 ## Working with agents on this repo
 

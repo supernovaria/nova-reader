@@ -215,8 +215,12 @@ describe('RSVP cue rendering', () => {
       meta: { sourceType: 'markdown', title: 'H' },
       footnotes: {},
       blocks: [
+        { type: 'heading', level: 1, inlines: [{ text: 'Top', flags: TokenFlag.None }] },
+        { type: 'paragraph', inlines: [{ text: 'Intro words.', flags: TokenFlag.None }] },
         { type: 'heading', level: 2, inlines: [{ text: 'Side Effects', flags: TokenFlag.None }] },
         { type: 'paragraph', inlines: [{ text: 'Body text.', flags: TokenFlag.None }] },
+        { type: 'heading', level: 6, inlines: [{ text: 'Deepest', flags: TokenFlag.None }] },
+        { type: 'paragraph', inlines: [{ text: 'Tail words.', flags: TokenFlag.None }] },
       ],
     };
     const doc = assembleDocument(raw);
@@ -230,6 +234,9 @@ describe('RSVP cue rendering', () => {
     expect(container.querySelector<HTMLElement>('.nova-word-orp')!.style.fontWeight).toBe('600');
     await at(doc, 'Body');
     expect(container.querySelector<HTMLElement>('.nova-word-orp')!.style.fontWeight).toBe('');
+    // Levels are relative to the document: h1, h2, h6 present -> #, ##, ###
+    await at(doc, 'Deepest');
+    expect(container.querySelector('.nova-rsvp-heading-badge')?.textContent).toBe('###');
   });
 
   it('pivot offset moves the red letter', async () => {

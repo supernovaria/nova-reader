@@ -26,6 +26,11 @@
         overflow: hidden;
         background: #faf9f6;
       }
+      /* The visible viewport on phones (100% follows the toolbar-hidden height there) */
+      body,
+      #app {
+        height: 100dvh;
+      }
       @media (prefers-color-scheme: dark) {
         html,
         body {

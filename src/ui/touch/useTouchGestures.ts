@@ -95,8 +95,10 @@ export function useTouchGestures(options: TouchGestureOptions): void {
         swallowClick();
         return;
       }
-      // Reader (or gestures off): a word takes the click as usual; elsewhere the chrome toggles
+      // Reader (or gestures off): a word takes the click as usual, and so does a figure
+      // (it opens the figure viewer); elsewhere the chrome toggles
       if (o.wordAt(x, y)) return;
+      if (typeof el.closest === 'function' && el.closest('.nova-figure')) return;
       o.setWake(o.calm);
       swallowClick();
     };

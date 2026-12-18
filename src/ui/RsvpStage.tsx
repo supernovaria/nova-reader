@@ -4,6 +4,7 @@ import { getTokenDelayMs } from '../engine/timing';
 import { splitMathToken } from '../shared/math-render';
 import { TokenFlag, type StageProps, type Token } from '../shared/types';
 import { CUE_SCALE, cueLift, measureContext, shiftPivot, type CueKind } from './rsvp/cues';
+import { headingDepths, headingMark } from './rsvp/heading-mark';
 import { pieceOrp, pieceShares, planLongWord, type LongWordPlan } from './rsvp/long-word';
 
 export interface RsvpStageProps extends StageProps {
@@ -93,6 +94,11 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
   const doc = engine.doc.value;
   const chunk = engine.activeChunk.value;
   const block = engine.activeBlock.value;
+  // Heading badge depth relative to the levels this document uses (computed once per doc)
+  const headingLevels = useMemo(
+    () => headingDepths((doc?.blocks ?? []).flatMap((b) => (b.type === 'heading' ? [b.level] : []))),
+    [doc],
+  );
   const currentIndex = engine.currentIndex.value;
   const settings = engine.settings.value;
   const playing = engine.playing.value;
@@ -149,7 +155,7 @@ export function RsvpStage({ engine, compact }: RsvpStageProps) {
   // Cues left of the word: heading marker, then every open delimiter in nesting order
   const leftCues: CueSpec[] = [];
   if (block?.type === 'heading') {
-    leftCues.push({ key: 'heading', text: '#'.repeat(block.level), kind: 'mid', cls: 'nova-rsvp-heading-badge' });
+    leftCues.push({ key: 'heading', text: headingMark(block.level, headingLevels), kind: 'mid', cls: 'nova-rsvp-heading-badge' });
   }
   const openers = primaryToken ? primaryToken.cueContext ?? primaryToken.parenContext : [];
   openers.forEach((ch, i) => {

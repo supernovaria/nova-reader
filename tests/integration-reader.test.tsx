@@ -442,6 +442,48 @@ describe('ReaderApp full integration', () => {
     expect(engine.activeHeadingIndex.value).toBe(targetHeading.headingIndex);
   });
 
+  it('OutlineRail on touch: a tap opens the outline (no jump, no ghost hover), a row jumps and closes, a press outside closes', async () => {
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+    const rail = container.querySelector('.nova-outline-rail')!;
+    const start = engine.currentIndex.value;
+    const tick = container.querySelectorAll<HTMLButtonElement>('.nova-outline-tick');
+    const touchDown = (el: Element) => {
+      // jsdom has no onpointerdown, so Preact listens for 'PointerDown'
+      const e = new MouseEvent('PointerDown', { bubbles: true });
+      Object.defineProperty(e, 'pointerType', { value: 'touch' });
+      el.dispatchEvent(e);
+    };
+    touchDown(tick[tick.length - 1]);
+    // The browser's emulated mouse events and focus for that tap
+    rail.dispatchEvent(new MouseEvent('mouseenter'));
+    tick[tick.length - 1].focus();
+    await flushUi();
+    expect(rail.classList.contains('is-expanded')).toBe(false);
+    tick[tick.length - 1].click();
+    await flushUi();
+    expect(rail.classList.contains('is-expanded')).toBe(true);
+    expect(engine.currentIndex.value).toBe(start);
+
+    // A row jumps and closes the card
+    const items = container.querySelectorAll<HTMLButtonElement>('.nova-outline-item');
+    const target = doc.headings[doc.headings.length - 1];
+    touchDown(items[items.length - 1]);
+    items[items.length - 1].click();
+    await flushUi();
+    expect(engine.currentIndex.value).toBe(target.startToken);
+    expect(rail.classList.contains('is-expanded')).toBe(false);
+
+    // Open again, then a press elsewhere closes it
+    await new Promise((r) => setTimeout(r, 850));
+    rail.dispatchEvent(new MouseEvent('mouseenter'));
+    await flushUi();
+    expect(rail.classList.contains('is-expanded')).toBe(true);
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    await flushUi();
+    expect(rail.classList.contains('is-expanded')).toBe(false);
+  });
+
   it('adjusts rsvpFontSize by -/+4 when RSVP is visible and proseFontSize by -/+1 when Prose is visible via [ and ]', async () => {
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     await flushUi();
