@@ -1163,7 +1163,7 @@ a.nova-jump-flash {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Paced modes: sideways swipes change speed, so only vertical panning (and zoom) stay native */
+/* Paced modes: sideways drags scrub words (paused), so only vertical panning (and zoom) stay native */
 [data-nova-touch='paced'] .nova-prose-scroller {
   touch-action: pan-y pinch-zoom;
 }

@@ -241,6 +241,15 @@ close (fixed).
 - **Timers that must outlive an effect** (e.g. "hide this hint in 2 s") get their own effect keyed
   on the state they reset; the blink hint's timer lived in the nudge effect, whose cleanup ran when
   the engine cleared the nudge, so the hint never hid.
+- **Touch gesture map (paced modes, `src/ui/touch/gesture.ts`):** RSVP word area: drag up/down =
+  speed ratchet (one `wpmStep` per 30 px per stroke, readout above the word); playing: tap toggles,
+  hold peeks; paused: side thirds step a word (hold repeats, gently accelerating), centre third plays,
+  sideways drag scrubs (40 px per word). A tap on the RSVP word pauses *in place*. Guided keeps
+  vertical scrolling. Overlays and indicators never sit on the reading text. Touch hints retire after
+  2 uses (`src/ui/feedback/hints.ts`).
+- **Phone layout** (`src/ui/phone/`): touch-only devices only (`PHONE_NEEDS_TOUCH`); bottom row
+  (mode chip, play, WPM) with a pull-up sheet, one-line top band that fades when calm, slim bars and
+  side captions in landscape.
 - jsdom has no `onpointer*` properties, so Preact listens for `PointerDown` (camel case) there;
   tests dispatch that name (see `tests/media-zoom.test.tsx`).
 
