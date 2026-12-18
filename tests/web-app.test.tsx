@@ -268,9 +268,12 @@ describe('shared links', () => {
       await act(async () => {
         render(<WebApp shared={{ input: 'https://example.com/post' }} />, host);
       });
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 30));
-      });
+      // Poll instead of a fixed wait: under a loaded full run the fetch can start late
+      for (let i = 0; i < 100 && !(fetchSpy.mock.calls.length && host.querySelector('.nw-status')); i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 20));
+        });
+      }
       expect(fetchSpy).toHaveBeenCalled();
       expect(String((fetchSpy.mock.calls[0] as unknown[])[0])).toContain('example.com');
       expect(host.textContent).not.toContain('Read this page from');
