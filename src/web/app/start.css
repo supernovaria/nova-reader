@@ -110,7 +110,7 @@
 .nw-btn.nw-pri {
   background: var(--nova-orp);
   border-color: var(--nova-orp);
-  color: #fff;
+  color: var(--nova-on-red);
 }
 .nw-btn.nw-pri:hover:not(:disabled) {
   opacity: 0.92;
@@ -262,7 +262,9 @@
   align-items: center;
   flex-wrap: wrap;
 }
-.nw-play {
+/* .nw-root-scoped: `.nw-root button { color: inherit }` would otherwise win and paint
+   the label in the page's text colour (black on red in the light theme) */
+.nw-root .nw-play {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -271,7 +273,7 @@
   border-radius: var(--nova-radius-play);
   border: 0;
   background: var(--nova-orp);
-  color: #fff;
+  color: var(--nova-on-red);
   font-weight: 700;
   cursor: pointer;
   font-size: var(--nova-text-md);
@@ -348,7 +350,7 @@
 .nw-err {
   margin: -10px 0 0;
   padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--nova-orp) 45%, var(--nova-border));
+  border: 1px solid var(--nova-orp);
   border-radius: var(--nova-radius-panel);
   background: var(--nova-bg-elevated);
   font-size: var(--nova-text-sm);
@@ -601,7 +603,9 @@
     font-size: 16px;
     padding: 10px 12px 10px 16px;
   }
-  .nw-go .nw-play {
+  .nw-go /* .nw-root-scoped: `.nw-root button { color: inherit }` would otherwise win and paint
+   the label in the page's text colour (black on red in the light theme) */
+.nw-root .nw-play {
     flex: 1;
   }
   .nw-ar {

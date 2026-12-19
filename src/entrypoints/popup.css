@@ -129,7 +129,7 @@ body {
   border-radius: var(--nova-radius-xs);
   border: none;
   background: var(--nova-orp);
-  color: var(--nova-bg-elevated);
+  color: var(--nova-on-red);
   font-family: inherit;
   font-size: var(--nova-text-md);
   font-weight: var(--nova-weight-bold);

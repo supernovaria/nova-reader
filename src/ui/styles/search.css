@@ -6,7 +6,7 @@
 }
 
 ::highlight(nova-search-active) {
-  background-color: color-mix(in srgb, var(--nova-orp) 24%, transparent);
+  background-color: var(--nova-red-wash);
   color: var(--nova-hl-word-fg);
   text-decoration: underline 2px var(--nova-orp);
 }

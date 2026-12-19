@@ -15,12 +15,12 @@
   --nova-text-muted: #5c5953;
   --nova-text-faint: #8e8a82;
 
-  /* Accents & Highlights */
-  --nova-orp: #d9383a;
-  --nova-focus-line: rgba(217, 56, 58, 0.72);
-  --nova-hl-word-bg: rgba(217, 56, 58, 0.16);
-  --nova-hl-word-fg: #9c1f21;
-  --nova-hl-sentence-bg: rgba(217, 56, 58, 0.06);
+  /* Accents & Highlights. One red in every theme (the logo red, --nova-red, set below);
+     the only other red is the wash, one value for the light themes and one for the dark */
+  --nova-red-wash: rgba(230, 57, 70, 0.12);
+  --nova-hl-word-bg: var(--nova-red-wash);
+  --nova-hl-word-fg: var(--nova-text);
+  --nova-hl-sentence-bg: var(--nova-red-wash);
   --nova-hl-saved-bg: rgba(245, 196, 67, 0.34);
 
   /* Dynamic Typography */
@@ -49,11 +49,10 @@
   --nova-text-muted: #675742;
   --nova-text-faint: #92816a;
 
-  --nova-orp: #b83227;
-  --nova-focus-line: rgba(184, 50, 39, 0.72);
-  --nova-hl-word-bg: rgba(184, 50, 39, 0.16);
-  --nova-hl-word-fg: #841e16;
-  --nova-hl-sentence-bg: rgba(184, 50, 39, 0.07);
+  --nova-red-wash: rgba(230, 57, 70, 0.12);
+  --nova-hl-word-bg: var(--nova-red-wash);
+  --nova-hl-word-fg: var(--nova-text);
+  --nova-hl-sentence-bg: var(--nova-red-wash);
   --nova-hl-saved-bg: rgba(218, 165, 32, 0.30);
 }
 
@@ -70,15 +69,11 @@
   --nova-text-muted: #a8a49c;
   --nova-text-faint: #73706a;
 
-  --nova-orp: #ff6b6b;
-  --nova-focus-line: rgba(255, 107, 107, 0.78);
-  --nova-hl-word-bg: rgba(255, 107, 107, 0.22);
-  --nova-hl-word-fg: #ffd5d5;
-  /* Pill: a deeper red than the ORP letter so white text stays readable (5.1:1);
-     the sentence wash is a neutral lift rather than a red tint */
-  --nova-pill-bg: #bf443d;
-  --nova-pill-fg: #ffffff;
-  --nova-hl-sentence-bg: rgba(255, 255, 255, 0.065);
+  /* Stronger alpha than the light themes so the wash reads on a dark page */
+  --nova-red-wash: rgba(230, 57, 70, 0.2);
+  --nova-hl-word-bg: var(--nova-red-wash);
+  --nova-hl-word-fg: var(--nova-text);
+  --nova-hl-sentence-bg: var(--nova-red-wash);
   --nova-hl-saved-bg: rgba(234, 179, 8, 0.26);
 }
 
@@ -95,13 +90,10 @@
   --nova-text-muted: #9e9b93;
   --nova-text-faint: #66635c;
 
-  --nova-orp: #ff6b6b;
-  --nova-focus-line: rgba(255, 107, 107, 0.82);
-  --nova-hl-word-bg: rgba(255, 107, 107, 0.24);
-  --nova-hl-word-fg: #ffe0e0;
-  --nova-pill-bg: #bf443d;
-  --nova-pill-fg: #ffffff;
-  --nova-hl-sentence-bg: rgba(255, 255, 255, 0.065);
+  --nova-red-wash: rgba(230, 57, 70, 0.2);
+  --nova-hl-word-bg: var(--nova-red-wash);
+  --nova-hl-word-fg: var(--nova-text);
+  --nova-hl-sentence-bg: var(--nova-red-wash);
   --nova-hl-saved-bg: rgba(234, 179, 8, 0.28);
 }
 
@@ -151,8 +143,17 @@
   --nova-dur-flash: 1600ms;
   --nova-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --nova-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  /* Active state everywhere: red outline, slightly reddish text, transparent */
-  --nova-accent-text: color-mix(in srgb, var(--nova-orp) 65%, var(--nova-text));
+  /* The one red (the logo's), the same in every theme: fills (with white text on them),
+     the RSVP letter, outlines, the focus line and active text. Washes use --nova-red-wash. */
+  --nova-red: #e63946;
+  --nova-on-red: #ffffff;
+  /* Role names kept for existing rules; --nova-orp is overridden by the custom ORP colour */
+  --nova-orp: var(--nova-red);
+  --nova-focus-line: var(--nova-red);
+  --nova-pill-bg: var(--nova-red);
+  --nova-pill-fg: var(--nova-on-red);
+  /* Active state everywhere: red outline, red text, transparent */
+  --nova-accent-text: var(--nova-red);
 
   --nova-shadow-1: 0 1px 3px color-mix(in srgb, var(--nova-bg-backdrop) 30%, transparent);
   --nova-shadow-2: 0 12px 32px color-mix(in srgb, var(--nova-bg-backdrop) 52%, transparent);

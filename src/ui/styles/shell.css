@@ -270,7 +270,7 @@
   padding: 0 4px;
   border-radius: var(--nova-radius-pill);
   background: var(--nova-orp);
-  color: var(--nova-bg-elevated);
+  color: var(--nova-on-red);
   font-size: var(--nova-text-2xs);
   font-weight: var(--nova-weight-bold);
   line-height: 1;
@@ -542,7 +542,7 @@
   border-radius: var(--nova-radius-play);
   border: none;
   background: var(--nova-orp);
-  color: var(--nova-bg-elevated);
+  color: var(--nova-on-red);
   cursor: pointer;
   transition: transform var(--nova-dur-fast) var(--nova-ease-out), opacity var(--nova-dur-fast) var(--nova-ease-out);
 }
@@ -699,7 +699,7 @@
   border-radius: var(--nova-radius-control);
   border: none;
   background: var(--nova-orp);
-  color: var(--nova-bg-elevated);
+  color: var(--nova-on-red);
   font-family: inherit;
   font-size: var(--nova-text-sm);
   font-weight: var(--nova-weight-semibold);
@@ -1058,7 +1058,7 @@
   border-radius: var(--nova-radius-control);
   border: none;
   background: var(--nova-orp);
-  color: var(--nova-bg-elevated);
+  color: var(--nova-on-red);
   font-family: inherit;
   font-size: var(--nova-text-md);
   font-weight: var(--nova-weight-semibold);

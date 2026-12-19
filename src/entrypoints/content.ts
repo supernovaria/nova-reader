@@ -157,7 +157,7 @@ async function openOverlay(
     const themed = mountEl.querySelector('[data-nova-theme]') ?? mountEl;
     const css = getComputedStyle(themed);
     const tok = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
-    const accent = tok('--nova-orp', '#d9383a');
+    const accent = tok('--nova-orp', '#e63946');
     const surface = tok('--nova-bg-elevated', '#ffffff');
     const ink = tok('--nova-text', '#1c1b19');
     render(null, mountEl);

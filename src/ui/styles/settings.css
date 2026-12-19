@@ -315,7 +315,7 @@
 }
 
 .nova-set-hit {
-  background: color-mix(in srgb, var(--nova-orp) 18%, transparent);
+  background: var(--nova-red-wash);
   color: inherit;
   border-radius: 2px;
 }
@@ -953,7 +953,7 @@
   color: var(--nova-text-faint);
 }
 .nova-keyhelp td.is-focus {
-  background: color-mix(in srgb, var(--nova-orp) 4%, transparent);
+  background: var(--nova-red-wash);
 }
 /* Actions with a binding in the focused mode are red; the rest recede. Keys stay neutral. */
 .nova-keyhelp td.nova-keyhelp-action {

@@ -202,7 +202,7 @@ export function ColorField(props: {
         type="color"
         aria-label={props.label}
         disabled={props.disabled}
-        value={!isNone && props.value ? props.value : '#d9383a'}
+        value={!isNone && props.value ? props.value : '#e63946'}
         onInput={(e) => props.onChange((e.currentTarget as HTMLInputElement).value)}
       />
       {hasNone && (

@@ -19,7 +19,7 @@
 }
 
 ::highlight(nova-search-active) {
-  background-color: color-mix(in srgb, var(--nova-orp) 30%, transparent);
+  background-color: var(--nova-red-wash);
 }
 
 /* Dim asides: text in parentheses / quotes / dash asides, deeper nesting fainter.
@@ -36,7 +36,7 @@
 
 /* Where a view-only jump landed (search hit, sentence), briefly */
 ::highlight(nova-peek-target) {
-  background-color: color-mix(in srgb, var(--nova-orp) 18%, transparent);
+  background-color: var(--nova-red-wash);
 }
 
 /* ============================================================================
@@ -166,13 +166,13 @@
   position: absolute;
   top: 0;
   left: 0;
-  color: var(--nova-pill-fg, #fff);
+  color: var(--nova-pill-fg);
   transition: transform 70ms ease-out;
   will-change: transform;
 }
 
 .nova-word-pill-ink * {
-  color: var(--nova-pill-fg, #fff) !important;
+  color: var(--nova-pill-fg) !important;
   background: transparent !important;
   opacity: 1 !important;
   text-decoration-color: currentColor;
@@ -215,7 +215,7 @@
   width: var(--nova-line-bar-w, 4px);
   /* elliptical radii: as wide as the bar, taller than it, so the cap is soft, not a pill */
   border-radius: var(--nova-line-bar-w, 4px) 0 0 var(--nova-line-bar-w, 4px) / 7px 0 0 7px;
-  background: color-mix(in srgb, var(--nova-orp) 70%, transparent);
+  background: var(--nova-orp);
 }
 
 /* "Band" style: the wash alone, with rounded corners all round */
@@ -848,7 +848,7 @@
   border-radius: var(--nova-radius-control);
   border: 1px solid transparent;
   background: var(--nova-orp);
-  color: var(--nova-bg-elevated);
+  color: var(--nova-on-red);
   font-family: var(--nova-font-active);
   font-size: var(--nova-text-md);
   font-weight: var(--nova-weight-semibold);
@@ -1022,8 +1022,8 @@
 @keyframes nova-jump-flash {
   0%,
   35% {
-    background-color: color-mix(in srgb, var(--nova-orp) 18%, transparent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--nova-orp) 60%, transparent);
+    background-color: var(--nova-red-wash);
+    box-shadow: 0 0 0 2px var(--nova-red-wash);
   }
   100% {
     background-color: transparent;

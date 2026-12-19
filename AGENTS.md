@@ -206,6 +206,12 @@ close (fixed).
   the descriptors. `rsvpFontFamily` ('same' by default) sets `--nova-font-rsvp`.
 - Design tokens are in `src/ui/styles/tokens.css`: corner roles, type scale, weights, spacing,
   durations / easings, three shadows, named z-index layers (`--nova-z-*`), `--nova-accent-text`.
+- **One red.** Every red role (fills, the RSVP letter, word pill, outlines, focus line, active
+  text, progress) is the logo red `--nova-red` (#e63946) in every theme, with `--nova-on-red`
+  (white) for text on it. The only other red is `--nova-red-wash` (one alpha for light/sepia, one
+  for dark/oled) for washes and soft highlights. Never add a per-theme red or a `color-mix` of the
+  red; a button on red must set `color: var(--nova-on-red)` with enough specificity to beat
+  `button { color: inherit }` resets.
   Use them for new UI instead of literals. Reading overlays (word pill, line band) keep their own
   tuned motion.
 

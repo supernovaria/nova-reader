@@ -206,7 +206,7 @@
     box-shadow: 0 0 0 0 transparent;
   }
   35% {
-    box-shadow: 0 0 10px 1px color-mix(in srgb, var(--nova-orp) 80%, transparent);
+    box-shadow: 0 0 10px 1px var(--nova-orp);
   }
   100% {
     box-shadow: 0 0 0 0 transparent;
