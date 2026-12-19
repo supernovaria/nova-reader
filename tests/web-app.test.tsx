@@ -211,13 +211,13 @@ describe('StartScreen', () => {
     host.remove();
   });
 
-  it('shows speed and Hide citations as quick settings, wired to the settings patch', () => {
+  it('shows speed, Hide citations and the theme as quick settings, wired to the settings patch', () => {
     const onQuickChange = vi.fn();
     for (const lead of [null, { session: session('a', 'Lead doc'), progress: 0.1, leftMs: 1, info: null }]) {
       const host = document.createElement('div');
       document.body.append(host);
       act(() =>
-        render(<StartScreen {...base} lead={lead} quick={{ wpm: 300, wpmStep: 25, skipCitations: false }} onQuickChange={onQuickChange} />, host),
+        render(<StartScreen {...base} lead={lead} quick={{ wpm: 300, wpmStep: 25, skipCitations: false, theme: 'system' }} onQuickChange={onQuickChange} />, host),
       );
       const row = host.querySelector('.nw-quick') as HTMLElement;
       expect(row.querySelector('output')?.textContent).toBe('300 wpm');
@@ -225,6 +225,11 @@ describe('StartScreen', () => {
       expect(onQuickChange).toHaveBeenLastCalledWith({ wpm: 325 });
       act(() => (row.querySelector('[role="switch"]') as HTMLButtonElement).click());
       expect(onQuickChange).toHaveBeenLastCalledWith({ skipCitations: true });
+      const swatches = row.querySelectorAll<HTMLButtonElement>('.nova-simple-swatch');
+      expect(swatches.length).toBe(5);
+      expect(row.querySelector('[aria-checked="true"]')?.getAttribute('data-t')).toBe('system');
+      act(() => (row.querySelector('[data-t="dark"]') as HTMLButtonElement).click());
+      expect(onQuickChange).toHaveBeenLastCalledWith({ theme: 'dark' });
       onQuickChange.mockClear();
       act(() => render(null, host));
       host.remove();
@@ -283,6 +288,75 @@ describe('shared links', () => {
       act(() => render(null, host));
       host.remove();
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('start screen commands', () => {
+  it('filters by every word, runs with Enter and closes', async () => {
+    const { StartCommands, filterCommands } = await import('../src/web/app/StartCommands');
+    const dark = vi.fn();
+    const cmds = [
+      { id: 'a', label: 'Theme: Dark', keywords: 'appearance', run: dark },
+      { id: 'b', label: 'Theme: Light', keywords: 'appearance', run: vi.fn() },
+      { id: 'c', label: 'Reading stats', run: vi.fn() },
+    ];
+    expect(filterCommands(cmds, 'theme dar').map((c) => c.id)).toEqual(['a']);
+    expect(filterCommands(cmds, 'appearance').length).toBe(2);
+    expect(filterCommands(cmds, '').length).toBe(3);
+    const onClose = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    act(() => render(<StartCommands commands={cmds} onClose={onClose} />, host));
+    const input = host.querySelector('input') as HTMLInputElement;
+    act(() => {
+      input.value = 'dark';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelectorAll('.nova-palette-item').length).toBe(1);
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(dark).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+    act(() => render(null, host));
+    host.remove();
+  });
+
+  it('Ctrl+K opens the command list and the gear opens the Reading panel', async () => {
+    setPlatform(createWebPlatform());
+    const host = document.createElement('div');
+    document.body.append(host);
+    const settle = async (until: () => boolean) => {
+      for (let i = 0; i < 100 && !until(); i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 20));
+        });
+      }
+    };
+    try {
+      await act(async () => {
+        render(<WebApp />, host);
+      });
+      await settle(() => !!host.querySelector('.nw-top nav'));
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+      });
+      await settle(() => !!host.querySelector('[aria-label="Commands"][role="dialog"]'));
+      expect(host.querySelector('[role="dialog"][aria-label="Commands"]')).not.toBeNull();
+      expect(host.textContent).toContain('Theme: Dark');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      await act(async () => {
+        (host.querySelector('.nw-top nav [aria-label="Settings"]') as HTMLButtonElement).click();
+      });
+      await settle(() => !!host.querySelector('[aria-label="Reading settings"][role="dialog"]'));
+      expect(host.querySelector('[role="dialog"][aria-label="Reading settings"]')).not.toBeNull();
+      expect(host.querySelector('.nova-allset-sheet')).toBeNull();
+    } finally {
+      act(() => render(null, host));
+      host.remove();
     }
   });
 });

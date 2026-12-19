@@ -4,6 +4,18 @@
  * which saves the session).
  */
 import { useCallback, useEffect, useState } from 'preact/hooks';
+import { eventToChord, formatKey, keysFor, normalizeBinding } from '../../shared/keymap';
+import type { ActionId } from '../../shared/actions';
+import { MODE_LABELS } from '../../ui/settings/KeymapEditor';
+import { THEMES } from '../../ui/settings/SimplePanel';
+import type { StartCommand } from './StartCommands';
+import { descriptorFor } from '../../shared/setting-descriptors';
+
+const WPM_LIMITS = (() => {
+  const c = descriptorFor('wpm')?.control;
+  return c && (c.type === 'slider' || c.type === 'number') ? { min: c.min, max: c.max } : { min: 100, max: 1500 };
+})();
+const clampWpm = (v: number) => Math.min(WPM_LIMITS.max, Math.max(WPM_LIMITS.min, v));
 import { resolveTheme } from '../../shared/settings';
 import type { NovaDocument, ReaderMode, ReadingSession } from '../../shared/types';
 import { NOVA_VERSION } from '../../shared/version';
@@ -152,7 +164,7 @@ export function WebApp(props: WebAppProps) {
   const [openMode, setOpenMode] = useState<ReaderMode | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<StartError | null>(null);
-  const [panel, setPanel] = useState<'stats' | 'settings' | null>(null);
+  const [panel, setPanel] = useState<'stats' | 'settings' | 'reading' | 'commands' | null>(null);
   const [dragging, setDragging] = useState(false);
   const [library, reloadLibrary] = useLibrary(docId === null);
   const settings = settingsSignal.value;
@@ -162,6 +174,16 @@ export function WebApp(props: WebAppProps) {
   const panels = useLazy(loadPanels, panel !== null);
   const StatsView = panels.mod?.StatsView;
   const SettingsView = panels.mod?.SettingsView;
+  const SimplePanel = panels.mod?.SimplePanel;
+  const StartCommands = panels.mod?.StartCommands;
+  const keymap = keymapSignal.value;
+  /** The first key of an action as shown to the user ("Ctrl+K"), or '' */
+  const keyLabel = (id: ActionId) => {
+    const k = keysFor(id, keymap)[0];
+    return k ? formatKey(k) : '';
+  };
+  /** The gear: the small Reading panel, or All settings straight away when "Always open these" is on */
+  const showSettings = useCallback(() => setPanel(advancedSettings.value ? 'settings' : 'reading'), []);
 
   useEffect(() => loadSettingsUiState(), []);
 
@@ -296,6 +318,25 @@ export function WebApp(props: WebAppProps) {
     return () => removeEventListener('keydown', onKey);
   }, [panel]);
 
+  // Ctrl/⌘+K (the command list) and Ctrl/⌘+, (All settings) on the start screen, with the user's keys
+  useEffect(() => {
+    if (docId !== null) return;
+    const onKey = (e: KeyboardEvent) => {
+      const chord = eventToChord(e);
+      if (!chord) return;
+      const is = (id: ActionId) => keysFor(id, keymap).some((k) => normalizeBinding(k) === chord);
+      if (is('palette.open')) {
+        e.preventDefault();
+        setPanel((p) => (p === 'commands' ? null : 'commands'));
+      } else if (is('settings.open')) {
+        e.preventDefault();
+        setPanel('settings');
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [docId, keymap]);
+
   if (docId !== null) {
     const ReaderView = reader.mod?.ReaderView;
     return (
@@ -334,6 +375,68 @@ export function WebApp(props: WebAppProps) {
   }));
   const theme = resolveTheme(settings.theme, dark, settings.customThemeBg);
 
+  const commands: StartCommand[] = [];
+  const lead = library.lead;
+  if (lead) {
+    const s = lead.session;
+    const mode = s.mode ?? 'prose';
+    const alt = mode === 'prose' ? 'guided' : 'prose';
+    commands.push(
+      { id: 'continue', label: `Continue: ${s.title}`, detail: `${MODE_LABELS[mode]} · ${Math.round(lead.progress * 100)}%`, run: () => goToDoc(s.docId, mode) },
+      { id: 'continue-alt', label: `Read in ${MODE_LABELS[alt]}: ${s.title}`, run: () => goToDoc(s.docId, alt) },
+    );
+  }
+  commands.push(
+    {
+      id: 'open-file',
+      label: 'Open a file…',
+      detail: 'HTML, Markdown, TXT, PDF, EPUB',
+      run: () => document.querySelector<HTMLInputElement>('.nw-root [data-testid="nw-file"]')?.click(),
+    },
+    {
+      id: 'paste',
+      label: 'Paste a link or text',
+      keywords: 'url read new',
+      run: () => requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.nw-root textarea')?.focus()),
+    },
+    ...THEMES.map((t) => ({
+      id: `theme-${t.id}`,
+      label: `Theme: ${t.label}`,
+      detail: settings.theme === t.id ? 'Current' : undefined,
+      keywords: 'theme colour color dark light mode appearance',
+      run: () => updateSettings({ theme: t.id }),
+    })),
+    {
+      id: 'faster',
+      label: 'Faster',
+      detail: `${settings.wpm} → ${clampWpm(settings.wpm + settings.wpmStep)} wpm`,
+      keywords: 'speed wpm',
+      run: () => updateSettings({ wpm: clampWpm(settings.wpm + settings.wpmStep) }),
+    },
+    {
+      id: 'slower',
+      label: 'Slower',
+      detail: `${settings.wpm} → ${clampWpm(settings.wpm - settings.wpmStep)} wpm`,
+      keywords: 'speed wpm',
+      run: () => updateSettings({ wpm: clampWpm(settings.wpm - settings.wpmStep) }),
+    },
+    {
+      id: 'citations',
+      label: settings.skipCitations ? 'Show citations' : 'Hide citations',
+      keywords: 'citations references',
+      run: () => updateSettings({ skipCitations: !settings.skipCitations }),
+    },
+    { id: 'reading', label: 'Reading settings', detail: 'Speed, size, font, theme', run: () => setPanel('reading') },
+    { id: 'all-settings', label: 'All settings', badge: keyLabel('settings.open'), run: () => setPanel('settings') },
+    { id: 'stats', label: 'Reading stats', run: () => setPanel('stats') },
+    ...library.sessions.slice(1).map((s) => ({
+      id: `doc-${s.docId}`,
+      label: s.title,
+      detail: `${MODE_LABELS[s.mode ?? 'prose']} · ${Math.round(sessionProgress(s) * 100)}%`,
+      run: () => goToDoc(s.docId, s.mode),
+    })),
+  );
+
   return (
     <div class="nw-root nova-options-root" data-nova-theme={theme}>
       {library.loaded ? (
@@ -354,9 +457,11 @@ export function WebApp(props: WebAppProps) {
               .then(reloadLibrary);
           }}
           onShowStats={() => setPanel('stats')}
-          onShowSettings={() => setPanel('settings')}
+          onShowSettings={showSettings}
+          onShowCommands={() => setPanel('commands')}
+          commandsLabel={keyLabel('palette.open') ? `Commands (${keyLabel('palette.open')})` : 'Commands'}
           onDismissError={() => setError(null)}
-          quick={{ wpm: settings.wpm, wpmStep: settings.wpmStep, skipCitations: settings.skipCitations }}
+          quick={{ wpm: settings.wpm, wpmStep: settings.wpmStep, skipCitations: settings.skipCitations, theme: settings.theme }}
           onQuickChange={updateSettings}
         />
       ) : null}
@@ -379,6 +484,27 @@ export function WebApp(props: WebAppProps) {
           </div>
         </div>
       ) : null}
+      {panel === 'reading' && SimplePanel ? (
+        <>
+          <div class="nova-popover-backdrop" aria-hidden="true" onClick={() => setPanel(null)} />
+          <section class="nova-popover nova-simple-popover nw-reading" role="dialog" aria-label="Reading settings">
+            <header class="nova-simple-head">
+              <h3>Reading</h3>
+              <button type="button" class="nova-set-close" onClick={() => setPanel(null)} aria-label="Close settings">
+                ×
+              </button>
+            </header>
+            <SimplePanel
+              settings={settings}
+              onChange={updateSettings}
+              advanced={advancedSettings.value}
+              onAdvancedChange={setAdvancedSettings}
+              onOpenAll={() => setPanel('settings')}
+            />
+          </section>
+        </>
+      ) : null}
+      {panel === 'commands' && StartCommands ? <StartCommands commands={commands} onClose={() => setPanel(null)} /> : null}
       {panel === 'settings' && SettingsView ? (
         <div class="nova-allset-layer nw-layer">
           <div class="nova-allset-backdrop" aria-hidden="true" onClick={() => setPanel(null)} />

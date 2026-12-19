@@ -70,7 +70,7 @@
   --nova-text-faint: #73706a;
 
   /* Stronger alpha than the light themes so the wash reads on a dark page */
-  --nova-red-wash: rgba(230, 57, 70, 0.2);
+  --nova-red-wash: rgba(230, 57, 70, 0.16);
   --nova-hl-word-bg: var(--nova-red-wash);
   --nova-hl-word-fg: var(--nova-text);
   --nova-hl-sentence-bg: var(--nova-red-wash);
@@ -90,7 +90,7 @@
   --nova-text-muted: #9e9b93;
   --nova-text-faint: #66635c;
 
-  --nova-red-wash: rgba(230, 57, 70, 0.2);
+  --nova-red-wash: rgba(230, 57, 70, 0.16);
   --nova-hl-word-bg: var(--nova-red-wash);
   --nova-hl-word-fg: var(--nova-text);
   --nova-hl-sentence-bg: var(--nova-red-wash);

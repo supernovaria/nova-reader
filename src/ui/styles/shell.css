@@ -555,8 +555,12 @@
   transform: scale(0.96);
 }
 
+/* Disabled: neutral, never a faded second red */
 .nova-play-btn:disabled {
-  opacity: 0.4;
+  opacity: 1;
+  background: var(--nova-bg-subtle);
+  border-color: var(--nova-border);
+  color: var(--nova-text-faint);
   cursor: not-allowed;
 }
 
@@ -706,8 +710,12 @@
   cursor: pointer;
 }
 
+/* Disabled: neutral, never a faded second red */
 .nova-action-primary:disabled {
-  opacity: 0.45;
+  opacity: 1;
+  background: var(--nova-bg-subtle);
+  border-color: var(--nova-border);
+  color: var(--nova-text-faint);
   cursor: not-allowed;
 }
 

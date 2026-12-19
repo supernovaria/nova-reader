@@ -115,6 +115,13 @@
 .nw-btn.nw-pri:hover:not(:disabled) {
   opacity: 0.92;
 }
+/* A faded red would read as a second red: a disabled primary button goes neutral instead */
+.nw-root .nw-btn.nw-pri:disabled {
+  opacity: 1;
+  background: var(--nova-bg-subtle);
+  border-color: var(--nova-border);
+  color: var(--nova-text-faint);
+}
 .nw-btn.nw-ghost {
   background: transparent;
   border-color: transparent;
@@ -682,4 +689,12 @@
   align-items: center;
   gap: var(--nova-space-4);
   padding-right: 6px;
+}
+
+/* The gear's Reading panel: under the top bar, at its right edge */
+.nw-root .nw-reading {
+  position: fixed;
+  top: 56px;
+  right: 14px;
+  max-height: calc(100dvh - 76px);
 }

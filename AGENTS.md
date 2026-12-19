@@ -24,7 +24,9 @@ See `docs/web-build-plan.md` for the design.
   `src/platform/chrome.ts`, `src/storage` Chrome branches and extension-only entry points (a test
   enforces it). Extension-only settings carry `platforms: ['extension']`.
 - **Web app:** `src/entrypoints/web.tsx`, `src/web/app` (start screen = owner's pick "D", library,
-  `#doc=` routing), `src/web/fetch` (direct fetch, then proxies only on network/CORS failure, never
+  `#doc=` routing; the gear opens the reader's Reading panel (`SimplePanel`, or All settings when
+  "Always open these" is on), the quick row has speed, Hide citations and theme swatches, and
+  Ctrl/⌘+K or the ⌘ button opens the start screen's own command list, `StartCommands.tsx`), `src/web/fetch` (direct fetch, then proxies only on network/CORS failure, never
   for private hosts), `src/web/share.ts`, `src/web/v1-import.ts`, `src/web/pwa` (service worker:
   only touches `nova-reader-web-*` and v1 caches, since the origin hosts other sites). Links and
   images go through `src/shared/safe-url.ts`; the web page has a strict CSP.
@@ -210,10 +212,11 @@ close (fixed).
   tuned motion.
 - **One red.** Every red role (fills, the RSVP letter, word pill, outlines, focus line, active
   text, progress) is the logo red `--nova-red` (#e63946) in every theme, with `--nova-on-red`
-  (white) for text on it. The only other red is `--nova-red-wash` (one alpha for light/sepia, one
+  (white) for text on it. The only other red is `--nova-red-wash` (alpha 0.12 for light/sepia, 0.16
   for dark/oled) for washes and soft highlights. Never add a per-theme red or a `color-mix` of the
   red; a button on red must set `color: var(--nova-on-red)` with enough specificity to beat
-  `button { color: inherit }` resets.
+  `button { color: inherit }` resets. A disabled red button goes neutral (subtle background, faint text),
+  never a faded red.
 
 ## Content extraction traps (src/ingestion/html-ingestor.ts)
 

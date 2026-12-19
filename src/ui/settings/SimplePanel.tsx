@@ -8,7 +8,7 @@ import type { ReaderMode, ThemeChoice } from '../../shared/types';
 import { Select, Slider, Stepper, Switch } from './controls';
 import type { SettingsPatcher } from './SettingControl';
 
-const THEMES: readonly { id: ThemeChoice; label: string }[] = [
+export const THEMES: readonly { id: ThemeChoice; label: string }[] = [
   { id: 'system', label: 'System' },
   { id: 'light', label: 'Light' },
   { id: 'sepia', label: 'Sepia' },

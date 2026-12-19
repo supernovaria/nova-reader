@@ -10,6 +10,7 @@ import { descriptorFor } from '../../shared/setting-descriptors';
 import type { NovaSettings } from '../../shared/settings';
 import { Stepper, Switch } from '../../ui/settings/controls';
 import { MODE_LABELS } from '../../ui/settings/KeymapEditor';
+import { THEMES } from '../../ui/settings/SimplePanel';
 import { formatLeft, sourceLabel, type LeadInfo } from './library';
 import { ACCEPTED_FILES } from './accepted-files';
 
@@ -40,10 +41,15 @@ export interface StartScreenProps {
   onOpen: (session: ReadingSession, mode?: ReaderMode) => void;
   onDelete: (docId: string) => void;
   onShowStats: () => void;
+  /** The gear: the Reading panel (or All settings, when "Always open these" is on) */
   onShowSettings: () => void;
+  /** The ⌘ button: the start screen's command list (also Ctrl+K) */
+  onShowCommands?: () => void;
+  /** The command list's label with its key, e.g. "Commands (Ctrl+K)" */
+  commandsLabel?: string;
   onDismissError: () => void;
-  /** Quick settings shown on the start screen (speed, hide citations), as in the extension popup */
-  quick?: Pick<NovaSettings, 'wpm' | 'wpmStep' | 'skipCitations'>;
+  /** Quick settings shown on the start screen (speed, hide citations, theme), as in the extension popup */
+  quick?: Pick<NovaSettings, 'wpm' | 'wpmStep' | 'skipCitations' | 'theme'>;
   onQuickChange?: (patch: Partial<NovaSettings>) => void;
 }
 
@@ -73,6 +79,11 @@ export const Icons = {
   play: (
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M7 4.5v15l12-7.5z" />
+    </svg>
+  ),
+  cmd: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z" />
     </svg>
   ),
   x: (
@@ -122,13 +133,19 @@ function FileButton(props: { onFiles: (files: File[]) => void; compact?: boolean
   );
 }
 
-function TopIcons(props: Pick<StartScreenProps, 'onShowStats' | 'onShowSettings'>) {
+function TopIcons(props: Pick<StartScreenProps, 'onShowStats' | 'onShowSettings' | 'onShowCommands' | 'commandsLabel'>) {
+  const cmdLabel = props.commandsLabel ?? 'Commands';
   return (
     <nav>
+      {props.onShowCommands ? (
+        <button type="button" class="nw-ib" title={cmdLabel} aria-label="Commands" onClick={props.onShowCommands}>
+          {Icons.cmd}
+        </button>
+      ) : null}
       <button type="button" class="nw-ib" title="Reading stats" aria-label="Reading stats" onClick={props.onShowStats}>
         {Icons.stats}
       </button>
-      <button type="button" class="nw-ib" title="Settings" aria-label="Settings" onClick={props.onShowSettings}>
+      <button type="button" class="nw-ib" title="Reading settings" aria-label="Settings" onClick={props.onShowSettings}>
         {Icons.gear}
       </button>
     </nav>
@@ -175,7 +192,7 @@ const WPM_RANGE = (() => {
   return c && (c.type === 'slider' || c.type === 'number') ? { min: c.min, max: c.max, step: c.step } : { min: 100, max: 1500, step: 10 };
 })();
 
-/** Speed and Hide citations, the popup's quick settings, in one quiet row */
+/** Speed, Hide citations and the theme, the popup's quick settings, in one quiet row */
 function QuickSettings(props: Pick<StartScreenProps, 'quick' | 'onQuickChange'>) {
   const q = props.quick;
   const change = props.onQuickChange;
@@ -197,6 +214,24 @@ function QuickSettings(props: Pick<StartScreenProps, 'quick' | 'onQuickChange'>)
       <span class="nw-quick-item">
         <span>Hide citations</span>
         <Switch checked={q.skipCitations} label="Hide citations" onChange={(v) => change({ skipCitations: v })} />
+      </span>
+      <span class="nw-quick-item">
+        <span>Theme</span>
+        <span class="nova-simple-swatches" role="radiogroup" aria-label="Theme">
+          {THEMES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              class="nova-simple-swatch"
+              data-t={t.id}
+              title={t.label}
+              aria-label={t.label}
+              aria-checked={q.theme === t.id}
+              onClick={() => change({ theme: t.id })}
+            />
+          ))}
+        </span>
       </span>
     </div>
   );
