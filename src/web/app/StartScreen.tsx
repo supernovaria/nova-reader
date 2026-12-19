@@ -387,7 +387,7 @@ function ResumeStart(props: StartScreenProps & { lead: NonNullable<StartScreenPr
               {Icons.play}
               Continue in {MODE_LABELS[mode]}
             </button>
-            <button type="button" class="nw-btn" onClick={() => props.onOpen(s, alt)}>
+            <button type="button" class="nw-btn nw-alt" onClick={() => props.onOpen(s, alt)}>
               {MODE_LABELS[alt]}
             </button>
           </div>

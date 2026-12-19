@@ -860,7 +860,7 @@ function ProseTextBlock({
 
 function formatReadTime(ms: number): string {
   const totalSec = Math.max(1, Math.round(ms / 1000));
-  if (totalSec < 60) return '< 1 min read';
+  if (totalSec < 60) return 'under 1 min read';
   const mins = Math.round(totalSec / 60);
   return `${mins} min read`;
 }
@@ -2509,7 +2509,7 @@ export function ProseStage({
                 {doc.meta.author && <span class="nova-prose-author">{doc.meta.author}</span>}
                 {doc.meta.siteName && <span class="nova-prose-site">{doc.meta.siteName}</span>}
                 <span class="nova-prose-stats">
-                  {doc.tokens.length.toLocaleString()} words • {formatReadTime(totalMs)}
+                  {doc.tokens.length.toLocaleString()} words · {formatReadTime(totalMs)}
                 </span>
                 {doc.meta.url && safeLinkUrl(doc.meta.url) && (
                   <a

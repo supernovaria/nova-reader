@@ -89,7 +89,7 @@ function searchDocumentText(
       id: `text:${hit.startToken}:${hit.kind}:${hit.id}`,
       category: 'text' as const,
       label: `${hit.snippet.before}${hit.snippet.match}${hit.snippet.after}`,
-      detail: hit.sectionTitle ? `${hit.sectionTitle} • #${hit.startToken + 1}` : `Word #${hit.startToken + 1}`,
+      detail: hit.sectionTitle ? `${hit.sectionTitle} · #${hit.startToken + 1}` : `Word #${hit.startToken + 1}`,
       badge: hit.kind === 'text' ? 'Text' : hit.kind === 'caption' ? 'Caption' : hit.kind === 'footnote' ? 'Note' : hit.kind === 'table' ? 'Table' : 'Code',
       run: () => onJump(hit.startToken),
     }));

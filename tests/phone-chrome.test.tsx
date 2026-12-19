@@ -19,7 +19,7 @@ import {
   sheetOffset,
   sheetOpenAfterDrag,
 } from '../src/ui/phone/sheet';
-import { formatShortDuration, TopHud } from '../src/ui/TopHud';
+import { TopHud } from '../src/ui/TopHud';
 import { leaveForOriginal } from '../src/web/app/show-on-page';
 
 describe('phone layout detection', () => {
@@ -88,16 +88,6 @@ describe('pull-up sheet drag', () => {
     expect(sheetOpenAfterDrag(true, 120, 0, H)).toBe(false);
     expect(sheetOpenAfterDrag(true, 20, 0.8, H)).toBe(false);
     expect(sheetOpenAfterDrag(true, 150, -0.8, H)).toBe(true);
-  });
-});
-
-describe('phone top band', () => {
-  it('shows compact times', () => {
-    expect(formatShortDuration(0)).toBe('0m');
-    expect(formatShortDuration(45_000)).toBe('45s');
-    expect(formatShortDuration(7 * 60_000 + 10_000)).toBe('7m');
-    expect(formatShortDuration(65 * 60_000)).toBe('1h 5m');
-    expect(formatShortDuration(120 * 60_000)).toBe('2h');
   });
 });
 

@@ -22,9 +22,9 @@ export const HINT_IDS: readonly HintId[] = ['speedDrag', 'wordNav', 'peek', 'bli
 export const HINT_RETIRE_AFTER = 2;
 
 export const HINT_TEXT: Record<Exclude<HintId, 'blink'>, string> = {
-  speedDrag: 'drag up / down to change speed',
-  wordNav: 'tap the sides to step a word, drag to scrub',
-  peek: 'hold the word to see the words around it',
+  speedDrag: 'Drag up / down to change speed',
+  wordNav: 'Tap the sides to step a word, drag to scrub',
+  peek: 'Hold the word to see the words around it',
 };
 
 type Counts = Partial<Record<HintId, number>>;

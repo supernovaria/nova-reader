@@ -1,5 +1,6 @@
 /** Numbers and text for the start screen's library: progress, time left, the stopped-at line */
 import { findBackSections } from '../../engine/sections';
+import { formatLeft as formatTimeLeft } from '../../shared/time-format';
 import type { NovaDocument, ReadingSession, Token } from '../../shared/types';
 
 export function sourceLabel(session: Pick<ReadingSession, 'url'>): string {
@@ -14,15 +15,10 @@ export function sourceLabel(session: Pick<ReadingSession, 'url'>): string {
   }
 }
 
-/** "14 min left", "1 h 12 min left", "under a minute left" */
+/** "14 min left", "1 h 12 min left", "under 1 min left"; nothing left reads "Finished" */
 export function formatLeft(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return 'Finished';
-  const min = Math.round(ms / 60_000);
-  if (min < 1) return 'under a minute left';
-  if (min < 60) return `${min} min left`;
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return m ? `${h} h ${m} min left` : `${h} h left`;
+  return formatTimeLeft(ms);
 }
 
 /** Fraction of the text a session has covered, 0..1 (sessions alone: whole text) */

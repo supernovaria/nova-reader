@@ -444,7 +444,7 @@ export function PhoneControls(props: PhoneControlsProps) {
                 class={`nova-phone-pill${ramping ? ' is-active' : ''}`}
                 aria-pressed={ramping}
                 onClick={() => engine.toggleTargetRamp()}
-                title={settings.targetWpm > 0 ? `Ramp toward ${settings.targetWpm} WPM` : 'Speed ramp'}
+                title={settings.targetWpm > 0 ? `Ramp toward ${settings.targetWpm} wpm` : 'Speed ramp'}
               >
                 Ramp
               </button>

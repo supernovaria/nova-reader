@@ -99,6 +99,7 @@ describe('library helpers', () => {
     expect(formatLeft(14 * 60_000)).toBe('14 min left');
     expect(formatLeft(72 * 60_000)).toBe('1 h 12 min left');
     expect(formatLeft(0)).toBe('Finished');
+    expect(formatLeft(30_000)).toBe('under 1 min left');
     expect(sessionProgress({ tokenIndex: 99, totalTokens: 100 })).toBe(1);
     expect(sessionProgress({ tokenIndex: 25, totalTokens: 100 })).toBe(0.25);
     expect(sourceLabel({ url: 'https://arxiv.org/html/2407.04622v2' })).toBe('arxiv.org · 2407.04622');

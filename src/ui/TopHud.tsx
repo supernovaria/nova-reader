@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatKey, keysFor } from '../shared/keymap';
 import type { IReaderEngine } from '../shared/types';
+import { formatLeft, formatSpan } from '../shared/time-format';
 import { keymapSignal } from '../storage/settings-store';
 import { hintsVisible, KeyCaps, withKeys } from './feedback/key-hints';
 import type { PhoneLayout } from './phone/phone-layout';
@@ -22,31 +23,6 @@ interface HoverPreview {
   headingTitle: string;
   pct: number;
   remMs: number;
-}
-
-function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0s';
-  const totalSec = Math.max(1, Math.round(ms / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (hrs > 0) {
-    return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
-  }
-  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
-}
-
-/** Compact time for the phone's top band: "45s", "7m", "1h 5m" */
-export function formatShortDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0m';
-  const totalSec = Math.max(1, Math.round(ms / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const totalMin = Math.round(totalSec / 60);
-  if (totalMin < 60) return `${totalMin}m`;
-  const hrs = Math.floor(totalMin / 60);
-  const mins = totalMin % 60;
-  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
 export function TopHud(props: TopHudProps) {
@@ -277,8 +253,8 @@ export function TopHud(props: TopHudProps) {
                   : 'translateX(-50%)',
           }}
         >
-          {hoverInfo.headingTitle ? `${hoverInfo.headingTitle} • ` : ''}
-          {hoverInfo.pct}% • {formatDuration(hoverInfo.remMs)} left
+          {hoverInfo.headingTitle ? `${hoverInfo.headingTitle} · ` : ''}
+          {hoverInfo.pct}% · {formatLeft(hoverInfo.remMs)}
         </div>
       )}
     </div>
@@ -292,7 +268,7 @@ export function TopHud(props: TopHudProps) {
         : totalTokens > 0
           ? inBackMatter
             ? 'main text done'
-            : `${formatShortDuration(remainingMs)} left`
+            : formatLeft(remainingMs)
           : '';
     return (
       <header class={`nova-top-hud nova-phone-hud is-${props.layout}`}>
@@ -350,7 +326,7 @@ export function TopHud(props: TopHudProps) {
           {swapSeq !== null && completion && (
             <span key={`swap-${swapSeq}`} class="nova-hud-reward-line" role="status">
               {completion.words.toLocaleString()} words
-              {sittingMs >= 1000 ? ` · ${formatDuration(sittingMs)}` : ''}
+              {sittingMs >= 1000 ? ` · ${formatSpan(sittingMs)}` : ''}
             </span>
           )}
           <span class="nova-hud-words">
@@ -359,10 +335,10 @@ export function TopHud(props: TopHudProps) {
           {totalTokens > 0 && (
             <>
               <span class="nova-hud-meta-dot" aria-hidden="true">
-                •
+                ·
               </span>
               <span class="nova-hud-eta">
-                {inBackMatter ? 'main text done' : `~${formatDuration(remainingMs)} left`}
+                {inBackMatter ? 'main text done' : formatLeft(remainingMs)}
               </span>
             </>
           )}

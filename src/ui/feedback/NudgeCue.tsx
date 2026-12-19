@@ -29,7 +29,7 @@ export function NudgeCue(props: NudgeCueProps) {
   const nudge = engine.nudge.value;
   const anchorRef = useRef<HTMLSpanElement>(null);
   const [hintOn, setHintOn] = useState(false);
-  const [hintText, setHintText] = useState('blink when the word fades');
+  const [hintText, setHintText] = useState('Blink when the word fades');
   const [rest, setRest] = useState<NudgeEvent | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(REST_SECONDS);
   const [holding, setHolding] = useState(false);
@@ -72,7 +72,7 @@ export function NudgeCue(props: NudgeCueProps) {
     }
     if (flash) viewport.setAttribute('data-nova-blink-style', settings.blinkNudgeStyle);
     else viewport.removeAttribute('data-nova-blink-style');
-    setHintText(flash ? 'blink when the screen flashes' : 'blink when the word fades');
+    setHintText(flash ? 'Blink when the screen flashes' : 'Blink when the word fades');
     viewport.style.setProperty('--nova-blink-out', `${out}ms`);
     viewport.style.setProperty('--nova-blink-in', `${back}ms`);
     viewport.setAttribute('data-nova-blink', 'out');

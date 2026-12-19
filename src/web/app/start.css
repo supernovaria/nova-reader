@@ -233,7 +233,8 @@
 .nw-pill {
   background: var(--nova-pill-bg);
   color: var(--nova-pill-fg);
-  border-radius: var(--nova-radius-pill);
+  /* Same corners as the reader's active-word pill (.nova-word-pill) */
+  border-radius: 5px;
   padding: 1px 6px;
   margin: 0 -2px;
 }
@@ -280,6 +281,15 @@
 }
 .nw-play:hover {
   opacity: 0.92;
+}
+/* The other mode beside "Continue in …": same size and shape, quieter outline look */
+.nw-root .nw-go .nw-alt {
+  justify-content: center;
+  /* 1px less than .nw-play's 11px 20px: the border makes up the difference */
+  padding: 10px 19px;
+  border-radius: var(--nova-radius-play);
+  font-size: var(--nova-text-md);
+  font-weight: 600;
 }
 .nw-play svg {
   width: 15px;
@@ -603,10 +613,11 @@
     font-size: 16px;
     padding: 10px 12px 10px 16px;
   }
-  .nw-go /* .nw-root-scoped: `.nw-root button { color: inherit }` would otherwise win and paint
-   the label in the page's text colour (black on red in the light theme) */
-.nw-root .nw-play {
+  .nw-root .nw-go .nw-play {
     flex: 1;
+  }
+  .nw-root .nw-go .nw-alt {
+    flex: none;
   }
   .nw-ar {
     grid-template-columns: minmax(0, 1fr) auto 28px;

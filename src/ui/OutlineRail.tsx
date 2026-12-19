@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { HeadingNode, IReaderEngine, ReaderMode } from '../shared/types';
+import { formatSpan } from '../shared/time-format';
 import type { PhoneLayout } from './phone/phone-layout';
 
 export interface OutlineRailProps {
@@ -42,19 +43,6 @@ function isKeyboardFocus(el: EventTarget | null): boolean {
   } catch {
     return true;
   }
-}
-
-function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0s';
-  const totalSec = Math.max(1, Math.round(ms / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (hrs > 0) {
-    return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
-  }
-  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
 }
 
 function selectCollapsedTicks(
@@ -302,7 +290,7 @@ export function OutlineRail(props: OutlineRailProps) {
                   >
                     <span class="nova-outline-item-title">{h.title}</span>
                     <span class="nova-outline-item-eta">
-                      {unread ? 'Unread' : isPast ? 'Done' : formatDuration(remMs)}
+                      {unread ? 'Unread' : isPast ? 'Done' : formatSpan(remMs)}
                     </span>
                   </button>
                   {/* Shown on hover over the row, in place of the time (no shift) */}

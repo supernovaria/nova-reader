@@ -523,7 +523,7 @@ describe('ReaderApp full integration', () => {
     await flushUi();
 
     const hud = container.querySelector('.nova-top-hud') as HTMLElement;
-    expect(hud.textContent).not.toContain('WPM');
+    expect(hud.textContent).not.toMatch(/wpm/i);
     expect(hud.querySelector('.nova-theme-btn')).toBeNull();
     // Words read and time left stay
     expect(hud.querySelector('.nova-hud-words')).not.toBeNull();
@@ -538,7 +538,7 @@ describe('ReaderApp full integration', () => {
 
     // The speed stays in the bar, where WPM key feedback lands
     const bar = container.querySelector('.nova-control-bar') as HTMLElement;
-    expect(bar.querySelector('.nova-wpm-readout')?.textContent).toContain('WPM');
+    expect(bar.querySelector('.nova-wpm-readout')?.textContent).toContain('wpm');
   });
 
   it('desktop bar transport: rewind sentence, play, next paragraph only', async () => {

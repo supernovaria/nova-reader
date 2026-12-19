@@ -211,7 +211,7 @@ function DesktopControlBar(props: ControlBarProps) {
             class="nova-ctrl-btn nova-step-btn nova-hintable"
             onClick={() => engine.adjustSpeed(-settings.wpmStep)}
             aria-label="Decrease speed"
-            title={withKeys(`Slower, −${settings.wpmStep} WPM`, 'speed.slower')}
+            title={withKeys(`Slower, −${settings.wpmStep} wpm`, 'speed.slower')}
           >
             −
             <KeyCaps id="speed.slower" />
@@ -223,19 +223,19 @@ function DesktopControlBar(props: ControlBarProps) {
             }`}
             title={
               targetRampActive && settings.targetWpm > 0
-                ? withKeys(`Ramping toward ${settings.targetWpm} WPM`, 'speed.toggleRamp')
+                ? withKeys(`Ramping toward ${settings.targetWpm} wpm`, 'speed.toggleRamp')
                 : 'Words per minute'
             }
           >
             {Math.round(effectiveWpm)}
-            <span class="nova-wpm-unit"> WPM</span>
+            <span class="nova-wpm-unit"> wpm</span>
           </span>
           <button
             type="button"
             class="nova-ctrl-btn nova-step-btn nova-hintable"
             onClick={() => engine.adjustSpeed(settings.wpmStep)}
             aria-label="Increase speed"
-            title={withKeys(`Faster, +${settings.wpmStep} WPM`, 'speed.faster')}
+            title={withKeys(`Faster, +${settings.wpmStep} wpm`, 'speed.faster')}
           >
             +
             <KeyCaps id="speed.faster" />
