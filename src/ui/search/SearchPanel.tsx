@@ -99,6 +99,14 @@ function CloseIcon() {
   );
 }
 
+/** Overlay layers drawn over the text (word pill and its copy, line band) */
+const OVERLAY_SELECTOR = '.nova-word-pill-layer, .nova-line-focus';
+
+function isOverlayMutation(rec: MutationRecord): boolean {
+  const el = rec.target instanceof Element ? rec.target : rec.target.parentElement;
+  return !!el?.closest(OVERLAY_SELECTOR);
+}
+
 export function SearchPanel({ engine, stageRef }: SearchPanelProps) {
   const s = searchState.value;
   const doc = engine.doc.value;
@@ -197,10 +205,12 @@ export function SearchPanel({ engine, stageRef }: SearchPanelProps) {
     };
     paint();
     const root = panelRef.current?.getRootNode() as Document | ShadowRoot | undefined;
-    const scroller = root?.querySelector?.('.nova-prose-scroller');
+    const scroller = root?.querySelector?.('.nova-prose-scroller:not(.nova-prose-scroller--compact)');
     let observer: MutationObserver | null = null;
     if (scroller && typeof MutationObserver !== 'undefined') {
-      observer = new MutationObserver(() => {
+      observer = new MutationObserver((records) => {
+        // The word pill's white copy of the block is rebuilt as the cursor moves: not text
+        if (records.every(isOverlayMutation)) return;
         if (!frame) frame = requestAnimationFrame(paint);
       });
       observer.observe(scroller, { childList: true, subtree: true });

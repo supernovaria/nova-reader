@@ -10,7 +10,6 @@ import type { StageHandle } from './stage-handle';
 import { sameDocumentUrl } from '../shared/find-on-page';
 import { buildMathElement, splitMathToken } from '../shared/math-render';
 import { updateSettings } from '../storage/settings-store';
-import { searchState } from './search/search-state';
 import {
   CollapsedSectionStub,
   blockFirstToken,
@@ -1106,7 +1105,6 @@ export function ProseStage({
   const totalMs = engine.totalMs.value;
   const hiddenSections = engine.hiddenSections.value;
   const canGoBack = engine.backStack.value.length > 0;
-  const search = searchState.value;
 
   if (doc && builtDocIdRef.current !== doc.id) {
     builtDocIdRef.current = doc.id;
@@ -1366,33 +1364,6 @@ export function ProseStage({
       if (el) el.dataset.novaUnread = 'true';
     }
   }, [doc, unreadMarks, domVersion, hiddenSections]);
-
-  // Search matches (the search stream owns the query and hits; the stage paints them)
-  useLayoutEffect(() => {
-    const registry = getHighlightRegistry();
-    if (!registry) return;
-    if (compactStrip || !doc || !search.open || search.hits.length === 0) {
-      registry.delete('nova-search-hit');
-      registry.delete('nova-search-active');
-      return;
-    }
-    const rangesFor = (hit: (typeof search.hits)[number]): Range[] => {
-      if (hit.kind === 'text' || hit.kind === 'footnote') {
-        const r = buildRangeFromTokens(tokenAnchorsRef.current, hit.startToken, hit.endToken);
-        return r ? [r] : [];
-      }
-      return stageHandleRef.current.rangesInBlock(hit.blockId, hit.snippet.match);
-    };
-    const MAX_PAINTED = 600;
-    const all: Range[] = [];
-    for (const hit of search.hits.slice(0, MAX_PAINTED)) all.push(...rangesFor(hit));
-    if (all.length > 0) registry.set('nova-search-hit', new Highlight(...all));
-    else registry.delete('nova-search-hit');
-    const active = search.hits[search.active];
-    const activeRanges = active ? rangesFor(active) : [];
-    if (activeRanges.length > 0) registry.set('nova-search-active', new Highlight(...activeRanges));
-    else registry.delete('nova-search-active');
-  }, [doc, search, compactStrip, domVersion, layoutVersion, hiddenSections]);
 
   const scrollToActiveBand = (forceImmediate = false) => {
     const scroller = scrollerRef.current;
