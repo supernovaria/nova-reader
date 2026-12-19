@@ -9,7 +9,6 @@
 import { TokenFlag, type Token } from './types';
 
 export type AsideKind = 'parens' | 'quotes' | 'dashes';
-export const ASIDE_KINDS: readonly AsideKind[] = ['parens', 'quotes', 'dashes'];
 
 const OPEN_BRACKETS = new Set(['(', '[', '{']);
 const OPEN_QUOTES = new Set(['“', '‘', '"']);

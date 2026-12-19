@@ -2,7 +2,6 @@
  * Small form controls shared by the simple panel, All settings and the options page.
  * Active states follow the reader's rule: red outline, slightly reddish text, no fill.
  */
-import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 
 export function Switch(props: { checked: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }) {
@@ -246,8 +245,4 @@ export function InfoButton(props: { text: string; label: string }) {
       )}
     </span>
   );
-}
-
-export function Kbd(props: { children: ComponentChildren }) {
-  return <kbd class="nova-set-kbd">{props.children}</kbd>;
 }

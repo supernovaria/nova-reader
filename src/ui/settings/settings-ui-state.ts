@@ -67,10 +67,6 @@ export function stopKeyRecording(recorder?: KeyRecorder): void {
   if (!recorder || activeRecorder === recorder) activeRecorder = null;
 }
 
-export function isKeyRecording(): boolean {
-  return activeRecorder !== null;
-}
-
 function stopAll(e: KeyboardEvent): void {
   e.stopPropagation();
   e.stopImmediatePropagation();

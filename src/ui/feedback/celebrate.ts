@@ -12,8 +12,6 @@
  * end by 2.5 s. Under reduced motion one still frame is shown for 2.5 s instead.
  */
 
-export type CompletionEffect = 'burn' | 'confetti' | 'off';
-
 export interface RuleGeometry {
   x0: number;
   x1: number;

@@ -100,4 +100,3 @@ export const HIGHLIGHT_NAMES = [
   'nova-aside-2',
   'nova-aside-3',
 ] as const;
-export type HighlightName = (typeof HIGHLIGHT_NAMES)[number];
