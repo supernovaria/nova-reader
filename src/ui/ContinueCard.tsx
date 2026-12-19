@@ -58,7 +58,7 @@ export function placeLabel(doc: NovaDocument, link: ContinueLink): string {
 }
 
 /** A few words of the text from the place on, as it reads */
-function placeQuote(doc: NovaDocument, token: number): string {
+export function placeQuote(doc: NovaDocument, token: number): string {
   // Up to ten words, within the paragraph the place is in
   let end = Math.min(doc.tokens.length - 1, token + 9);
   for (let i = token; i < end; i++) {
@@ -184,4 +184,64 @@ export function ContinueCard({ engine, open, onClose, webBase }: ContinueCardPro
       </div>
     </div>
   );
+}
+
+export interface ContinueBodyProps {
+  link: ContinueLink;
+  qr: { size: number; d: string };
+  label: string;
+  quote: string;
+}
+
+/**
+ * The card's body without its frame and head (QR, place, link, foot), for the extension
+ * popup, which shows it in place of its tab body.
+ */
+export function ContinueBody({ link, qr, label, quote }: ContinueBodyProps) {
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (copyTimer.current !== null) clearTimeout(copyTimer.current);
+  }, []);
+  const copy = () => {
+    const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (!clip?.writeText) return;
+    void clip.writeText(link.href).then(() => {
+      setCopied(true);
+      if (copyTimer.current !== null) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => {
+        copyTimer.current = null;
+        setCopied(false);
+      }, 2000);
+    }, () => undefined);
+  };
+  return (
+    <>
+      <div class="nova-continue-qr">
+        <svg viewBox={`0 0 ${qr.size} ${qr.size}`} shape-rendering="crispEdges" role="img" aria-label="QR code for the continue link">
+          <rect width="100%" height="100%" fill="#fff" />
+          <path d={qr.d} fill="#111" />
+        </svg>
+      </div>
+      <div class="nova-continue-at">
+        <span class="nova-continue-at-label">Opens at</span>
+        <span class="nova-continue-at-place">{label}</span>
+        {quote ? <span class="nova-continue-at-quote">{quote}</span> : null}
+      </div>
+      <div class="nova-continue-link">
+        <span class="nova-continue-url" title={link.href}>
+          {link.short}
+        </span>
+        <button type="button" class={`nova-continue-copy${copied ? ' is-done' : ''}`} onClick={copy}>
+          {copied ? 'Copied' : 'Copy link'}
+        </button>
+      </div>
+      <div class="nova-continue-foot">Your phone loads the page itself. Nothing is stored or synced.</div>
+    </>
+  );
+}
+
+/** The phone glyph of the "can't continue" state */
+export function ContinuePhoneIcon() {
+  return PhoneIcon;
 }

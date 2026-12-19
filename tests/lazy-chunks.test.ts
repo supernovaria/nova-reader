@@ -60,6 +60,14 @@ describe('eager bundles', () => {
     expect(has(files, 'defuddle')).toBe(false);
     expect(has(files, 'src/ingestion/client-ingest')).toBe(false);
   });
+
+  it('the popup loads "Continue on phone" (QR, link, card) only after it has painted', async () => {
+    const files = await staticInputs('src/entrypoints/popup.tsx');
+    expect(has(files, 'src/entrypoints/popup-continue-pick')).toBe(true);
+    for (const lazy of ['uqr', 'src/entrypoints/popup-continue.tsx', 'src/shared/continue-link', 'src/ui/ContinueCard']) {
+      expect(has(files, lazy), lazy).toBe(false);
+    }
+  });
 });
 
 describe('web lazy loaders', () => {

@@ -311,3 +311,110 @@ body {
   font-size: var(--nova-text-xs);
 }
 
+
+/* ---- Continue on phone: the Read tab's row and the card in place of the tab body ---- */
+
+.nova-popup-continue-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--nova-radius-xs);
+  border: 1px solid var(--nova-border);
+  background: var(--nova-bg-elevated);
+  color: var(--nova-text);
+  font-family: inherit;
+  font-size: var(--nova-text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.nova-popup-continue-row svg {
+  flex: none;
+  color: var(--nova-text-muted);
+}
+
+.nova-popup-continue-row:hover:not(:disabled),
+.nova-popup-continue-row:focus-visible {
+  border-color: var(--nova-orp);
+  background: transparent;
+  color: var(--nova-accent-text);
+  outline: none;
+}
+
+.nova-popup-continue-row:hover:not(:disabled) svg,
+.nova-popup-continue-row:focus-visible svg {
+  color: inherit;
+}
+
+.nova-popup-continue-row:disabled {
+  cursor: default;
+  color: var(--nova-text-muted);
+}
+
+.nova-popup-continue-row-label {
+  flex: none;
+  font-weight: var(--nova-weight-semibold);
+}
+
+.nova-popup-continue-row-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: var(--nova-text-2xs);
+  color: var(--nova-text-faint);
+}
+
+.nova-popup-continue {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.4;
+}
+
+.nova-popup-back {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 8px -6px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--nova-radius-control);
+  background: transparent;
+  color: var(--nova-text-muted);
+  font-family: inherit;
+  font-size: var(--nova-text-xs);
+  cursor: pointer;
+}
+
+.nova-popup-back:hover {
+  color: var(--nova-text);
+}
+
+.nova-popup-back:focus-visible {
+  outline: 2px solid var(--nova-orp);
+  outline-offset: 1px;
+}
+
+.nova-popup-continue .nova-continue-head {
+  margin-bottom: 2px;
+}
+
+.nova-popup-continue-title {
+  margin-bottom: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--nova-text-xs);
+  color: var(--nova-text-muted);
+}
+
+.nova-popup-continue-loading {
+  padding: 24px 0;
+  text-align: center;
+  color: var(--nova-text-faint);
+}

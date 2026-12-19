@@ -15,9 +15,13 @@ import { advancedSettings, loadSettingsUiState, setAdvancedSettings } from '../u
 import { StatsView } from '../ui/feedback/StatsView';
 import { storageClient } from '../storage/storage-client';
 import { FileDropZone } from '../ui/FileDropZone';
+import { pickContinueSession, sessionPercent, type ContinueCandidate } from './popup-continue-pick';
+import type { PopupContinueView } from './popup-continue';
 
 /** Extraction (Defuddle, Readability, EPUB) loads only when a file or paste is actually read */
 const loadIngest = () => import('../ingestion/client-ingest');
+/** "Continue on phone" (QR code, link, the document's words) loads after the popup has painted */
+const loadContinue = () => import('./popup-continue');
 
 type PopupTab = 'read' | 'paste' | 'settings';
 
@@ -85,6 +89,9 @@ function PopupApp() {
   const [recentSessions, setRecentSessions] = useState<ReadingSession[]>([]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [continueCand, setContinueCand] = useState<ContinueCandidate | null>(null);
+  const [continueView, setContinueView] = useState<PopupContinueView | null>(null);
+  const [continueOpen, setContinueOpen] = useState(false);
 
   const [pasteTitle, setPasteTitle] = useState('');
   const [pasteText, setPasteText] = useState('');
@@ -101,17 +108,39 @@ function PopupApp() {
   }, []);
 
   useEffect(() => {
-    if (typeof chrome !== 'undefined' && chrome.tabs?.query) {
-      void chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
-        if (t) {
-          setActiveTab({ id: t.id, windowId: t.windowId });
-        }
-      });
-    }
-    void storageClient
+    let cancelled = false;
+    const tabP: Promise<chrome.tabs.Tab | undefined> =
+      typeof chrome !== 'undefined' && chrome.tabs?.query
+        ? chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => {
+            if (t) {
+              setActiveTab({ id: t.id, windowId: t.windowId });
+            }
+            return t;
+          }, () => undefined)
+        : Promise.resolve(undefined);
+    const recentP = storageClient
       .getRecentSessions(4)
-      .then((sessions) => setRecentSessions(sessions.slice(0, 4)))
-      .catch(() => setRecentSessions([]));
+      .then((sessions) => sessions.slice(0, 4))
+      .catch(() => [] as ReadingSession[]);
+    void recentP.then(setRecentSessions);
+
+    // "Continue on phone": the active tab's document, else the last one read
+    void Promise.all([tabP, recentP]).then(async ([t, recent]) => {
+      const cand = await pickContinueSession({
+        tabUrl: t?.url,
+        extensionOrigin: typeof location !== 'undefined' ? location.origin : undefined,
+        recent,
+        getSession: storageClient.getSession,
+        getSessionByUrl: storageClient.getSessionByUrl,
+      });
+      if (cancelled || !cand) return;
+      setContinueCand(cand);
+      const view = await (await loadContinue()).loadPopupContinue(cand.session);
+      if (!cancelled) setContinueView(view);
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
 
@@ -344,7 +373,10 @@ function PopupApp() {
           role="tab"
           aria-selected={tab === 'read'}
           class={`nova-popup-tab${tab === 'read' ? ' is-active' : ''}`}
-          onClick={() => setTab('read')}
+          onClick={() => {
+            setContinueOpen(false);
+            setTab('read');
+          }}
         >
           Read
         </button>
@@ -353,7 +385,10 @@ function PopupApp() {
           role="tab"
           aria-selected={tab === 'paste'}
           class={`nova-popup-tab${tab === 'paste' ? ' is-active' : ''}`}
-          onClick={() => setTab('paste')}
+          onClick={() => {
+            setContinueOpen(false);
+            setTab('paste');
+          }}
         >
           Paste / File
         </button>
@@ -362,7 +397,10 @@ function PopupApp() {
           role="tab"
           aria-selected={tab === 'settings'}
           class={`nova-popup-tab${tab === 'settings' ? ' is-active' : ''}`}
-          onClick={() => setTab('settings')}
+          onClick={() => {
+            setContinueOpen(false);
+            setTab('settings');
+          }}
         >
           Settings
         </button>
@@ -378,7 +416,11 @@ function PopupApp() {
           </div>
         )}
 
-        {tab === 'read' && (
+        {tab === 'read' && continueOpen && (
+          <PopupContinueSlot view={continueView} onBack={() => setContinueOpen(false)} />
+        )}
+
+        {tab === 'read' && !continueOpen && (
           <>
             <button
               type="button"
@@ -405,6 +447,17 @@ function PopupApp() {
                 ))}
               </div>
             </div>
+
+            {continueCand ? (
+              <ContinueRow
+                cand={continueCand}
+                view={continueView}
+                onOpen={() => {
+                  setStatus(null);
+                  setContinueOpen(true);
+                }}
+              />
+            ) : null}
 
             <button
               type="button"
@@ -522,6 +575,48 @@ function PopupApp() {
       </main>
     </div>
   );
+}
+
+const PhoneGlyph = (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect width="12" height="19" x="6" y="2.5" rx="2" />
+    <path d="M11 18.5h2" />
+  </svg>
+);
+
+/** The Read tab's row: "Continue on phone  <section> · <percent>" (disabled where a phone can't open it) */
+function ContinueRow({ cand, view, onOpen }: { cand: ContinueCandidate; view: PopupContinueView | null; onOpen: () => void }) {
+  const off = view !== null && view.off !== null;
+  const detail = view === null ? `${sessionPercent(cand.session)} %` : view.off !== null ? view.short : view.label;
+  const title = view !== null && view.off !== null ? view.off : `${cand.session.title || 'Untitled'}: a QR code and link that open it on your phone`;
+  return (
+    <button
+      type="button"
+      class="nova-popup-continue-row"
+      disabled={off}
+      title={title}
+      data-source={cand.source}
+      onClick={onOpen}
+    >
+      {PhoneGlyph}
+      <span class="nova-popup-continue-row-label">Continue on phone</span>
+      <span class="nova-popup-continue-row-detail">{detail}</span>
+    </button>
+  );
+}
+
+/** The card's module loads with the row's label; until then (rarely seen) the card says Loading */
+function PopupContinueSlot({ view, onBack }: { view: PopupContinueView | null; onBack: () => void }) {
+  const [mod, setMod] = useState<typeof import('./popup-continue') | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadContinue().then((m) => live && setMod(m));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!mod) return null;
+  return <mod.PopupContinueCard view={view} onBack={onBack} />;
 }
 
 async function boot() {
