@@ -56,6 +56,7 @@ export type ActionId =
   | 'settings.open'
   | 'help.keys'
   | 'hover.show'
+  | 'doc.continueOnPhone'
   | 'card.prev'
   | 'card.next'
   | 'card.confirm'
@@ -77,6 +78,8 @@ export interface ActionDef {
   fixed?: boolean;
   /** Fires even while typing in a field */
   allowInEditable?: boolean;
+  /** Only on these hosts (absent: everywhere); hidden from the key table and editor elsewhere */
+  platforms?: readonly ('extension' | 'web')[];
 }
 
 const PACED: readonly ReaderMode[] = ['rsvp', 'guided', 'split'];
@@ -142,6 +145,8 @@ export const ACTIONS: readonly ActionDef[] = [
   def('settings.open', 'All settings', 'tools', ['Mod+,'], { allowInEditable: true }),
   def('help.keys', 'Keyboard shortcuts', 'tools', ['?']),
   def('hover.show', 'Show card for nearest reference', 'tools', ['i']),
+  // No default key: reached from the palette and the reading context menu
+  def('doc.continueOnPhone', 'Continue on phone', 'tools', [], { platforms: ['extension'] }),
 
   def('card.prev', 'Previous card', 'cards', ['ArrowLeft', 'ArrowUp'], { scope: 'card', repeat: true }),
   def('card.next', 'Next card', 'cards', ['ArrowRight', 'ArrowDown'], { scope: 'card', repeat: true }),
@@ -157,6 +162,14 @@ export function actionDef(id: ActionId): ActionDef {
   if (!found) throw new Error(`Unknown action: ${id}`);
   return found;
 }
+
+/** Whether the action exists on this host ('extension' or 'web') */
+export function actionOnPlatform(a: ActionDef, kind: 'extension' | 'web'): boolean {
+  return !a.platforms || a.platforms.includes(kind);
+}
+
+/** Actions with no default key on purpose (reached from the palette / menus) */
+export const UNBOUND_BY_DEFAULT: ReadonlySet<ActionId> = new Set<ActionId>(['doc.continueOnPhone']);
 
 export function isActionId(id: string): id is ActionId {
   return ACTION_BY_ID.has(id as ActionId);

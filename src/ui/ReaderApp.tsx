@@ -13,6 +13,8 @@ import type {
 import { updateSettings } from '../storage/settings-store';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu } from './ContextMenu';
+import { ContinueCard } from './ContinueCard';
+import { platform } from '../platform';
 import { ControlBar } from './ControlBar';
 import { FileDropZone } from './FileDropZone';
 import { HighlightsPopover } from './HighlightsPopover';
@@ -78,6 +80,9 @@ export function ReaderApp(props: ReaderAppProps) {
   const [typoOpen, setTypoOpen] = useState(false);
   const [highlightsOpen, setHighlightsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** "Continue on phone" card (extension surfaces only; the web reader is where it leads) */
+  const [continueOpen, setContinueOpen] = useState(false);
+  const continueAvailable = platform().kind !== 'web';
   const [fileDragActive, setFileDragActive] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ProseContextMenuRequest | null>(null);
@@ -282,6 +287,15 @@ export function ReaderApp(props: ReaderAppProps) {
     engine.sectionPrompt.value = { ...prompt, selected: (prompt.selected + delta + n) % n };
     return true;
   };
+  /** The card replaces the palette or menu it was opened from */
+  const openContinue = () => {
+    setPaletteOpen(false);
+    setContextMenu(null);
+    setTypoOpen(false);
+    setHighlightsOpen(false);
+    closeHoverCard();
+    setContinueOpen(true);
+  };
   const closeTopmost = (): boolean => {
     if (contextMenu) {
       setContextMenu(null);
@@ -289,6 +303,10 @@ export function ReaderApp(props: ReaderAppProps) {
     }
     if (closeHoverCard()) return true;
     if (closePhoneOverlays()) return true;
+    if (continueOpen) {
+      setContinueOpen(false);
+      return true;
+    }
     if (paletteOpen) {
       setPaletteOpen(false);
       return true;
@@ -399,6 +417,7 @@ export function ReaderApp(props: ReaderAppProps) {
     'palette.open': () => {
       setTypoOpen(false);
       setHighlightsOpen(false);
+      setContinueOpen(false);
       setPaletteOpen((prev) => !prev);
     },
     'search.open': () => openSearch(),
@@ -413,6 +432,11 @@ export function ReaderApp(props: ReaderAppProps) {
       keyHelpOpen.value = !keyHelpOpen.value;
     },
     'hover.show': () => toggleNearestCard(engine, stageHandleRef.current),
+    'doc.continueOnPhone': () => {
+      if (!continueAvailable || !engine.doc.value) return false;
+      openContinue();
+      return true;
+    },
     'card.prev': () => moveCard(-1),
     'card.next': () => moveCard(1),
     'card.confirm': () => {
@@ -428,13 +452,14 @@ export function ReaderApp(props: ReaderAppProps) {
   useKeyDispatcher({
     engine,
     getScope: () => (engine.sectionPrompt.value ? 'card' : searchState.value.open ? 'search' : 'reader'),
-    isModalOpen: () => paletteOpen || Boolean(contextMenu),
+    isModalOpen: () => paletteOpen || continueOpen || Boolean(contextMenu),
     handlers,
   });
 
   const resolvedTheme = resolveTheme(settings.theme, systemPrefersDark, settings.customThemeBg);
   const phoneOverlayOpen = phoneSheetOpen.value || phoneModeMenuOpen.value;
-  const anyOverlayOpen = typoOpen || highlightsOpen || paletteOpen || Boolean(contextMenu) || phoneOverlayOpen;
+  const anyOverlayOpen =
+    typoOpen || highlightsOpen || paletteOpen || continueOpen || Boolean(contextMenu) || phoneOverlayOpen;
   const calm = Boolean(doc) && !anyOverlayOpen && !nearChrome && !touchWake && (playing || pointerIdle);
 
   /** An action run by touch, with the same feedback as its key */
@@ -451,7 +476,7 @@ export function ReaderApp(props: ReaderAppProps) {
     mode,
     isPlaying: () => engine.playing.value,
     gestures: settings.touchGestures,
-    blocked: paletteOpen || Boolean(contextMenu) || Boolean(engine.sectionPrompt.value) || phoneOverlayOpen,
+    blocked: paletteOpen || continueOpen || Boolean(contextMenu) || Boolean(engine.sectionPrompt.value) || phoneOverlayOpen,
     calm,
     runAction,
     setWake,
@@ -650,6 +675,7 @@ export function ReaderApp(props: ReaderAppProps) {
           request={contextMenu}
           onClose={() => setContextMenu(null)}
           onShowOnPage={handleShowOnPage}
+          onContinueOnPhone={continueAvailable ? openContinue : undefined}
         />
         <MediaInspector engine={engine} />
         <HoverCardLayer engine={engine} stageRef={stageHandleRef} />
@@ -677,7 +703,9 @@ export function ReaderApp(props: ReaderAppProps) {
         engine={engine}
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        onContinueOnPhone={continueAvailable ? openContinue : undefined}
       />
+      <ContinueCard engine={engine} open={continueOpen} onClose={() => setContinueOpen(false)} />
       <SettingsSheet engine={engine} />
       <KeyHelp engine={engine} />
       <CelebrationLayer engine={engine} />

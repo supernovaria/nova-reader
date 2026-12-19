@@ -174,7 +174,7 @@ export interface ArticleHighlight {
 }
 
 /** Why the view (or cursor) jumped somewhere; names the way back ("Back to before search") */
-export type JumpReason = 'link' | 'outline' | 'palette' | 'progress' | 'search' | 'highlight' | 'section';
+export type JumpReason = 'link' | 'outline' | 'palette' | 'progress' | 'search' | 'highlight' | 'section' | 'phone';
 
 /** Hover label of the Go back control, by what the jump was */
 export const BACK_LABELS: Record<JumpReason, string> = {
@@ -185,6 +185,8 @@ export const BACK_LABELS: Record<JumpReason, string> = {
   search: 'Back to before search',
   highlight: 'Back to before highlight jump',
   section: 'Back to before section jump',
+  /** Opened from a "Continue on phone" link: back to where this device was reading */
+  phone: "Back to this phone's place",
 };
 
 /** A place in the view: a token and how far below the view's top edge it sits */
@@ -303,6 +305,12 @@ export interface IReaderEngine {
   goBack(): BackEntry | null;
   /** Ends a run of search steps or a progress-bar drag (they share one Go back entry) */
   endJumpRun(): void;
+  /**
+   * Opened at a place handed over from another device ("Continue on phone"): Reader mode,
+   * line focus and reading position on `token`, the view brought there with the landing
+   * flash (on token..endToken). `backTo`: this device's own saved place, offered as Go back.
+   */
+  landAt(token: number, opts?: { endToken?: number; backTo?: number }): void;
 
   // ---- Collapsed sections ----
   readonly backSections: ReadonlySignal<readonly DocSection[]>;

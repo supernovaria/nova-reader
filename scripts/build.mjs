@@ -33,6 +33,8 @@ const PKG_VERSION = JSON.parse(readFileSync(resolve(rootDir, 'package.json'), 'u
 const define = {
   __NOVA_VERSION__: JSON.stringify(PKG_VERSION),
   __NOVA_PROXY_URL__: JSON.stringify(process.env.NOVA_PROXY_URL ?? ''),
+  // NOVA_WEB_URL: the web reader "Continue on phone" links open (src/shared/continue-link.ts)
+  __NOVA_WEB_URL__: JSON.stringify(process.env.NOVA_WEB_URL || 'https://reader.nova-projects.cc/'),
 };
 
 const STATIC_ASSETS = [

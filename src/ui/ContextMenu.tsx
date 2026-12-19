@@ -1,12 +1,15 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { IReaderEngine, NovaDocument, ProseContextMenuRequest } from '../shared/types';
 import { unreadTargetAt } from './unread-target';
+import { continueAvailability } from '../shared/continue-link';
 
 export interface ContextMenuProps {
   engine: IReaderEngine;
   request: ProseContextMenuRequest | null;
   onClose: () => void;
   onShowOnPage: (text: string) => void;
+  /** Opens the "Continue on phone" card; absent where it doesn't apply (the web reader) */
+  onContinueOnPhone?: () => void;
 }
 
 function sentenceRange(doc: NovaDocument, tokenIndex: number): { start: number; end: number } {
@@ -27,7 +30,7 @@ export function tokensToText(doc: NovaDocument, start: number, end: number): str
   return out.trim();
 }
 
-export function ContextMenu({ engine, request, onClose, onShowOnPage }: ContextMenuProps) {
+export function ContextMenu({ engine, request, onClose, onShowOnPage, onContinueOnPhone }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const doc = engine.doc.value;
@@ -64,6 +67,9 @@ export function ContextMenu({ engine, request, onClose, onShowOnPage }: ContextM
   const lineFocus = engine.mode.value === 'prose' && !hasSelection;
   const at = request.tokenIndex ?? range?.start ?? null;
   const section = at !== null ? unreadTargetAt(engine, at) : null;
+  // Left out without a web address (pasted text, files); disabled when a phone can't reach it
+  const phone = onContinueOnPhone ? continueAvailability(doc) : null;
+  const showPhone = phone !== null && (phone.ok || phone.kind !== 'no-url');
 
   const run = (fn: () => void) => () => {
     fn();
@@ -152,6 +158,21 @@ export function ContextMenu({ engine, request, onClose, onShowOnPage }: ContextM
             {section.unread ? 'Mark as read' : 'Mark section as unread'}
           </button>
         )}
+        {showPhone ? (
+          <>
+            <div class="nova-context-sep" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              class="nova-context-item"
+              disabled={!phone!.ok}
+              title={phone!.ok ? 'QR code and link to this place in the web reader' : phone!.reason}
+              onClick={run(() => onContinueOnPhone!())}
+            >
+              Continue on phone…
+            </button>
+          </>
+        ) : null}
         <div class="nova-context-hint">Shift + right-click for the browser menu</div>
       </div>
     </>

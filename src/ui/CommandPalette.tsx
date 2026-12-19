@@ -10,6 +10,8 @@ import { unreadTargetAt } from './unread-target';
 import { updateSettings } from '../storage/settings-store';
 import type { ActionId } from '../shared/actions';
 import { keysText } from './feedback/key-hints';
+import { buildContinueLink, continueAvailability, NOVA_WEB_URL } from '../shared/continue-link';
+import { currentPlaceIndex, placeLabel } from './ContinueCard';
 
 /** "On · C": state plus the current key, from the keymap */
 function onOff(on: boolean, action?: ActionId): string {
@@ -21,6 +23,8 @@ export interface CommandPaletteProps {
   engine: IReaderEngine;
   open: boolean;
   onClose: () => void;
+  /** Opens the "Continue on phone" card; absent where it doesn't apply (the web reader) */
+  onContinueOnPhone?: () => void;
 }
 
 interface PaletteItem {
@@ -30,6 +34,8 @@ interface PaletteItem {
   detail?: string;
   badge?: string;
   keywords?: string;
+  /** Shown but can't run; `detail` says why */
+  disabled?: boolean;
   run: () => void;
 }
 
@@ -90,7 +96,7 @@ function searchDocumentText(
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
-  const { engine, open, onClose } = props;
+  const { engine, open, onClose, onContinueOnPhone } = props;
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -268,6 +274,25 @@ export function CommandPalette(props: CommandPaletteProps) {
         },
       );
 
+      if (onContinueOnPhone) {
+        const avail = continueAvailability(doc);
+        let detail: string = avail.ok ? '' : avail.reason;
+        if (avail.ok) {
+          const link = buildContinueLink(NOVA_WEB_URL, avail.url, doc, currentPlaceIndex(engine));
+          detail = `QR code and link · opens at ${placeLabel(doc, link)}`;
+        }
+        items.push({
+          id: 'action:continue-on-phone',
+          category: 'action',
+          label: 'Continue on phone',
+          detail,
+          badge: keysText('doc.continueOnPhone', undefined, 1) || 'Phone',
+          keywords: 'continue phone mobile qr code link handoff send device share',
+          disabled: !avail.ok,
+          run: onContinueOnPhone,
+        });
+      }
+
       // The current section: mark it unread (skipped) or read again
       const section = unreadTargetAt(engine, engine.displayIndex.value);
       if (section) {
@@ -294,7 +319,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     }
 
     return items;
-  }, [doc, settings, mode, targetRampActive, engine, unreadMarks, sectionHeading]);
+  }, [doc, settings, mode, targetRampActive, engine, unreadMarks, sectionHeading, open, onContinueOnPhone]);
 
   const filteredItems = useMemo<PaletteItem[]>(() => {
     const trimmed = query.trim();
@@ -333,7 +358,7 @@ export function CommandPalette(props: CommandPaletteProps) {
   if (!open) return null;
 
   const executeItem = (item: PaletteItem | undefined) => {
-    if (!item) return;
+    if (!item || item.disabled) return;
     item.run();
     onClose();
   };
@@ -420,7 +445,8 @@ export function CommandPalette(props: CommandPaletteProps) {
                   type="button"
                   role="option"
                   aria-selected={isSelected}
-                  class={`nova-palette-item${isSelected ? ' is-active' : ''}`}
+                  aria-disabled={item.disabled ? 'true' : undefined}
+                  class={`nova-palette-item${isSelected ? ' is-active' : ''}${item.disabled ? ' is-disabled' : ''}`}
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={() => executeItem(item)}
                 >

@@ -4,7 +4,8 @@
  * (and the same scope) is flagged on both rows; it is a warning, never a block.
  */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { ACTION_GROUP_LABELS, ACTIONS, actionDef, type ActionDef, type ActionId } from '../../shared/actions';
+import { ACTION_GROUP_LABELS, ACTIONS, actionDef, actionOnPlatform, type ActionDef, type ActionId } from '../../shared/actions';
+import { platform } from '../../platform';
 import {
   eventToChord,
   findConflicts,
@@ -129,7 +130,8 @@ export function KeymapEditor(props: KeymapEditorProps) {
 
   useEffect(() => endRecording, []);
 
-  const rows = ACTIONS.filter((a) => (tab === 'all' ? true : appliesIn(a, tab))).filter((a) =>
+  const kind = platform().kind;
+  const rows = ACTIONS.filter((a) => actionOnPlatform(a, kind) && (tab === 'all' ? true : appliesIn(a, tab))).filter((a) =>
     actionMatches(a, keymap, query),
   );
   const conflictCount = conflicts.filter((c) => tab === 'all' || c.modes.includes(tab)).length;

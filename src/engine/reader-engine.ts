@@ -1128,6 +1128,31 @@ export class ReaderEngine implements IReaderEngine {
     return entry;
   }
 
+  landAt(token: number, opts?: { endToken?: number; backTo?: number }): void {
+    const d = this.doc.value;
+    if (!d || d.tokens.length === 0) return;
+    if (this.mode.value !== 'prose') this.setMode('prose');
+    const backTo = opts?.backTo;
+    if (backTo !== undefined && backTo >= 0 && backTo < d.tokens.length) {
+      const viewH = typeof window !== 'undefined' ? window.innerHeight : 0;
+      this.pushBack({ anchor: { token: backTo, offsetPx: Math.round(viewH * 0.3) }, reason: 'phone', restoreIndex: backTo });
+      this.jumpRun = null;
+    }
+    // Line focus there (opens a collapsed section that holds it); the reading position follows it
+    this.seekToToken(token);
+    const target = this.currentIndex.value;
+    // The view goes there and flashes; the reading position stays on the line until you scroll
+    this.readingPositionFrozen = true;
+    this.viewSeq += 1;
+    this._viewRequest.value = {
+      seq: this.viewSeq,
+      type: 'peek',
+      token: target,
+      endToken: Math.max(target, opts?.endToken ?? target),
+      flashToken: target,
+    };
+  }
+
   /** Ends a run of search steps or a drag, so the next jump gets its own Go back entry */
   endJumpRun(): void {
     this.jumpRun = null;

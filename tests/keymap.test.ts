@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { signal } from '@preact/signals';
-import { ACTIONS, actionDef, type ActionId, type KeyScope } from '../src/shared/actions';
+import { ACTIONS, actionDef, UNBOUND_BY_DEFAULT, type ActionId, type KeyScope } from '../src/shared/actions';
 import {
   EMPTY_MATCH_STATE,
   eventToChord,
@@ -370,6 +370,7 @@ describe('key dispatcher', () => {
   it('has a default key or is reachable for every action', () => {
     for (const a of ACTIONS) {
       expect(actionDef(a.id).label.length).toBeGreaterThan(0);
+      if (UNBOUND_BY_DEFAULT.has(a.id)) continue;
       expect(a.defaultKeys.length, a.id).toBeGreaterThan(0);
     }
   });

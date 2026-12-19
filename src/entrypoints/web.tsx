@@ -13,7 +13,7 @@ import { setPlatform } from '../platform';
 import { createWebPlatform } from '../platform/web';
 import { initSettingsStore } from '../storage/settings-store';
 import { WebApp } from '../web/app/WebApp';
-import { clearShareQuery, parseShareParams } from '../web/share';
+import { clearShareQuery, parseShareParams, takeContinuePlace } from '../web/share';
 import { importV1SettingsOnce } from '../web/v1-import';
 
 /** Hashed ingest worker path (`app/ingest.worker-<hash>.js`), defined by scripts/build.mjs */
@@ -32,9 +32,11 @@ async function boot() {
   await importV1SettingsOnce().catch(() => undefined);
   await initSettingsStore();
   const shared = parseShareParams(location.search);
+  // "Continue on phone": the place rides in the hash next to the shared ?url=
+  const place = takeContinuePlace();
   clearShareQuery();
   const rootEl = document.getElementById('app');
-  if (rootEl) render(<WebApp shared={shared} />, rootEl);
+  if (rootEl) render(<WebApp shared={shared} place={shared ? place : null} />, rootEl);
   registerServiceWorker();
 }
 

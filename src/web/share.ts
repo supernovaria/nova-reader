@@ -4,6 +4,8 @@
  * there is used when `url` is empty, and a few put it in `title`. iOS has no share target.
  */
 
+import { hashWithoutPlace, parsePlaceHash, type ContinuePlace } from '../shared/continue-link';
+
 export interface SharedInput {
   /** What to read: a URL if one was shared, else the shared text */
   input: string;
@@ -41,4 +43,16 @@ export function clearShareQuery(loc: Location = location, hist: History = histor
   const params = new URLSearchParams(loc.search);
   if (!params.has('url') && !params.has('text') && !params.has('title')) return;
   hist.replaceState(hist.state, '', `${loc.pathname}${loc.hash}`);
+}
+
+/**
+ * A "Continue on phone" place in the hash (`#at=…&q=…&w=…`, see shared/continue-link.ts):
+ * read it, then drop those keys from the address bar (any `#doc=` stays). Only meaningful
+ * together with a shared `?url=`.
+ */
+export function takeContinuePlace(loc: Location = location, hist: History = history): ContinuePlace | null {
+  const place = parsePlaceHash(loc.hash);
+  const rest = hashWithoutPlace(loc.hash);
+  if (rest !== loc.hash) hist.replaceState(hist.state, '', `${loc.pathname}${loc.search}${rest}`);
+  return place;
 }

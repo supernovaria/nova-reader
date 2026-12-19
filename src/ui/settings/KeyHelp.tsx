@@ -5,7 +5,8 @@
  * shown in the accent colour and the rest is muted.
  */
 import { useRef, useState } from 'preact/hooks';
-import { ACTION_GROUP_LABELS, ACTIONS, type ActionDef } from '../../shared/actions';
+import { ACTION_GROUP_LABELS, ACTIONS, actionOnPlatform, type ActionDef } from '../../shared/actions';
+import { platform } from '../../platform';
 import { formatKey, keysFor, type Keymap } from '../../shared/keymap';
 import type { IReaderEngine, ReaderMode } from '../../shared/types';
 import { keymapSignal } from '../../storage/settings-store';
@@ -24,7 +25,9 @@ export interface KeyHelpRow {
 /** Actions grouped, with actions that share a label (paragraph in Reader vs paced) merged */
 export function keyHelpRows(): { group: string; rows: KeyHelpRow[] }[] {
   const out: { group: string; rows: KeyHelpRow[] }[] = [];
+  const kind = platform().kind;
   for (const a of ACTIONS) {
+    if (!actionOnPlatform(a, kind)) continue;
     const group = ACTION_GROUP_LABELS[a.group];
     let g = out.find((x) => x.group === group);
     if (!g) {

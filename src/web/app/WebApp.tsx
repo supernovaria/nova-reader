@@ -23,6 +23,7 @@ import {
 import { SettingsView } from '../../ui/settings/SettingsView';
 import { asFetchableUrl, FetchPageError } from '../fetch/fetch-url';
 import type { SharedInput } from '../share';
+import { fallbackNotice, resolvePlace, type ContinuePlace } from '../../shared/continue-link';
 import { leadInfo, sessionLeftMs, sessionProgress, type LeadInfo } from './library';
 import { openFile, openInput, type OpenResult } from './open-input';
 import { leaveForOriginal, textFragmentUrl } from './show-on-page';
@@ -82,8 +83,49 @@ export function SaveNotice() {
   );
 }
 
+/** How long the "Opened near …" notice stays */
+const LANDING_NOTICE_MS = 6000;
+
+/**
+ * This browser's own saved place in `doc`, if any: its session, or one saved for the same
+ * address with the same token count (a session for another extraction would point elsewhere)
+ */
+async function ownSavedIndex(doc: NovaDocument): Promise<number | undefined> {
+  let session = await storageClient.getSession(doc.id).catch(() => undefined);
+  if (!session && doc.meta.url) {
+    const byUrl = await storageClient.getSessionByUrl(doc.meta.url).catch(() => undefined);
+    if (byUrl && byUrl.totalTokens === doc.tokens.length) session = byUrl;
+  }
+  if (!session || session.tokenIndex <= 0 || session.tokenIndex >= doc.tokens.length) return undefined;
+  return session.tokenIndex;
+}
+
+/**
+ * Opened from a "Continue on phone" link: find the place, land on it in Reader, and offer
+ * this phone's own saved place (if it had one elsewhere) as Go back. Returns the notice to
+ * show when only the percent could be used.
+ */
+export async function landAtPlace(engine: ReaderEngine, doc: NovaDocument, place: ContinuePlace): Promise<string | null> {
+  const saved = await ownSavedIndex(doc);
+  const found = resolvePlace(doc, place);
+  await engine.loadDocument(doc, found.token);
+  const sentenceOf = (i: number) => doc.tokens[i]?.sentenceId;
+  const backTo = saved !== undefined && sentenceOf(saved) !== sentenceOf(found.token) ? saved : undefined;
+  engine.landAt(found.token, { endToken: found.endToken, backTo });
+  return found.how === 'fallback' ? fallbackNotice(place) : null;
+}
+
 /** The reader for one document */
-function ReaderView(props: { docId: string; mode?: ReaderMode; onLibrary: () => void; onOpened: (doc: NovaDocument) => void; onMissing: () => void }) {
+function ReaderView(props: {
+  docId: string;
+  mode?: ReaderMode;
+  /** Opened from a "Continue on phone" link: the place to land on (used once) */
+  landing?: ContinuePlace;
+  onLanded?: () => void;
+  onLibrary: () => void;
+  onOpened: (doc: NovaDocument) => void;
+  onMissing: () => void;
+}) {
   const engine = useMemo(() => new ReaderEngine(), []);
   const [status, setStatus] = useState<string | null>(null);
   /** The document and its saved place are in: only then may leaving write the session */
@@ -101,6 +143,17 @@ function ReaderView(props: { docId: string; mode?: ReaderMode; onLibrary: () => 
         return;
       }
       document.title = `${doc.meta.title} — Nova Reader`;
+      const landing = props.landing;
+      if (landing) {
+        props.onLanded?.();
+        const notice = await landAtPlace(engine, doc, landing);
+        if (!cancelled) loadedRef.current = true;
+        if (!cancelled && notice) {
+          setStatus(notice);
+          setTimeout(() => setStatus((s) => (s === notice ? null : s)), LANDING_NOTICE_MS);
+        }
+        return;
+      }
       await engine.loadDocument(doc);
       if (!cancelled) loadedRef.current = true;
       if (!cancelled && props.mode && engine.mode.value !== props.mode) engine.setMode(props.mode);
@@ -197,10 +250,14 @@ function useLibrary(active: boolean): [LibraryState, () => void] {
 export interface WebAppProps {
   /** From the share target (already parsed on load) */
   shared?: SharedInput | null;
+  /** "Continue on phone": where to open the shared page (from the hash, already parsed) */
+  place?: ContinuePlace | null;
 }
 
 export function WebApp(props: WebAppProps) {
   const [docId, setDocId] = useState<string | null>(() => docIdFromHash(location.hash));
+  /** The shared page opened from a "Continue on phone" link, and the place to land on */
+  const [landing, setLanding] = useState<{ docId: string; place: ContinuePlace } | null>(null);
   const [openMode, setOpenMode] = useState<ReaderMode | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<StartError | null>(null);
@@ -249,22 +306,23 @@ export function WebApp(props: WebAppProps) {
   }, []);
 
   const opened = useCallback(
-    async (doc: NovaDocument) => {
+    async (doc: NovaDocument, place?: ContinuePlace | null) => {
       await storageClient.saveDocument(doc);
       askPersist();
+      setLanding(place ? { docId: doc.id, place } : null);
       goToDoc(doc.id);
     },
     [goToDoc],
   );
 
   const run = useCallback(
-    async (label: string, wasUrl: boolean, job: () => Promise<OpenResult>) => {
+    async (label: string, wasUrl: boolean, job: () => Promise<OpenResult>, place?: ContinuePlace | null) => {
       setError(null);
       setBusy(label);
       try {
         const { doc, route } = await job();
         if (route) console.info(`[nova] fetched via ${route}`);
-        await opened(doc);
+        await opened(doc, place);
       } catch (err) {
         setError(errorFor(err, wasUrl));
       } finally {
@@ -275,9 +333,9 @@ export function WebApp(props: WebAppProps) {
   );
 
   const submit = useCallback(
-    (text: string, title?: string) => {
+    (text: string, title?: string, place?: ContinuePlace | null) => {
       const isUrl = asFetchableUrl(text) !== null;
-      void run(isUrl ? 'Fetching…' : 'Reading…', isUrl, () => openInput(text, { title, onStatus: setBusy }));
+      void run(isUrl ? 'Fetching…' : 'Reading…', isUrl, () => openInput(text, { title, onStatus: setBusy }), isUrl ? place : null);
     },
     [run],
   );
@@ -294,7 +352,7 @@ export function WebApp(props: WebAppProps) {
   // safety rests on safe-url and the CSP, not on a confirm)
   useEffect(() => {
     const shared = props.shared;
-    if (shared) submit(shared.input, shared.title);
+    if (shared) submit(shared.input, shared.title, props.place);
   }, []);
 
   // Drop a file anywhere on the start screen
@@ -350,6 +408,8 @@ export function WebApp(props: WebAppProps) {
           key={docId}
           docId={docId}
           mode={openMode}
+          landing={landing?.docId === docId ? landing.place : undefined}
+          onLanded={() => setLanding(null)}
           onLibrary={goToLibrary}
           onOpened={(doc) => void opened(doc)}
           onMissing={() => {

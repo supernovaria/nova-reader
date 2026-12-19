@@ -161,6 +161,7 @@ describe('ReaderApp full integration', () => {
       'Highlight sentence',
       'Copy sentence',
       'Mark section as unread',
+      'Continue on phone…',
     ]);
     // Marking the section from the menu: the menu says so next time
     items[4].click();
