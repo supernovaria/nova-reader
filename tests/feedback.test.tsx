@@ -256,7 +256,7 @@ describe('bar and feedback (S4)', () => {
 
   it('blink nudge fades the reading word out and back in', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    updateSettings({ blinkNudgeFadeOutMs: 250, blinkNudgeHoldMs: 400, blinkNudgeFadeInMs: 250 });
+    updateSettings({ blinkNudgeLengthMs: 900 });
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     resetBlinkHintForTests(false);
     setNudge(engine, { seq: 2, kind: 'blink', holdMs: 900 });
@@ -273,7 +273,7 @@ describe('bar and feedback (S4)', () => {
 
   it('the blink hint goes away after the engine clears the nudge, and retires after two blinks', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    updateSettings({ blinkNudgeFadeOutMs: 250, blinkNudgeHoldMs: 400, blinkNudgeFadeInMs: 250 });
+    updateSettings({ blinkNudgeLengthMs: 900 });
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     resetBlinkHintForTests(false);
     setNudge(engine, { seq: 11, kind: 'blink', holdMs: 900 });

@@ -1,3 +1,4 @@
+import type { ResumeEaseStrength } from './resume-ease';
 import type { MediaPolicy, ReaderMode, ReaderSurface, ResolvedTheme, ThemeChoice } from './types';
 
 export type FontFamilyChoice = 'atkinson-next' | 'source-serif' | 'inter' | 'literata' | 'system' | 'mono';
@@ -68,23 +69,27 @@ export interface NovaSettings {
   // Resume ramp-up
   rampUpWords: number;
   rampUpStartFraction: number;
-  resumeQuickMs: number;
-  resumeQuickFraction: number;
-  resumeMediumMs: number;
-  resumeMediumFraction: number;
-  /** Resuming after a pause of at least backStepMinPauseMs starts backStepWords earlier */
+  /**
+   * How much resuming after a pause eases in (start speed, back-step); one level in place
+   * of 3.6's resumeQuick* / resumeMedium* / backStepMinPauseMs / backStepWords, which are
+   * derived from it (src/shared/resume-ease.ts). Those old keys are only read to migrate
+   * and are left in storage for older synced installs.
+   */
+  resumeEaseStrength: ResumeEaseStrength;
+  /** Resuming after a longer pause starts a word or two earlier (how far: resumeEaseStrength) */
   backStepOnResume: boolean;
-  backStepMinPauseMs: number;
-  backStepWords: number;
 
   // Blink nudge (word fades out and back at a sentence end) and rest reminder
   blinkNudge: boolean;
   blinkNudgeIntervalSec: number;
   /** fade: the word fades out and back; flash: the reading area briefly lightens */
   blinkNudgeStyle: 'fade' | 'flash' | 'flash-invert';
-  blinkNudgeFadeOutMs: number;
-  blinkNudgeHoldMs: number;
-  blinkNudgeFadeInMs: number;
+  /**
+   * Fade cue: fade out + hold + fade in, in ms (split by fixed ratios, src/shared/blink.ts);
+   * replaces 3.6's blinkNudgeFadeOutMs / HoldMs / FadeInMs (read only to migrate, left in
+   * storage). How often a blink comes is blinkNudgeIntervalSec, a separate setting.
+   */
+  blinkNudgeLengthMs: number;
   restNudge: boolean;
   restNudgeIntervalMin: number;
   /** The rest card is skipped only by holding Space this long */

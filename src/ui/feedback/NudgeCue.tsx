@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { BLINK_FLASH_HOLD_MS, BLINK_FLASH_IN_MS, BLINK_FLASH_OUT_MS, isFlashStyle } from '../../shared/blink';
+import { BLINK_FLASH_HOLD_MS, BLINK_FLASH_IN_MS, BLINK_FLASH_OUT_MS, blinkFadeTimings, isFlashStyle } from '../../shared/blink';
 import type { IReaderEngine, NudgeEvent } from '../../shared/types';
 import { HINT_RETIRE_AFTER, hintActive, loadHints, recordHintUse, resetHintsForTests } from './hints';
 
@@ -65,10 +65,10 @@ export function NudgeCue(props: NudgeCueProps) {
       back = BLINK_FLASH_OUT_MS;
       hold = BLINK_FLASH_HOLD_MS;
     } else {
-      out = reduced ? 0 : settings.blinkNudgeFadeOutMs;
-      back = reduced ? 0 : settings.blinkNudgeFadeInMs;
-      hold = Math.max(0, nudge.holdMs - settings.blinkNudgeFadeOutMs - settings.blinkNudgeFadeInMs) ||
-        settings.blinkNudgeHoldMs;
+      const t = blinkFadeTimings(settings.blinkNudgeLengthMs);
+      out = reduced ? 0 : t.fadeOutMs;
+      back = reduced ? 0 : t.fadeInMs;
+      hold = Math.max(0, nudge.holdMs - t.fadeOutMs - t.fadeInMs) || t.holdMs;
     }
     if (flash) viewport.setAttribute('data-nova-blink-style', settings.blinkNudgeStyle);
     else viewport.removeAttribute('data-nova-blink-style');

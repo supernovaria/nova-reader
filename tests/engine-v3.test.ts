@@ -472,7 +472,7 @@ describe('engine v3', () => {
 
   describe('back-step on resume', () => {
     async function pauseFor(ms: number) {
-      updateSettings({ ...quiet, backStepOnResume: true, backStepMinPauseMs: 3000, backStepWords: 2 });
+      updateSettings({ ...quiet, backStepOnResume: true, resumeEaseStrength: 'normal' });
       await engine.loadDocument(makeDoc(), 0);
       engine.setMode('rsvp');
       engine.seekToToken(10);
@@ -485,16 +485,38 @@ describe('engine v3', () => {
       return idx;
     }
 
+    it('starts at the 3.6 speeds after a pause at the default ease (80 % / 65 % / ramp start)', async () => {
+      updateSettings({ ...quiet, rampUpWords: 5, resumeEaseStrength: DEFAULT_SETTINGS.resumeEaseStrength });
+      await engine.loadDocument(makeDoc(), 0);
+      engine.setMode('rsvp');
+      engine.seekToToken(10);
+      const fractionAfter = (ms: number) => {
+        engine.play();
+        engine.pause();
+        (engine as unknown as { pausedAtTime: number }).pausedAtTime = Date.now() - ms;
+        engine.play();
+        const f = (engine as unknown as { currentRampFraction: number }).currentRampFraction;
+        engine.pause();
+        return f;
+      };
+      expect(fractionAfter(1000)).toBe(0.8);
+      expect(fractionAfter(1001)).toBe(0.65);
+      expect(fractionAfter(2000)).toBe(0.65);
+      expect(fractionAfter(2001)).toBe(0.5);
+    });
+
     it('steps back after a long enough pause', async () => {
       expect(await pauseFor(5000)).toBe(8);
     });
 
     it('does not step back after a short pause', async () => {
       expect(await pauseFor(1000)).toBe(10);
+      expect(await pauseFor(2900)).toBe(10);
+      expect(await pauseFor(3000)).toBe(8);
     });
 
     it('does not step back when the cursor was moved while paused', async () => {
-      updateSettings({ ...quiet, backStepOnResume: true, backStepMinPauseMs: 3000, backStepWords: 2 });
+      updateSettings({ ...quiet, backStepOnResume: true, resumeEaseStrength: 'normal' });
       await engine.loadDocument(makeDoc(), 0);
       engine.setMode('rsvp');
       engine.seekToToken(10);
@@ -508,7 +530,7 @@ describe('engine v3', () => {
     });
 
     it('never steps back past the start of the block', async () => {
-      updateSettings({ ...quiet, backStepOnResume: true, backStepMinPauseMs: 3000, backStepWords: 5 });
+      updateSettings({ ...quiet, backStepOnResume: true, resumeEaseStrength: 'strong' });
       const doc = makeDoc();
       await engine.loadDocument(doc, 0);
       engine.setMode('rsvp');
@@ -527,7 +549,8 @@ describe('engine v3', () => {
 
   describe('nudges', () => {
     it('holds a sentence-end word for a blink once the interval has passed', async () => {
-      updateSettings({ ...quiet, blinkNudge: true, blinkNudgeIntervalSec: 10, blinkNudgeFadeOutMs: 250, blinkNudgeHoldMs: 400, blinkNudgeFadeInMs: 250 });
+      // Default blink length: the same 250 + 400 + 250 ms hold as 3.6
+      updateSettings({ ...quiet, blinkNudge: true, blinkNudgeIntervalSec: 10 });
       await engine.loadDocument(makeDoc(), 0);
       engine.setMode('rsvp');
       engine.play();

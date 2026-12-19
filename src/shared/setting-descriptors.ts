@@ -3,6 +3,8 @@
  * advanced settings view and settings search. A new setting needs an entry here
  * (and its field on NovaSettings); nothing else.
  */
+import { BLINK_LENGTH_DEFAULT_MS, blinkLengthFromLegacy } from './blink';
+import { RESUME_EASE_DEFAULT, resumeEaseFromLegacy } from './resume-ease';
 import type { NovaSettings } from './settings';
 
 /** The build a settings view runs in (matches Platform['kind'] in src/platform) */
@@ -79,25 +81,32 @@ export interface SettingDescriptor<K extends keyof NovaSettings = keyof NovaSett
  * Version of the stored settings shape. Stored settings without one count as 0.
  * Bump it when adding a step to SETTINGS_STEPS.
  */
-export const SETTINGS_VERSION = 4;
+export const SETTINGS_VERSION = 5;
 
 /**
- * One-time change of a default for existing installs: applied once, when the stored
- * settings are older than `version`, and only if the value still equals the old default
- * (so a value the user chose is left alone).
+ * One-time change for existing installs, applied once when the stored settings are
+ * older than `version`:
+ * - `from` / `to`: a changed default; only if the value still equals the old default
+ *   (so a value the user chose is left alone).
+ * - `derive`: a new key computed from old stored keys (a merge of several settings);
+ *   only when the new key was never stored and `derive` returns a value. The old keys
+ *   are not removed: they pass through for older builds synced to the same storage.
  */
-export interface SettingsStep {
-  version: number;
-  key: keyof NovaSettings;
-  from: unknown;
-  to: unknown;
-}
+export type SettingsStep =
+  | { version: number; key: keyof NovaSettings; from: unknown; to: unknown }
+  | {
+      version: number;
+      key: keyof NovaSettings;
+      derive: (raw: Record<string, unknown>, storedVersion: number) => unknown;
+    };
 
 export const SETTINGS_STEPS: readonly SettingsStep[] = [
-  // 3.0: the slower blink fade the owner picked (19D)
-  { version: 4, key: 'blinkNudgeFadeOutMs', from: 150, to: 250 },
-  { version: 4, key: 'blinkNudgeHoldMs', from: 300, to: 400 },
-  { version: 4, key: 'blinkNudgeFadeInMs', from: 150, to: 250 },
+  // 3.0 (v4) raised the three blink fades from 150 / 300 / 150 to 250 / 400 / 250 (19D);
+  // folded into the v5 blink length step below, which treats a pre-v4 old default as 3.0's.
+  // 3.7 (v5): the blink fades and the resume / back-step values became one setting each
+  // (U9); a customised install gets the nearest new value.
+  { version: 5, key: 'blinkNudgeLengthMs', derive: blinkLengthFromLegacy },
+  { version: 5, key: 'resumeEaseStrength', derive: (raw) => resumeEaseFromLegacy(raw) },
 ];
 
 /** The 13 single-key settings of v2; they live in the keymap now (see keymap.ts) */
@@ -283,21 +292,35 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
     keywords: ['resume', 'start'],
   }),
   num('rampUpStartFraction', 'Ramp-up start speed', 'pacing', 0.5, 0.1, 1, 0.05),
-  num('resumeQuickMs', 'Short pause up to', 'pacing', 1000, 0, 10000, 100, { unit: 'ms', keywords: ['resume'] }),
-  num('resumeQuickFraction', 'Start speed after a short pause', 'pacing', 0.8, 0.1, 1, 0.05),
-  num('resumeMediumMs', 'Medium pause up to', 'pacing', 2000, 0, 20000, 100, { unit: 'ms', keywords: ['resume'] }),
-  num('resumeMediumFraction', 'Start speed after a medium pause', 'pacing', 0.65, 0.1, 1, 0.05),
+  {
+    key: 'resumeEaseStrength',
+    label: 'Ease in after a pause',
+    description: 'After you pause, reading picks up a little slower and, with Step back on, a word or two earlier. Stronger eases in more.',
+    info:
+      'Light: 90 % speed after a pause of up to 1 s, 80 % up to 2 s; steps back 1 word after 5 s. ' +
+      'Normal: 80 % / 65 %; steps back 2 words after 3 s. ' +
+      'Strong: 70 % / 50 %; steps back 3 words after 2 s. ' +
+      'Longer pauses start at the ramp-up start speed. Off: full speed, same word.',
+    group: 'pacing',
+    control: {
+      type: 'segmented',
+      options: [
+        { value: 'off', label: 'Off' },
+        { value: 'light', label: 'Light' },
+        { value: 'normal', label: 'Normal' },
+        { value: 'strong', label: 'Strong' },
+      ],
+    },
+    default: RESUME_EASE_DEFAULT,
+    keywords: [
+      'resume', 'ease', 'pause', 'start speed', 'short pause', 'medium pause',
+      'back-step', 'backstep', 'step back', 'rewind', 'words to step back',
+    ],
+  },
   toggle('backStepOnResume', 'Step back on resume', 'pacing', true, {
-    description: 'After a longer pause, start a couple of words earlier.',
-    keywords: ['rewind', 'resume'],
-  }),
-  num('backStepMinPauseMs', 'Step back after a pause of', 'pacing', 3000, 1000, 30000, 500, {
-    unit: 'ms',
-    enabledWhen: (s) => s.backStepOnResume,
-  }),
-  num('backStepWords', 'Words to step back', 'pacing', 2, 1, 10, 1, {
-    integer: true,
-    enabledWhen: (s) => s.backStepOnResume,
+    description: 'After a longer pause, start a word or two earlier (how far: Ease in after a pause).',
+    keywords: ['rewind', 'resume', 'back-step', 'backstep'],
+    enabledWhen: (s) => s.resumeEaseStrength !== 'off',
   }),
   toggle('blinkNudge', 'Blink nudge', 'pacing', true, {
     description: 'Now and then, at a sentence end, reading pauses for a moment as a cue to blink.',
@@ -322,11 +345,17 @@ export const SETTING_DESCRIPTORS: readonly SettingDescriptor[] = [
   },
   num('blinkNudgeIntervalSec', 'Blink nudge every', 'pacing', 25, 10, 120, 5, {
     unit: 's',
+    description: 'How often a blink comes (at the next sentence end).',
+    keywords: ['blink', 'interval', 'how often'],
     enabledWhen: (s) => s.blinkNudge,
   }),
-  num('blinkNudgeFadeOutMs', 'Blink fade out', 'pacing', 250, 50, 1000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
-  num('blinkNudgeHoldMs', 'Blink hold', 'pacing', 400, 0, 2000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
-  num('blinkNudgeFadeInMs', 'Blink fade in', 'pacing', 250, 50, 1000, 10, { unit: 'ms', enabledWhen: (s) => s.blinkNudge }),
+  num('blinkNudgeLengthMs', 'Blink length', 'pacing', BLINK_LENGTH_DEFAULT_MS, 200, 3000, 50, {
+    unit: 'ms',
+    integer: true,
+    description: 'How long one blink takes: the word fades out, stays faded and fades back in (Fade cue).',
+    keywords: ['blink', 'fade', 'fade out', 'fade in', 'hold', 'duration', 'eyes'],
+    enabledWhen: (s) => s.blinkNudge && s.blinkNudgeStyle === 'fade',
+  }),
   toggle('restNudge', 'Rest reminder', 'pacing', true, {
     description: 'Suggests looking into the distance at a paragraph end. Hold Space to skip.',
     keywords: ['break', 'eyes', '20-20-20'],
@@ -764,7 +793,14 @@ export function validateSettings(
   // One-time default changes for settings stored by an older build
   const storedVersion = Math.max(0, Math.floor(finiteNumber(raw.settingsVersion) ?? 0));
   for (const step of steps) {
-    if (step.version > storedVersion && next[step.key] === step.from) {
+    if (step.version <= storedVersion) continue;
+    if ('derive' in step) {
+      if (raw[step.key] !== undefined) continue;
+      const d = DESCRIPTOR_BY_KEY.get(step.key);
+      const derived = step.derive(raw, storedVersion);
+      const value = d && derived !== undefined ? coerce(d, derived) : undefined;
+      if (value !== undefined) next[step.key] = value;
+    } else if (next[step.key] === step.from) {
       next[step.key] = step.to;
     }
   }

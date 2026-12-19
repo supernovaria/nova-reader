@@ -1,5 +1,6 @@
 import { computed, effect, signal, type ReadonlySignal } from '@preact/signals';
 import { blinkNudgeTotalMs } from '../shared/blink';
+import { resumeEase } from '../shared/resume-ease';
 import { type NovaSettings } from '../shared/settings';
 import {
   TokenFlag,
@@ -670,14 +671,15 @@ export class ReaderEngine implements IReaderEngine {
     }
 
     const s = this.settings.value;
+    const ease = resumeEase(s);
     const pauseMs = this.pausedAtTime > 0 ? Date.now() - this.pausedAtTime : Infinity;
     if (
       s.backStepOnResume &&
       this.pausedAtTime > 0 &&
       !this.movedWhilePaused &&
-      pauseMs >= s.backStepMinPauseMs
+      pauseMs >= ease.backStepMinPauseMs
     ) {
-      const back = this.backStepTarget(d, this.currentIndex.value, s.backStepWords);
+      const back = this.backStepTarget(d, this.currentIndex.value, ease.backStepWords);
       if (back !== this.currentIndex.value) {
         this.currentIndex.value = back;
         // A different word is on screen now: give it its full time
@@ -685,10 +687,10 @@ export class ReaderEngine implements IReaderEngine {
       }
     }
     this.movedWhilePaused = false;
-    if (pauseMs <= s.resumeQuickMs) {
-      this.currentRampFraction = s.resumeQuickFraction;
-    } else if (pauseMs <= s.resumeMediumMs) {
-      this.currentRampFraction = s.resumeMediumFraction;
+    if (pauseMs <= ease.quickMs) {
+      this.currentRampFraction = ease.quickFraction;
+    } else if (pauseMs <= ease.mediumMs) {
+      this.currentRampFraction = ease.mediumFraction;
     } else {
       this.currentRampFraction = s.rampUpStartFraction;
     }
@@ -924,7 +926,7 @@ export class ReaderEngine implements IReaderEngine {
     this.readingPositionFrozen = false;
 
     // Reset gentle ramp-up for post-rewind resumption
-    this.currentRampFraction = s.resumeMediumFraction;
+    this.currentRampFraction = resumeEase(s).mediumFraction;
     this.rampWordsRemaining = s.rampUpWords;
     this.pausedAtTime = Date.now();
     this.scheduleSessionSave();

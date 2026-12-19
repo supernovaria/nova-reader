@@ -71,14 +71,15 @@ describe('setting descriptors', () => {
 
   it('clamp numbers, reject unknown choices and round integers', () => {
     const s = validateSettings({
-      wpm: 99999, bionicStrength: 5, rsvpPivotOffset: 1.6, backStepWords: 0, fontFamily: 'comic',
+      wpm: 99999, bionicStrength: 5, rsvpPivotOffset: 1.6, blinkNudgeLengthMs: 50, resumeEaseStrength: 'extreme', fontFamily: 'comic',
       lineFocusStyle: 'wave', pageTint: 'javascript:alert(1)', customThemeBg: '#123', theme: 'custom',
       blinkNudgeIntervalSec: 3, restNudgeIntervalMin: 500, rsvpCueOpacity: 0.9, rsvpHeadingWeight: 'black',
     });
     expect(s.wpm).toBe(1500);
     expect(s.bionicStrength).toBe(20);
     expect(s.rsvpPivotOffset).toBe(2);
-    expect(s.backStepWords).toBe(1);
+    expect(s.blinkNudgeLengthMs).toBe(200);
+    expect(s.resumeEaseStrength).toBe('normal');
     expect(s.fontFamily).toBe('atkinson-next');
     expect(s.lineFocusStyle).toBe('bar');
     expect(s.pageTint).toBe('none');
@@ -138,7 +139,10 @@ describe('v2 -> v3 migration', () => {
       ...DEFAULT_SETTINGS,
       wpm: 340, defaultMode: 'guided', skipCitations: true, theme: 'sepia', fontFamily: 'atkinson-next',
       rsvpFontSize: 52, proseFontSize: 20, proseMeasureCh: 68,
-    } satisfies NovaSettings);
+      // The 3.6 resume values are merged into resumeEaseStrength (normal here) and left in
+      // place for older synced builds
+      ...({ resumeQuickMs: 1000, resumeQuickFraction: 0.8, resumeMediumMs: 2000, resumeMediumFraction: 0.65 } as object),
+    } as NovaSettings);
     for (const key of Object.keys(loaded.settings)) expect(key.startsWith('key'), key).toBe(key === 'keyFeedback');
 
     // Only the three rebound keys give overrides; alternates that were hard-coded in v2 stay

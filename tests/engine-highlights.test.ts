@@ -226,10 +226,7 @@ describe('ReaderEngine navigation, media policy, ramp, auto-pause & highlights e
       autoPauseOnBlur: true,
       ttsEnabled: false,
       rampUpWords: 4,
-      resumeQuickMs: 1000,
-      resumeQuickFraction: 0.8,
-      resumeMediumMs: 2000,
-      resumeMediumFraction: 0.65,
+      resumeEaseStrength: 'normal',
       rampUpStartFraction: 0.5,
     });
   });
