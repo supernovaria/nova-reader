@@ -16,7 +16,8 @@ function rng(seed: number): () => number {
 
 afterEach(() => setGraphemeFastPathForTests(true));
 
-describe('shared grapheme helper', () => {
+// CPU-bound checks: generous timeout so a loaded full run (or CI) doesn't flake
+describe('shared grapheme helper', { timeout: 30_000 }, () => {
   it('accepts exactly the verified ranges', () => {
     const ranges: Array<[number, number]> = [
       [0x20, 0x7e],

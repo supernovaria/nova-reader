@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nova Reader",
-  "version": "3.6.0",
+  "version": "3.7.0",
   "description": "High-craft RSVP, Guided Context, and Editorial Reader with ORP alignment, adaptive pacing, and spatial outline navigation.",
   "permissions": ["activeTab", "storage", "clipboardRead", "scripting", "contextMenus", "sidePanel"],
   "background": {

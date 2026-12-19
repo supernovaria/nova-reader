@@ -137,7 +137,12 @@ in-page overlay, and re-opens documents (saved documents keep their old extracti
   `blinkNudgeIntervalSec`; the rest card ("Look far away", whole-second countdown) appears at a
   paragraph end every `restNudgeIntervalMin` and swallows all other keys; Esc or holding Space for
   `restNudgeHoldToSkipMs` skips it (a Space tap does nothing). Back-step on resume steps back a word or two after a pause of a
-  few seconds (also after `.`).
+  few seconds (also after `.`). Owner prefers few coarse settings over many fine ones: one
+  `blinkNudgeLengthMs` (split by `blinkFadeTimings`) and one `resumeEaseStrength` level
+  (`src/shared/resume-ease.ts`) replace the old fine values, which are read only by the v5
+  migration (`SettingsStep` `derive`) and otherwise pass through storage untouched.
+- **Continue on phone:** palette, right-click menu and the popup's Read tab (`src/shared/continue-link.ts`,
+  `ContinueCard.tsx`, `popup-continue*.ts(x)`, lazy-loaded); the web side resolves `#at=&q=&w=`.
 - **A finish needs a fair share:** reaching the end counts as finishing (completion, celebration,
   "finished" in stats) only when the words read this sitting are at least `FINISH_FAIR_SHARE` (50 %,
   `src/engine/read-tracker.ts`) of the main-text words from where the sitting started to the end. A
