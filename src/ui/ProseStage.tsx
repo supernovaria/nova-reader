@@ -1201,9 +1201,17 @@ export function ProseStage({
       raf = requestAnimationFrame(() => setLayoutVersion((v) => v + 1));
     });
     ro.observe(el);
+    // A web font swapping in (font-display: swap) can move glyphs without resizing the article
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    const onFonts = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => setLayoutVersion((v) => v + 1));
+    };
+    if (fonts && typeof fonts.addEventListener === 'function') fonts.addEventListener('loadingdone', onFonts);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      if (fonts && typeof fonts.removeEventListener === 'function') fonts.removeEventListener('loadingdone', onFonts);
     };
   }, [doc?.id]);
 

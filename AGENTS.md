@@ -12,7 +12,11 @@ the **`extension` branch** of `github.com/supernovaria/nova-reader`. The old pla
 kept on `page-v1`. `main` is what GitHub Pages deploys (via `.github/workflows/web.yml`); work goes
 to `extension`, and the owner publishes with `git push origin extension:main`. Never push to `main`
 yourself. The own CORS proxy is a Cloudflare Worker in `proxy/` (owner deploys with wrangler); the
-web build reads its URL from the `NOVA_PROXY_URL` repository variable.
+web build reads its URL from the `NOVA_PROXY_URL` repository variable; the proxy's
+`ALLOWED_ORIGINS` must list every origin the reader is served from. The live web reader is
+**https://reader.nova-projects.cc/** (GitHub Pages custom domain, CNAME in Cloudflare DNS-only;
+`supernovaria.github.io/nova-reader/` redirects there). Continue-on-phone links use the build
+constant `__NOVA_WEB_URL__` (env `NOVA_WEB_URL`).
 See `docs/web-build-plan.md` for the design.
 
 - **Platform seam:** shared code reaches storage, stats and the ingest worker only through
@@ -24,6 +28,15 @@ See `docs/web-build-plan.md` for the design.
   for private hosts), `src/web/share.ts`, `src/web/v1-import.ts`, `src/web/pwa` (service worker:
   only touches `nova-reader-web-*` and v1 caches, since the origin hosts other sites). Links and
   images go through `src/shared/safe-url.ts`; the web page has a strict CSP.
+- **Web first load stays small:** the start screen must not import the reader, the extractors or
+  pdf.js; they load from `src/web/app/lazy.ts` (prefetched on idle, started at boot when a doc is
+  coming). `check:web` enforces a 200 KB start-screen budget and that every chunk is precached;
+  `tests/lazy-chunks.test.ts` guards eager imports. pdf.js loads only on a PDF job.
+- **Build output** goes to `.build/<target>` and is swapped into `dist/` / `dist-web/` only on
+  success, so a broken build never wipes the loaded extension.
+- **CI:** `.github/workflows/ci.yml` runs typecheck, tests and both builds on pushes to `extension`;
+  `web.yml` deploys from `main` only. Third-party licences: `THIRD_PARTY_NOTICES.md` (update it when
+  adding a dependency).
 
 ## Commands
 
