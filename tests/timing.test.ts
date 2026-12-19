@@ -323,7 +323,7 @@ describe('getTokenDelayMs & buildPrefixMsArrays', () => {
     );
   });
 
-  it('scales by adaptive complexityFactor and builds exact O(1) Float32Array prefix sums', () => {
+  it('scales by adaptive complexityFactor and builds exact O(1) Float64Array prefix sums', () => {
     const doc = makeDoc([
       makeToken({ index: 0, display: 'the', complexityFactor: 0.88 }),
       makeToken({ index: 1, display: 'quantum', complexityFactor: 1.3 }),
@@ -339,7 +339,7 @@ describe('getTokenDelayMs & buildPrefixMsArrays', () => {
     expect(d2).toBeCloseTo(200 * settings.periodDelayMultiplier);
 
     const prefix1 = buildPrefixMsArrays(doc, { ...settings, chunkSize: 1 }, 300);
-    expect(prefix1).toBeInstanceOf(Float32Array);
+    expect(prefix1).toBeInstanceOf(Float64Array);
     expect(prefix1.length).toBe(4);
     expect(prefix1[0]).toBe(0);
     expect(prefix1[1]).toBeCloseTo(d0, 2);

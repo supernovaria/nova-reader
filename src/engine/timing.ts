@@ -29,30 +29,64 @@ export function logisticEase(t: number): number {
   return (raw - low) / (high - low);
 }
 
+/** The settings a token's delay depends on (WPM aside) */
+export const TIMING_SETTING_KEYS = [
+  'skipCitations',
+  'periodDelayMultiplier',
+  'semicolonDelayMultiplier',
+  'commaDelayMultiplier',
+  'colonDelayMultiplier',
+  'paragraphDelayMultiplier',
+  'emphasisDelayMultiplier',
+  'headingDelayMultiplier',
+  'longWordThreshold',
+  'longWordExtraMs',
+  'longWordLetterPct',
+  'longWordMaxPct',
+  'headingPauseMs',
+  'adaptivePacing',
+  'adaptivePacingStrength',
+  'chunkSize',
+] as const satisfies readonly (keyof NovaSettings)[];
+
+export type TimingSettings = Pick<NovaSettings, (typeof TIMING_SETTING_KEYS)[number]>;
+
+/** A key that changes exactly when one of the timing settings does */
+export function timingSettingsKey(settings: TimingSettings): string {
+  return TIMING_SETTING_KEYS.map((k) => String(settings[k])).join('|');
+}
+
 /**
- * Pure, zero-mutation per-token delay calculation in milliseconds.
+ * A token's delay is linear in the base interval (60000 / WPM): `base * perBase + fixed`.
+ * Both coefficients depend only on the document and the timing settings, so a WPM change
+ * (including the speed ramp, every word) needs no per-token work.
  */
-export function getTokenDelayMs(
+export interface TokenDelayCoefficients {
+  perBase: number;
+  fixed: number;
+}
+
+const ZERO_COEFFICIENTS: TokenDelayCoefficients = { perBase: 0, fixed: 0 };
+
+export function getTokenDelayCoefficients(
   doc: NovaDocument,
   index: number,
-  settings: NovaSettings,
-  effectiveWpm: number,
-): number {
+  settings: TimingSettings,
+): TokenDelayCoefficients {
   const tokens = doc.tokens;
-  if (index < 0 || index >= tokens.length) return 0;
+  if (index < 0 || index >= tokens.length) return ZERO_COEFFICIENTS;
 
   const token = tokens[index];
   if (settings.skipCitations && (token.flags & TokenFlag.Citation)) {
-    return 0;
+    return ZERO_COEFFICIENTS;
   }
 
-  const baseDelay = 60000 / Math.max(10, effectiveWpm);
   const word =
     settings.skipCitations && token.strippedDisplay != null
       ? token.strippedDisplay
       : token.display;
 
-  if (!word) return 0;
+  if (!word) return ZERO_COEFFICIENTS;
 
   // Inherit terminal punctuation & BlockEnd from an immediately following skipped citation run
   let effectiveEndIdx = index;
@@ -131,17 +165,19 @@ export function getTokenDelayMs(
     extra += (digitCount - 4) * 30;
   }
 
-  let delay = baseDelay * multiplier + extra;
+  // delay = base * perBase + fixed
+  let perBase = multiplier;
+  let fixed = extra;
 
   // Pre-heading and post-heading pauses
   const nextIdx = effectiveEndIdx + 1;
   if ((effectiveFlags & TokenFlag.BlockEnd) && nextIdx < tokens.length) {
     const nextToken = tokens[nextIdx];
     if (nextToken.flags & TokenFlag.HeadingWord) {
-      delay += settings.headingPauseMs;
+      fixed += settings.headingPauseMs;
     }
     if (token.flags & TokenFlag.HeadingWord) {
-      delay += settings.headingPauseMs;
+      fixed += settings.headingPauseMs;
     }
   }
 
@@ -154,7 +190,8 @@ export function getTokenDelayMs(
       0.7,
       1 + (complexityFactor - 1) * settings.adaptivePacingStrength,
     );
-    delay *= pacingMultiplier;
+    perBase *= pacingMultiplier;
+    fixed *= pacingMultiplier;
   }
 
   // Long words read a touch slower: a share of the base interval per letter past the
@@ -164,31 +201,73 @@ export function getTokenDelayMs(
       settings.longWordMaxPct,
       (cleanLen - settings.longWordThreshold) * settings.longWordLetterPct,
     );
-    delay += (baseDelay * pct) / 100;
+    perBase += pct / 100;
   }
 
-  return delay;
+  return { perBase, fixed };
+}
+
+/** The base interval of one word at this speed, in ms */
+export function baseDelayMs(effectiveWpm: number): number {
+  return 60000 / Math.max(10, effectiveWpm);
 }
 
 /**
- * Builds a Float32Array prefix-sum array of length `doc.tokens.length + 1`
- * for O(1) exact remaining time and range duration lookups.
+ * Per-token delay in milliseconds (pure).
+ */
+export function getTokenDelayMs(
+  doc: NovaDocument,
+  index: number,
+  settings: TimingSettings,
+  effectiveWpm: number,
+): number {
+  const c = getTokenDelayCoefficients(doc, index, settings);
+  return baseDelayMs(effectiveWpm) * c.perBase + c.fixed;
+}
+
+/**
+ * Prefix sums of both delay coefficients (length `doc.tokens.length + 1`), chunk synergy
+ * included: the time from token a to token b at a given speed is
+ * `base * (perBase[b] - perBase[a]) + (fixed[b] - fixed[a])`. Built once per document and
+ * timing settings; a speed change is O(1).
+ */
+export interface DelayPrefix {
+  perBase: Float64Array;
+  fixed: Float64Array;
+}
+
+export function buildDelayPrefix(doc: NovaDocument, settings: TimingSettings): DelayPrefix {
+  const n = doc.tokens.length;
+  const perBase = new Float64Array(n + 1);
+  const fixed = new Float64Array(n + 1);
+  const chunkSynergy =
+    settings.chunkSize === 2 ? 0.92 : settings.chunkSize === 3 ? 0.87 : 1;
+  for (let i = 0; i < n; i++) {
+    const c = getTokenDelayCoefficients(doc, i, settings);
+    perBase[i + 1] = perBase[i] + c.perBase * chunkSynergy;
+    fixed[i + 1] = fixed[i] + c.fixed * chunkSynergy;
+  }
+  return { perBase, fixed };
+}
+
+/** Milliseconds from the start of the document to token `index` (clamped) at this speed */
+export function prefixMsAt(prefix: DelayPrefix, index: number, effectiveWpm: number): number {
+  const n = prefix.perBase.length - 1;
+  const i = index < 0 ? 0 : index > n ? n : index;
+  return baseDelayMs(effectiveWpm) * prefix.perBase[i] + prefix.fixed[i];
+}
+
+/**
+ * Prefix-sum array of length `doc.tokens.length + 1` at one speed (tests, benchmarks).
  */
 export function buildPrefixMsArrays(
   doc: NovaDocument,
-  settings: NovaSettings,
+  settings: TimingSettings,
   effectiveWpm: number,
-): Float32Array {
-  const n = doc.tokens.length;
-  const prefix = new Float32Array(n + 1);
-  prefix[0] = 0;
-  const chunkSynergy =
-    settings.chunkSize === 2 ? 0.92 : settings.chunkSize === 3 ? 0.87 : 1;
-
-  for (let i = 0; i < n; i++) {
-    const ms = getTokenDelayMs(doc, i, settings, effectiveWpm) * chunkSynergy;
-    prefix[i + 1] = prefix[i] + ms;
-  }
-
-  return prefix;
+): Float64Array {
+  const prefix = buildDelayPrefix(doc, settings);
+  const base = baseDelayMs(effectiveWpm);
+  const out = new Float64Array(prefix.perBase.length);
+  for (let i = 0; i < out.length; i++) out[i] = base * prefix.perBase[i] + prefix.fixed[i];
+  return out;
 }

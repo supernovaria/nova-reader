@@ -133,14 +133,14 @@ describe('IndexedDB LRU store & RPC fallback', () => {
     await resetDbConnectionForTest();
   });
 
-  it('canonicalizes URLs for getSessionByUrl and evicts oldest entries past 30 documents while preserving highlights', async () => {
-    // Save highlight on doc-1 (which will be evicted from documents/sessions)
+  it('canonicalizes URLs for getSessionByUrl and evicts oldest entries past 30 documents with their highlights', async () => {
+    // Save highlight on doc-1 (which will be evicted with its document and session)
     await saveHighlight({
-      id: 'hl-keep-1',
+      id: 'hl-gone-1',
       docId: 'doc-1',
       startToken: 0,
       endToken: 2,
-      text: 'Preserved highlight',
+      text: 'Orphaned highlight',
       createdAt: 500,
     });
 
@@ -180,10 +180,8 @@ describe('IndexedDB LRU store & RPC fallback', () => {
       expect(await getSession(`doc-${i}`)).toBeUndefined();
     }
 
-    // Highlight on evicted doc-1 is preserved
-    const preserved = await getHighlights('doc-1');
-    expect(preserved).toHaveLength(1);
-    expect(preserved[0].text).toBe('Preserved highlight');
+    // Highlights on the evicted doc-1 go with it (like the library's delete)
+    expect(await getHighlights('doc-1')).toEqual([]);
 
     // Newest 30 are retained and URL lookup canonicalizes utm/hash
     const recent = await getRecentSessions();

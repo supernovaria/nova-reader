@@ -77,36 +77,39 @@ export async function resetDbConnectionForTest(): Promise<void> {
   touchSeq.clear();
 }
 
+/**
+ * Keeps the library at MAX_RECENT_SESSIONS documents: the least recently used go, with their
+ * sessions and highlights. Recency is the session's `updatedAt` (a document without a session
+ * falls back to its `meta.createdAt`); ties go by touch order in this context. Reads only
+ * keys and sessions, plus the few documents that have no session, never every token array.
+ */
 async function evictLruIfNeeded(
   db: IDBPDatabase<NovaDbSchema>,
   protectedDocId: string,
 ): Promise<void> {
-  const tx = db.transaction(['documents', 'sessions'], 'readwrite');
+  const tx = db.transaction(['documents', 'sessions', 'highlights'], 'readwrite');
   const docStore = tx.objectStore('documents');
   const sessionStore = tx.objectStore('sessions');
+  const highlightStore = tx.objectStore('highlights');
 
-  const [docs, sessions] = await Promise.all([docStore.getAll(), sessionStore.getAll()]);
+  const [docIds, sessions] = await Promise.all([docStore.getAllKeys(), sessionStore.getAll()]);
 
   const recencyMap = new Map<string, { ts: number; seq: number }>();
-
-  for (const doc of docs) {
-    recencyMap.set(doc.id, {
-      ts: doc.meta.createdAt ?? 0,
-      seq: touchSeq.get(doc.id) ?? 0,
+  for (const session of sessions) {
+    recencyMap.set(session.docId, {
+      ts: session.updatedAt ?? 0,
+      seq: touchSeq.get(session.docId) ?? 0,
     });
   }
-
-  for (const session of sessions) {
-    const prev = recencyMap.get(session.docId);
-    const ts = Math.max(prev?.ts ?? 0, session.updatedAt ?? 0);
-    const seq = touchSeq.get(session.docId) ?? prev?.seq ?? 0;
-    recencyMap.set(session.docId, { ts, seq });
-  }
-
-  if (recencyMap.size <= MAX_RECENT_SESSIONS) {
+  const withoutSession = docIds.filter((id) => !recencyMap.has(id));
+  if (recencyMap.size + withoutSession.length <= MAX_RECENT_SESSIONS) {
     await tx.done;
     return;
   }
+  const loose = await Promise.all(withoutSession.map((id) => docStore.get(id)));
+  withoutSession.forEach((id, i) => {
+    recencyMap.set(id, { ts: loose[i]?.meta.createdAt ?? 0, seq: touchSeq.get(id) ?? 0 });
+  });
 
   const ordered = Array.from(recencyMap.entries())
     .filter(([id]) => id !== protectedDocId)
@@ -119,7 +122,12 @@ async function evictLruIfNeeded(
   const toEvict = ordered.slice(0, excess);
 
   for (const [docId] of toEvict) {
-    await Promise.all([docStore.delete(docId), sessionStore.delete(docId)]);
+    const highlightKeys = await highlightStore.index('by-doc').getAllKeys(docId);
+    await Promise.all([
+      docStore.delete(docId),
+      sessionStore.delete(docId),
+      ...highlightKeys.map((key) => highlightStore.delete(key)),
+    ]);
     touchSeq.delete(docId);
   }
 
@@ -165,8 +173,8 @@ export async function saveSession(session: ReadingSession): Promise<void> {
       ? { ...session, url: canonicalizeUrl(session.url) }
       : { ...session };
   recordTouch(normalized.docId);
+  // No eviction here: a session save never adds a document (saveDocument evicts)
   await db.put('sessions', normalized);
-  await evictLruIfNeeded(db, normalized.docId);
 }
 
 export async function getRecentSessions(limit = MAX_RECENT_SESSIONS): Promise<ReadingSession[]> {

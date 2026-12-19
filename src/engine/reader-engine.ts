@@ -31,13 +31,25 @@ import {
   createPlaybackScheduler,
   type PlaybackScheduler,
 } from './scheduler';
-import { buildPrefixMsArrays, getTokenDelayMs, logisticEase } from './timing';
+import {
+  buildDelayPrefix,
+  getTokenDelayMs,
+  logisticEase,
+  prefixMsAt,
+  TIMING_SETTING_KEYS,
+  timingSettingsKey,
+  type DelayPrefix,
+  type TimingSettings,
+} from './timing';
 import { createTtsController, type TtsController } from './tts-controller';
 import { completionTier, isFairShareRead, ReadTracker } from './read-tracker';
 import { findBackSections, isPlausibleBackMatter, sectionAt } from './sections';
 import { dayKey, sendStatsDelta } from '../storage/stats-store';
 
+/** Idle (scrolling, seeking while paused): the session is written this long after the last change */
 const SESSION_SAVE_DEBOUNCE_MS = 400;
+/** Playing: the session is written at least this often (a throttle, not a debounce) */
+export const SESSION_SAVE_PLAYING_MS = 4000;
 /** Statistics are reported to the background this often while reading */
 const STATS_FLUSH_MS = 5000;
 const MAX_BACK_STACK = 50;
@@ -266,20 +278,40 @@ export class ReaderEngine implements IReaderEngine {
   readonly sitting: ReadonlySignal<SittingStats> = this._sitting;
   readonly completion = signal<CompletionEvent | null>(null);
 
-  private readonly prefixMs = computed<Float32Array>(() => {
-    const d = this.doc.value;
+  /** Only the settings a delay depends on; the same object while none of them changes */
+  private lastTimingKey = '';
+  private lastTimingSettings: TimingSettings | null = null;
+  private readonly timingSettings = computed<TimingSettings>(() => {
     const s = this.settings.value;
-    const wpm = this.effectiveWpm.value;
-    if (!d || d.tokens.length === 0) {
-      return new Float32Array(1);
-    }
-    return buildPrefixMsArrays(d, s, wpm);
+    const key = timingSettingsKey(s);
+    if (this.lastTimingSettings && key === this.lastTimingKey) return this.lastTimingSettings;
+    const picked = {} as Record<string, unknown>;
+    for (const k of TIMING_SETTING_KEYS) picked[k] = s[k];
+    this.lastTimingKey = key;
+    this.lastTimingSettings = picked as unknown as TimingSettings;
+    return this.lastTimingSettings;
   });
 
-  readonly totalMs = computed<number>(() => {
-    const p = this.prefixMs.value;
-    return p[p.length - 1] ?? 0;
+  /** Per-token delay coefficients, summed: rebuilt per document / timing settings, not per WPM */
+  private readonly delayPrefix = computed<DelayPrefix | null>(() => {
+    const d = this.doc.value;
+    const s = this.timingSettings.value;
+    if (!d || d.tokens.length === 0) return null;
+    return buildDelayPrefix(d, s);
   });
+
+  /** Milliseconds from the start to token `index` (clamped) at the current speed */
+  private msAt(index: number): number {
+    const prefix = this.delayPrefix.value;
+    if (!prefix) return 0;
+    return prefixMsAt(prefix, index, this.effectiveWpm.value);
+  }
+
+  private tokenCount(): number {
+    return this.delayPrefix.value ? this.delayPrefix.value.perBase.length - 1 : 0;
+  }
+
+  readonly totalMs = computed<number>(() => this.msAt(this.tokenCount()));
 
   /**
    * End of the main text (exclusive token index). With `progressMainBodyOnly`, back
@@ -319,15 +351,14 @@ export class ReaderEngine implements IReaderEngine {
   readonly remainingMs = computed<number>(() => {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0) return 0;
-    const p = this.prefixMs.value;
     const end = this.bodyEndToken.value;
     const idx = Math.max(0, Math.min(end, this.displayIndex.value));
-    let ms = (p[end] ?? 0) - (p[idx] ?? 0);
+    let ms = this.msAt(end) - this.msAt(idx);
     // Sections marked unread ahead are skipped: not part of what is left
     for (const [a, b] of this.unreadRanges.value) {
       const lo = Math.max(a, idx);
       const hi = Math.min(b, end);
-      if (hi > lo) ms -= (p[hi] ?? 0) - (p[lo] ?? 0);
+      if (hi > lo) ms -= this.msAt(hi) - this.msAt(lo);
     }
     return Math.max(0, ms);
   });
@@ -335,11 +366,10 @@ export class ReaderEngine implements IReaderEngine {
   readonly progressRatio = computed<number>(() => {
     const d = this.doc.value;
     if (!d || d.tokens.length === 0) return 0;
-    const p = this.prefixMs.value;
     const end = this.bodyEndToken.value;
-    const total = p[end] ?? 0;
+    const total = this.msAt(end);
     const idx = Math.max(0, Math.min(end, this.displayIndex.value));
-    if (total > 0) return Math.max(0, Math.min(1, (p[idx] ?? 0) / total));
+    if (total > 0) return Math.max(0, Math.min(1, this.msAt(idx) / total));
     if (end <= 1) return 0;
     return Math.max(0, Math.min(1, idx / (end - 1)));
   });
@@ -492,7 +522,11 @@ export class ReaderEngine implements IReaderEngine {
 
     if (typeof document !== 'undefined') {
       const onVisibility = () => {
-        if (document.hidden) this.flushStats();
+        if (!document.hidden) return;
+        this.flushStats();
+        // The tab may be closed or discarded from here on: write a pending position now
+        this.clearSessionSaveTimer();
+        this.flushSessionSave();
       };
       document.addEventListener('visibilitychange', onVisibility);
       this.cleanupCallbacks.push(() => document.removeEventListener('visibilitychange', onVisibility));
@@ -957,11 +991,11 @@ export class ReaderEngine implements IReaderEngine {
   }
 
   getRangeDurationMs(startToken: number, endToken: number): number {
-    const p = this.prefixMs.value;
-    if (p.length <= 1) return 0;
-    const start = Math.max(0, Math.min(p.length - 1, startToken));
-    const end = Math.max(start, Math.min(p.length - 1, endToken));
-    return Math.max(0, p[end] - p[start]);
+    const n = this.tokenCount();
+    if (n === 0) return 0;
+    const start = Math.max(0, Math.min(n, startToken));
+    const end = Math.max(start, Math.min(n, endToken));
+    return Math.max(0, this.msAt(end) - this.msAt(start));
   }
 
   async bookmarkCurrentSentence(): Promise<ArticleHighlight | null> {
@@ -1456,10 +1490,7 @@ export class ReaderEngine implements IReaderEngine {
     this.disposed = true;
     this.clearPendingPrompt();
     this.pause();
-    if (this.sessionSaveTimer !== null) {
-      clearTimeout(this.sessionSaveTimer);
-      this.sessionSaveTimer = null;
-    }
+    this.clearSessionSaveTimer();
     this.flushSessionSave();
     this.flushStats();
     while (this.cleanupCallbacks.length > 0) {
@@ -1649,15 +1680,33 @@ export class ReaderEngine implements IReaderEngine {
     }
   }
 
+  /**
+   * Playing: a throttle, so continuous playback writes the position at least every
+   * SESSION_SAVE_PLAYING_MS (a pending timer is kept, not restarted every word). Idle:
+   * a short debounce after the last change (scrolling, seeking while paused).
+   */
   private scheduleSessionSave(): void {
     this.sessionDirty = true;
-    if (this.sessionSaveTimer !== null) {
-      clearTimeout(this.sessionSaveTimer);
+    if (this.playing.value) {
+      if (this.sessionSaveTimer !== null) return;
+      this.sessionSaveTimer = setTimeout(() => {
+        this.sessionSaveTimer = null;
+        this.flushSessionSave();
+      }, SESSION_SAVE_PLAYING_MS);
+      return;
     }
+    this.clearSessionSaveTimer();
     this.sessionSaveTimer = setTimeout(() => {
       this.sessionSaveTimer = null;
       this.flushSessionSave();
     }, SESSION_SAVE_DEBOUNCE_MS);
+  }
+
+  private clearSessionSaveTimer(): void {
+    if (this.sessionSaveTimer !== null) {
+      clearTimeout(this.sessionSaveTimer);
+      this.sessionSaveTimer = null;
+    }
   }
 
   /**
@@ -1665,10 +1714,7 @@ export class ReaderEngine implements IReaderEngine {
    * stored: for leaving the page (the web reader's "Show on page" navigates this tab away).
    */
   saveSessionNow(): Promise<void> {
-    if (this.sessionSaveTimer !== null) {
-      clearTimeout(this.sessionSaveTimer);
-      this.sessionSaveTimer = null;
-    }
+    this.clearSessionSaveTimer();
     this.sessionDirty = true;
     return this.flushSessionSave();
   }
