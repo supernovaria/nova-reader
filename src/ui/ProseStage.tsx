@@ -8,6 +8,7 @@ const ASIDE_HIGHLIGHTS = ['nova-aside-1', 'nova-aside-2', 'nova-aside-3'] as con
 import { CITATION_MARKER_GLYPHS, fontStack, type CitationMarkerStyle } from '../shared/settings';
 import type { StageHandle } from './stage-handle';
 import { sameDocumentUrl } from '../shared/find-on-page';
+import { segmentGraphemes } from '../shared/graphemes';
 import { buildMathElement, splitMathToken } from '../shared/math-render';
 import { updateSettings } from '../storage/settings-store';
 import {
@@ -54,7 +55,6 @@ interface HighlightRegistryLike {
   delete(name: string): boolean;
 }
 
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const HAS_ALNUM_RE = /\p{L}|\p{N}/u;
 const FORMAT_WRAPPER_MASK =
   TokenFlag.Bold |
@@ -295,10 +295,7 @@ function buildWrapperElement(tok: Token, skipCitations: boolean): HTMLElement | 
 /** @param strength Share of the word set in bold, in percent */
 function splitBionicParts(text: string, strength: number): { head: string; tail: string } | null {
   if (!HAS_ALNUM_RE.test(text)) return null;
-  const segments: Array<{ segment: string; index: number }> = [];
-  for (const item of graphemeSegmenter.segment(text)) {
-    segments.push({ segment: item.segment, index: item.index });
-  }
+  const segments = segmentGraphemes(text);
   if (segments.length === 0) return null;
   const boldCount = Math.ceil((segments.length * strength) / 100);
   const splitOffset = boldCount < segments.length ? segments[boldCount].index : text.length;
