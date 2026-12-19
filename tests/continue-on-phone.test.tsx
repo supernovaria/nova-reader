@@ -29,7 +29,7 @@ import { CommandPalette } from '../src/ui/CommandPalette';
 import { ContextMenu } from '../src/ui/ContextMenu';
 import { ContinueCard, qrSvgPath } from '../src/ui/ContinueCard';
 import { takeContinuePlace } from '../src/web/share';
-import { landAtPlace } from '../src/web/app/WebApp';
+import { landAtPlace } from '../src/web/app/ReaderView';
 import { storageClient } from '../src/storage/storage-client';
 
 const BASE = 'https://reader.nova-projects.cc/';

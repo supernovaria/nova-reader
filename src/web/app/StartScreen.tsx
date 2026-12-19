@@ -11,7 +11,7 @@ import type { NovaSettings } from '../../shared/settings';
 import { Stepper, Switch } from '../../ui/settings/controls';
 import { MODE_LABELS } from '../../ui/settings/KeymapEditor';
 import { formatLeft, sourceLabel, type LeadInfo } from './library';
-import { ACCEPTED_FILES } from './open-input';
+import { ACCEPTED_FILES } from './accepted-files';
 
 export interface StartItem {
   session: ReadingSession;

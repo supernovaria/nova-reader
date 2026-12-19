@@ -161,8 +161,14 @@ there (word pill still works); check module workers on Safari/Firefox (classic w
 
 **`dist-web` output contract:** `index.html`, `sw.js`, `manifest.json`, `reader.html` (redirect),
 `icon-192.png`, `icon-512.png`, `app/*.js|css` (hashed chunks), `app/fonts/*`, `app/fonts-<hash>.css`,
-`app/ingest.worker-<hash>.js` (its path reaches the entry as the `__NOVA_WEB_WORKER__` define),
-`precache.json` (written by build.mjs from the metafile). All URLs relative; nothing the app loads
+`app/ingest.worker-<hash>.js` (its path reaches the entry as the `__NOVA_WEB_WORKER__` define) and
+its lazy `app/worker-chunk-<hash>.js` chunks (pdf.js), `precache.json` (written by build.mjs from the
+metafile; lists every chunk, lazy ones included, so the reader and PDFs work offline). The entry loads
+only the start screen; the reader, the extractors and the settings/stats panels are `import()`ed
+(`src/web/app/lazy.ts`), and index.html's `<meta name="nova-preload">` lists the reader's and
+extractors' chunks for `modulepreload` when a document is opening. `check-web` checks that every
+import resolves to a precached file and that the entry's static closure stays under its budget.
+All URLs relative; nothing the app loads
 keeps one name across deploys except `index.html`, `sw.js`, `manifest.json`, `reader.html` and icons.
 
 Each phase: typecheck, all tests, both builds; commit on `extension`; push to `extension` after review.

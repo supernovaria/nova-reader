@@ -359,10 +359,25 @@ describe('scripts/check-web.mjs', () => {
     ['a v1 file name', () => site({ 'reader.js': 'old' }), 'v1 file name still emitted (the old service worker cached it): reader.js'],
     ['a precache entry that does not exist', () => site({ 'precache.json': '["index.html","app/gone.js"]' }), 'missing file: app/gone.js'],
     ['a precache.json that is not an array', () => site({ 'precache.json': '{"files":[]}' }), 'not an array'],
+    ['an import of a chunk that does not exist', () => site({ 'app/web-B.js': 'import{a}from"./chunk-X.js";import("./chunk-Y.js")' }), 'app/web-B.js imports app/chunk-X.js, which does not exist'],
+    ['a lazy worker chunk missing from the precache', () => {
+      const root = site({ 'app/ingest.worker-W1.js': 'await import("./worker-chunk-P.js")', 'app/worker-chunk-P.js': 'export const pdf = 1' });
+      const list = JSON.parse(readFileSync(join(root, 'precache.json'), 'utf8')) as string[];
+      writeFileSync(join(root, 'precache.json'), JSON.stringify(list.filter((f) => f !== 'app/worker-chunk-P.js')));
+      return root;
+    }, 'imports app/worker-chunk-P.js, which precache.json does not list'],
+    ['a preloaded chunk that does not exist', () => site({ 'index.html': '<link rel="stylesheet" href="./app/fonts-F1.css"><meta name="nova-preload" content="./app/chunk-R.js" /><script type="module" src="app/web-A.js"></script>' }), 'index.html preloads app/chunk-R.js, which does not exist'],
+    ['an entry over the eager budget', () => site({ 'app/web-A.js': `import"./chunk-Big.js";new Worker(new URL("app/ingest.worker-W1.js", document.baseURI))`, 'app/chunk-Big.js': `/*${'x'.repeat(210_000)}*/` }), 'bytes of script before the start screen'],
   ])('fails on %s', (_label, make, message) => {
     const r = check(make());
     expect(r.code).toBe(1);
     expect(r.out).toContain(message);
+  });
+
+  it('accepts lazy chunks that exist and are precached', () => {
+    const r = check(site({ 'app/web-A.js': 'import"./chunk-S.js";import("./chunk-L.js");new Worker(new URL("app/ingest.worker-W1.js", document.baseURI))', 'app/chunk-S.js': 's', 'app/chunk-L.js': 'l' }));
+    expect(r.out).toContain('check-web: ok');
+    expect(r.out).toContain('entry ');
   });
 
   it('allows protocol-relative and remote URLs', () => {

@@ -3,16 +3,13 @@
  * browser's back button work. One ReaderEngine per opened document (disposed on leaving,
  * which saves the session).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { ReaderEngine } from '../../engine/reader-engine';
+import { useCallback, useEffect, useState } from 'preact/hooks';
 import { resolveTheme } from '../../shared/settings';
 import type { NovaDocument, ReaderMode, ReadingSession } from '../../shared/types';
 import { NOVA_VERSION } from '../../shared/version';
 import { keymapSignal, setActionKeys, setKeymap, settingsSaveError, settingsSignal, updateSettings } from '../../storage/settings-store';
 import { storageClient } from '../../storage/storage-client';
 import { summarizeStats, useReadingStats } from '../../ui/feedback/reading-stats';
-import { StatsView } from '../../ui/feedback/StatsView';
-import { ReaderApp } from '../../ui/ReaderApp';
 import {
   advancedSettings,
   closedSettingGroups,
@@ -20,13 +17,12 @@ import {
   setAdvancedSettings,
   setClosedSettingGroups,
 } from '../../ui/settings/settings-ui-state';
-import { SettingsView } from '../../ui/settings/SettingsView';
 import { asFetchableUrl, FetchPageError } from '../fetch/fetch-url';
 import type { SharedInput } from '../share';
-import { fallbackNotice, resolvePlace, type ContinuePlace } from '../../shared/continue-link';
+import type { ContinuePlace } from '../../shared/continue-link';
+import { loadOpenInput, loadPanels, loadReaderView } from './lazy';
 import { leadInfo, sessionLeftMs, sessionProgress, type LeadInfo } from './library';
-import { openFile, openInput, type OpenResult } from './open-input';
-import { leaveForOriginal, textFragmentUrl } from './show-on-page';
+import type { OpenResult } from './open-input';
 import { Icons, StartScreen, type StartError, type StartItem } from './StartScreen';
 
 export function docIdFromHash(hash: string): string | null {
@@ -68,6 +64,29 @@ function errorFor(err: unknown, wasUrl: boolean): StartError {
   return { title: wasUrl ? "Couldn't read that page." : "Couldn't read that.", detail: msg, pasteInstead: wasUrl };
 }
 
+/**
+ * A lazily loaded module (`lazy.ts`) once `want` is true: null while it loads, then the module.
+ * Already loaded (prefetched) modules come back on the first render, without a blank frame.
+ */
+function useLazy<T>(loader: (() => Promise<T>) & { loaded: () => T | null }, want: boolean): { mod: T | null; error: string | null } {
+  const [, setTick] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const mod = loader.loaded();
+  useEffect(() => {
+    if (!want || mod) return;
+    let alive = true;
+    setError(null);
+    loader().then(
+      () => alive && setTick((t) => t + 1),
+      (err: unknown) => alive && setError(err instanceof Error ? err.message : String(err)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [want, mod]);
+  return { mod, error };
+}
+
 /** A quiet, dismissible notice when settings could not be saved (they stay pending and retry on the next change) */
 export function SaveNotice() {
   const error = settingsSaveError.value;
@@ -80,134 +99,6 @@ export function SaveNotice() {
         {Icons.x}
       </button>
     </div>
-  );
-}
-
-/** How long the "Opened near …" notice stays */
-const LANDING_NOTICE_MS = 6000;
-
-/**
- * This browser's own saved place in `doc`, if any: its session, or one saved for the same
- * address with the same token count (a session for another extraction would point elsewhere)
- */
-async function ownSavedIndex(doc: NovaDocument): Promise<number | undefined> {
-  let session = await storageClient.getSession(doc.id).catch(() => undefined);
-  if (!session && doc.meta.url) {
-    const byUrl = await storageClient.getSessionByUrl(doc.meta.url).catch(() => undefined);
-    if (byUrl && byUrl.totalTokens === doc.tokens.length) session = byUrl;
-  }
-  if (!session || session.tokenIndex <= 0 || session.tokenIndex >= doc.tokens.length) return undefined;
-  return session.tokenIndex;
-}
-
-/**
- * Opened from a "Continue on phone" link: find the place, land on it in Reader, and offer
- * this phone's own saved place (if it had one elsewhere) as Go back. Returns the notice to
- * show when only the percent could be used.
- */
-export async function landAtPlace(engine: ReaderEngine, doc: NovaDocument, place: ContinuePlace): Promise<string | null> {
-  const saved = await ownSavedIndex(doc);
-  const found = resolvePlace(doc, place);
-  await engine.loadDocument(doc, found.token);
-  const sentenceOf = (i: number) => doc.tokens[i]?.sentenceId;
-  const backTo = saved !== undefined && sentenceOf(saved) !== sentenceOf(found.token) ? saved : undefined;
-  engine.landAt(found.token, { endToken: found.endToken, backTo });
-  return found.how === 'fallback' ? fallbackNotice(place) : null;
-}
-
-/** The reader for one document */
-function ReaderView(props: {
-  docId: string;
-  mode?: ReaderMode;
-  /** Opened from a "Continue on phone" link: the place to land on (used once) */
-  landing?: ContinuePlace;
-  onLanded?: () => void;
-  onLibrary: () => void;
-  onOpened: (doc: NovaDocument) => void;
-  onMissing: () => void;
-}) {
-  const engine = useMemo(() => new ReaderEngine(), []);
-  const [status, setStatus] = useState<string | null>(null);
-  /** The document and its saved place are in: only then may leaving write the session */
-  const loadedRef = useRef(false);
-
-  useEffect(() => () => engine.dispose(), [engine]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const doc = await storageClient.getDocument(props.docId).catch(() => undefined);
-      if (cancelled) return;
-      if (!doc) {
-        props.onMissing();
-        return;
-      }
-      document.title = `${doc.meta.title} — Nova Reader`;
-      const landing = props.landing;
-      if (landing) {
-        props.onLanded?.();
-        const notice = await landAtPlace(engine, doc, landing);
-        if (!cancelled) loadedRef.current = true;
-        if (!cancelled && notice) {
-          setStatus(notice);
-          setTimeout(() => setStatus((s) => (s === notice ? null : s)), LANDING_NOTICE_MS);
-        }
-        return;
-      }
-      await engine.loadDocument(doc);
-      if (!cancelled) loadedRef.current = true;
-      if (!cancelled && props.mode && engine.mode.value !== props.mode) engine.setMode(props.mode);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [engine, props.docId]);
-
-  const onFilesSelected = (files: FileList) => {
-    const file = files[0];
-    if (!file) return;
-    setStatus(`Opening ${file.name}…`);
-    openFile(file)
-      .then(({ doc }) => {
-        setStatus(null);
-        props.onOpened(doc);
-      })
-      .catch((err: unknown) => setStatus(err instanceof Error ? err.message : String(err)));
-  };
-
-  // Same tab (Back returns here): pause and save the place first, the page then unloads
-  const onShowOnPage = (text: string) => {
-    const url = engine.doc.value?.meta.url;
-    if (!url) return;
-    engine.pause();
-    void leaveForOriginal(textFragmentUrl(url, text), () => (loadedRef.current ? engine.saveSessionNow() : Promise.resolve()));
-  };
-
-  // Leaving or hiding the tab any other way also writes the place at once
-  useEffect(() => {
-    const save = () => {
-      if (loadedRef.current) void engine.saveSessionNow();
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') save();
-    };
-    addEventListener('pagehide', save);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      removeEventListener('pagehide', save);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [engine]);
-
-  return (
-    <>
-      <ReaderApp engine={engine} rootNode={document} surface="tab" onClose={props.onLibrary} onFilesSelected={onFilesSelected} onShowOnPage={onShowOnPage} />
-      {status ? (
-        <div class="nw-toast" role="status">
-          {status}
-        </div>
-      ) : null}
-    </>
   );
 }
 
@@ -267,6 +158,10 @@ export function WebApp(props: WebAppProps) {
   const settings = settingsSignal.value;
   const dark = useSystemDark();
   const stored = useReadingStats();
+  const reader = useLazy(loadReaderView, docId !== null);
+  const panels = useLazy(loadPanels, panel !== null);
+  const StatsView = panels.mod?.StatsView;
+  const SettingsView = panels.mod?.SettingsView;
 
   useEffect(() => loadSettingsUiState(), []);
 
@@ -335,7 +230,7 @@ export function WebApp(props: WebAppProps) {
   const submit = useCallback(
     (text: string, title?: string, place?: ContinuePlace | null) => {
       const isUrl = asFetchableUrl(text) !== null;
-      void run(isUrl ? 'Fetching…' : 'Reading…', isUrl, () => openInput(text, { title, onStatus: setBusy }), isUrl ? place : null);
+      void run(isUrl ? 'Fetching…' : 'Reading…', isUrl, async () => (await loadOpenInput()).openInput(text, { title, onStatus: setBusy }), isUrl ? place : null);
     },
     [run],
   );
@@ -343,7 +238,7 @@ export function WebApp(props: WebAppProps) {
   const files = useCallback(
     (list: File[]) => {
       const file = list[0];
-      if (file) void run(`Opening ${file.name}…`, false, () => openFile(file));
+      if (file) void run(`Opening ${file.name}…`, false, async () => (await loadOpenInput()).openFile(file));
     },
     [run],
   );
@@ -402,22 +297,29 @@ export function WebApp(props: WebAppProps) {
   }, [panel]);
 
   if (docId !== null) {
+    const ReaderView = reader.mod?.ReaderView;
     return (
       <>
-        <ReaderView
-          key={docId}
-          docId={docId}
-          mode={openMode}
-          landing={landing?.docId === docId ? landing.place : undefined}
-          onLanded={() => setLanding(null)}
-          onLibrary={goToLibrary}
-          onOpened={(doc) => void opened(doc)}
-          onMissing={() => {
-            history.replaceState(null, '', `${location.pathname}${location.search}`);
-            setDocId(null);
-            setError({ title: 'That document is no longer stored in this browser.', detail: 'Open it again from its link or file.' });
-          }}
-        />
+        {ReaderView ? (
+          <ReaderView
+            key={docId}
+            docId={docId}
+            mode={openMode}
+            landing={landing?.docId === docId ? landing.place : undefined}
+            onLanded={() => setLanding(null)}
+            onLibrary={goToLibrary}
+            onOpened={(doc) => void opened(doc)}
+            onMissing={() => {
+              history.replaceState(null, '', `${location.pathname}${location.search}`);
+              setDocId(null);
+              setError({ title: 'That document is no longer stored in this browser.', detail: 'Open it again from its link or file.' });
+            }}
+          />
+        ) : reader.error ? (
+          <div class="nw-toast" role="status">
+            Couldn't load the reader: {reader.error}
+          </div>
+        ) : null}
         <SaveNotice />
       </>
     );
@@ -458,7 +360,12 @@ export function WebApp(props: WebAppProps) {
           onQuickChange={updateSettings}
         />
       ) : null}
-      {panel === 'stats' ? (
+      {panel && panels.error ? (
+        <div class="nw-toast" role="status">
+          Couldn't load that panel: {panels.error}
+        </div>
+      ) : null}
+      {panel === 'stats' && StatsView ? (
         <div class="nw-layer">
           <div class="nw-backdrop" aria-hidden="true" onClick={() => setPanel(null)} />
           <div class="nw-panel" role="dialog" aria-modal="true" aria-label="Reading stats">
@@ -472,7 +379,7 @@ export function WebApp(props: WebAppProps) {
           </div>
         </div>
       ) : null}
-      {panel === 'settings' ? (
+      {panel === 'settings' && SettingsView ? (
         <div class="nova-allset-layer nw-layer">
           <div class="nova-allset-backdrop" aria-hidden="true" onClick={() => setPanel(null)} />
           <div class="nova-allset-sheet" role="dialog" aria-modal="true" aria-label="All settings">

@@ -12,7 +12,8 @@ import '../web/app/start.css';
 import { setPlatform } from '../platform';
 import { createWebPlatform } from '../platform/web';
 import { initSettingsStore } from '../storage/settings-store';
-import { WebApp } from '../web/app/WebApp';
+import { prefetchApp, prefetchAppWhenIdle } from '../web/app/lazy';
+import { docIdFromHash, WebApp } from '../web/app/WebApp';
 import { clearShareQuery, parseShareParams, takeContinuePlace } from '../web/share';
 import { importV1SettingsOnce } from '../web/v1-import';
 
@@ -28,6 +29,10 @@ function registerServiceWorker(): void {
 }
 
 async function boot() {
+  // A document or a link is coming (`#doc=`, `?url=`, a share): fetch the reader and the
+  // extractors alongside the settings instead of after the first render
+  const opening = docIdFromHash(location.hash) !== null || /[?&](?:url|text|title)=/.test(location.search);
+  if (opening) prefetchApp();
   setPlatform(createWebPlatform({ workerPath: WORKER_PATH }));
   await importV1SettingsOnce().catch(() => undefined);
   await initSettingsStore();
@@ -37,6 +42,8 @@ async function boot() {
   clearShareQuery();
   const rootEl = document.getElementById('app');
   if (rootEl) render(<WebApp shared={shared} place={shared ? place : null} />, rootEl);
+  // The start screen is up: load the rest in the background so the first open does not wait
+  if (!opening) prefetchAppWhenIdle();
   registerServiceWorker();
 }
 

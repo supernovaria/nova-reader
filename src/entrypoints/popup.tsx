@@ -7,7 +7,6 @@ import '../ui/styles/search.css';
 import '../ui/styles/settings.css';
 import '../ui/styles/feedback.css';
 import './popup.css';
-import { ingestFileToDocument, ingestPasteToDocument } from '../ingestion/client-ingest';
 import { resolveTheme } from '../shared/settings';
 import type { ReaderSurface, ReadingSession, RuntimeMessage } from '../shared/types';
 import { initSettingsStore, settingsSignal, updateSettings } from '../storage/settings-store';
@@ -16,6 +15,9 @@ import { advancedSettings, loadSettingsUiState, setAdvancedSettings } from '../u
 import { StatsView } from '../ui/feedback/StatsView';
 import { storageClient } from '../storage/storage-client';
 import { FileDropZone } from '../ui/FileDropZone';
+
+/** Extraction (Defuddle, Readability, EPUB) loads only when a file or paste is actually read */
+const loadIngest = () => import('../ingestion/client-ingest');
 
 type PopupTab = 'read' | 'paste' | 'settings';
 
@@ -219,7 +221,7 @@ function PopupApp() {
           throw new Error('Clipboard is empty.');
         }
 
-        const doc = await ingestPasteToDocument({
+        const doc = await (await loadIngest()).ingestPasteToDocument({
           html: html || undefined,
           text,
           title: 'Clipboard paste',
@@ -275,7 +277,7 @@ function PopupApp() {
     setStatus(null);
     void (async () => {
       try {
-        const doc = await ingestPasteToDocument({
+        const doc = await (await loadIngest()).ingestPasteToDocument({
           html: pasteHtml || undefined,
           text: pasteText,
           title: pasteTitle.trim() || undefined,
@@ -307,7 +309,7 @@ function PopupApp() {
     setStatus({ text: `Importing ${file.name}…` });
     void (async () => {
       try {
-        const doc = await ingestFileToDocument(file);
+        const doc = await (await loadIngest()).ingestFileToDocument(file);
         await storageClient.saveDocument(doc);
         await launchDocId(doc.id, surface, isSidePanel);
       } catch (err) {

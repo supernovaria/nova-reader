@@ -8,11 +8,17 @@
 //   - still ships v1 file names (reader.js, reader.css, settings.js) that the old worker cached,
 //   - has an un-hashed ingest worker or fonts.css (stale across deploys), or the app does not name the
 //     hashed worker / index.html does not link the hashed fonts.css,
-//   - has a precache.json that is not an array of strings or lists files that do not exist.
+//   - has a precache.json that is not an array of strings or lists files that do not exist,
+//   - has a script whose static or dynamic import (or index.html's preload list) names a chunk that
+//     does not exist or is not in precache.json (lazy chunks, e.g. the reader or pdf.js in the
+//     worker, must work offline),
+//   - loads more script before the start screen than EAGER_BUDGET (a new eager dependency).
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative, resolve, sep } from 'node:path';
+import { join, posix, relative, resolve, sep } from 'node:path';
 
 const dir = resolve(process.argv[2] ?? 'dist-web');
+/** Bytes of script the entry loads before the start screen (its static import closure); 3.6.0: about 114 KB */
+const EAGER_BUDGET = 200_000;
 const problems = [];
 const fail = (msg) => problems.push(msg);
 
@@ -110,6 +116,8 @@ if (has('manifest.json')) {
 }
 
 // 5. precache.json
+let precached = null;
+let eagerReport = '';
 if (has('precache.json')) {
   let list;
   try {
@@ -126,8 +134,50 @@ if (has('precache.json')) {
         else if (!has(f.replace(/^\.\//, ''))) fail(`precache.json lists a missing file: ${f}`);
       }
       if (!list.some((f) => f.replace(/^\.\//, '') === 'index.html')) fail('precache.json: index.html not listed');
+      precached = new Set(list.map((f) => f.replace(/^\.\//, '')));
     }
   }
+}
+
+// 6. The chunk graph: every relative import of every script (static or import()) exists and is
+//    precached; the entry's static closure stays within the budget
+const STATIC_IMPORT = /(?:\bfrom\s*|\bimport\s*)["'](\.{1,2}\/[^"'\s]+)["']/g;
+const DYNAMIC_IMPORT = /\bimport\s*\(\s*["'](\.{1,2}\/[^"'\s]+)["']\s*\)/g;
+const importsOf = (f, re) => {
+  const text = readFileSync(join(dir, f), 'utf8');
+  const out = [];
+  re.lastIndex = 0;
+  for (let m; (m = re.exec(text)); ) out.push(posix.normalize(posix.join(posix.dirname(f), m[1])));
+  return out;
+};
+for (const f of files.filter((f) => /\.m?js$/.test(f) && f.startsWith('app/'))) {
+  for (const target of [...importsOf(f, STATIC_IMPORT), ...importsOf(f, DYNAMIC_IMPORT)]) {
+    if (!has(target)) fail(`${f} imports ${target}, which does not exist`);
+    else if (precached && !precached.has(target)) fail(`${f} imports ${target}, which precache.json does not list (breaks offline)`);
+  }
+}
+// The chunks index.html lists for preloading (`<meta name="nova-preload">`) exist and are precached
+const preloadMeta = has('index.html') ? /<meta name="nova-preload" content="([^"]*)"/.exec(readFileSync(join(dir, 'index.html'), 'utf8'))?.[1] : undefined;
+for (const href of (preloadMeta ?? '').split(/\s+/).filter(Boolean)) {
+  const f = href.replace(/^\.\//, '');
+  if (!has(f)) fail(`index.html preloads ${f}, which does not exist`);
+  else if (precached && !precached.has(f)) fail(`index.html preloads ${f}, which precache.json does not list`);
+}
+const entryScript = has('index.html') ? /<script[^>]+src=["']\.?\/?(app\/[^"']+\.js)["']/.exec(readFileSync(join(dir, 'index.html'), 'utf8'))?.[1] : undefined;
+if (entryScript && has(entryScript)) {
+  const seen = new Set();
+  const stack = [entryScript];
+  while (stack.length) {
+    const f = stack.pop();
+    if (seen.has(f) || !has(f)) continue;
+    seen.add(f);
+    stack.push(...importsOf(f, STATIC_IMPORT));
+  }
+  const bytes = [...seen].reduce((n, f) => n + statSync(join(dir, f)).size, 0);
+  if (bytes > EAGER_BUDGET) {
+    fail(`${entryScript} loads ${bytes} bytes of script before the start screen (budget ${EAGER_BUDGET}); load the new part with import()`);
+  }
+  eagerReport = `entry ${bytes} B in ${seen.size} file(s)`;
 }
 
 if (problems.length) {
@@ -135,4 +185,4 @@ if (problems.length) {
   for (const p of problems) console.error(`  - ${p}`);
   process.exit(1);
 }
-console.log(`check-web: ok (${files.length} files in ${relative(process.cwd(), dir) || '.'})`);
+console.log(`check-web: ok (${files.length} files in ${relative(process.cwd(), dir) || '.'}${eagerReport ? `; ${eagerReport}` : ''})`);

@@ -1,13 +1,17 @@
 /**
  * Turning what the user gave the start screen (a URL, pasted text / Markdown / HTML, a
  * file) into a NovaDocument. Fetched HTML is extracted on this thread (DOMParser is not
- * available in workers) and assembled here too.
+ * available in workers) and assembled here too. Loaded lazily (`lazy.ts`): it pulls in the
+ * extractors, so the start screen must not import it.
  */
 import { assembleDocument } from '../../ingestion/assemble';
 import { ingestFileToDocument, ingestPasteToDocument } from '../../ingestion/client-ingest';
 import { ingestHtml } from '../../ingestion/html-ingestor';
 import type { NovaDocument, RawIngestResult } from '../../shared/types';
 import { asFetchableUrl, fetchPage, type FetchedPage, type FetchPageOptions } from '../fetch/fetch-url';
+import { isAcceptedFile } from './accepted-files';
+
+export { ACCEPTED_FILES, isAcceptedFile } from './accepted-files';
 
 /** A title for pasted text: its first Markdown heading, else its first line */
 export function pastedTitle(text: string): string | undefined {
@@ -68,12 +72,6 @@ export async function openInput(input: string, opts: FetchPageOptions & { title?
     title: opts.title ?? pastedTitle(text),
   });
   return { doc };
-}
-
-export const ACCEPTED_FILES = '.html,.htm,.md,.markdown,.txt,.pdf,.epub';
-
-export function isAcceptedFile(name: string): boolean {
-  return /\.(?:html?|md|markdown|txt|pdf|epub)$/i.test(name);
 }
 
 /**

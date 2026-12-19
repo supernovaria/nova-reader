@@ -9,12 +9,14 @@ import '../ui/styles/search.css';
 import '../ui/styles/settings.css';
 import '../ui/styles/feedback.css';
 import { ReaderEngine } from '../engine/reader-engine';
-import { ingestFileToDocument } from '../ingestion/client-ingest';
 import type { NovaDocument } from '../shared/types';
 import { initSettingsStore } from '../storage/settings-store';
 import { takePendingPlay } from '../storage/pending-play';
 import { storageClient } from '../storage/storage-client';
 import { ReaderApp } from '../ui/ReaderApp';
+
+/** Extraction (Defuddle, Readability, EPUB) loads only when a file or paste is actually read */
+const loadIngest = () => import('../ingestion/client-ingest');
 
 interface SidePanelState {
   status: 'loading' | 'ready' | 'error';
@@ -109,7 +111,7 @@ function SidePanelApp({ engine }: { engine: ReaderEngine }) {
     setStatusBanner(`Opening ${file.name}…`);
     void (async () => {
       try {
-        const doc = await ingestFileToDocument(file);
+        const doc = await (await loadIngest()).ingestFileToDocument(file);
         await storageClient.saveDocument(doc);
         await loadDocIntoEngine(engine, doc);
         setStatusBanner(null);
