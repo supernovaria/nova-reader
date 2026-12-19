@@ -1,6 +1,7 @@
 import { COMMON_FUNCTION_WORDS } from '../shared/constants';
 import { TokenFlag, type PhraseChunk, type Token } from '../shared/types';
-import { countGraphemes, isAlnumGrapheme, segmentGraphemes } from './tokenizer';
+import { countGraphemes, segmentGraphemes } from '../shared/graphemes';
+import { isAlnumGrapheme } from './tokenizer';
 
 const UNPUNCTUATED_WORD_RE = /^[\p{L}\p{N}'’]+$/u;
 const DIGIT_OR_MATH_RE = /[\d=+\-−×÷±≈≠≤≥<>%∑∏∫√∞^]/;

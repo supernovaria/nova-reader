@@ -1,12 +1,7 @@
 import { SHORT_UNITS, UNIT_PREFIX_LABELS } from '../shared/constants';
+import { countGraphemes, segmentGraphemes } from '../shared/graphemes';
 import { TokenFlag, type InlineSpan, type Token, type TokenFlagMask } from '../shared/types';
 
-export interface GraphemeSegment {
-  segment: string;
-  index: number;
-}
-
-const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const ALNUM_GRAPHEME_RE = /\p{L}|\p{N}/u;
 const URL_LIKE_RE = /^(?:https?:\/\/|www\.)\S+$/i;
 const ABBREV_END_RE = /(?:^|[\s(\u00A0])(?:e\.g|i\.e|et\s+al|al|dr|mr|mrs|ms|prof|vs|etc|fig|figs|eq|eqs|sec|ch|chap|pp?|no|vol|st|jr|sr|inc|ltd|co|approx|cf|viz|ca)\.?$/i;
@@ -39,22 +34,6 @@ interface RawTokenPiece {
   flags: TokenFlagMask;
   linkUrl: string | null;
   footnoteId: string | null;
-}
-
-export function segmentGraphemes(text: string): GraphemeSegment[] {
-  const result: GraphemeSegment[] = [];
-  for (const item of graphemeSegmenter.segment(text)) {
-    result.push({ segment: item.segment, index: item.index });
-  }
-  return result;
-}
-
-export function countGraphemes(text: string): number {
-  let count = 0;
-  for (const _ of graphemeSegmenter.segment(text)) {
-    count++;
-  }
-  return count;
 }
 
 export function isAlnumGrapheme(segment: string): boolean {

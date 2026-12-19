@@ -7,6 +7,8 @@
  * canvas (jsdom) or before the font has loaded.
  */
 
+import { segmentGraphemes } from '../../shared/graphemes';
+
 /** Cue glyph size relative to the word. */
 export const CUE_SCALE = 0.48;
 
@@ -82,11 +84,6 @@ export function cueLift(glyph: string, kind: CueKind, fontFamily: string): numbe
   return lift;
 }
 
-/** Test hook: forget measured lifts. */
-export function clearCueCache(): void {
-  liftCache.clear();
-}
-
 const ALNUM = /[\p{L}\p{N}]/u;
 
 /**
@@ -104,22 +101,10 @@ export function shiftPivot(
   // Start offsets of letter/digit graphemes
   const starts: number[] = [];
   const lengths: number[] = [];
-  const seg =
-    typeof Intl !== 'undefined' && 'Segmenter' in Intl
-      ? [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)].map((s) => ({
-          index: s.index,
-          len: s.segment.length,
-          ch: s.segment,
-        }))
-      : [...text].reduce<{ index: number; len: number; ch: string }[]>((acc, ch) => {
-          const index = acc.length ? acc[acc.length - 1].index + acc[acc.length - 1].len : 0;
-          acc.push({ index, len: ch.length, ch });
-          return acc;
-        }, []);
-  for (const s of seg) {
-    if (ALNUM.test(s.ch)) {
+  for (const s of segmentGraphemes(text)) {
+    if (ALNUM.test(s.segment)) {
       starts.push(s.index);
-      lengths.push(s.len);
+      lengths.push(s.segment.length);
     }
   }
   if (starts.length === 0) return { orpOffset, orpLength };
