@@ -90,6 +90,36 @@ describe('All settings view', () => {
     expect(expanded()[0].textContent).toContain('Keyboard');
   });
 
+  it('focuses the search on open, except on touch-only screens (no pop-up keyboard)', async () => {
+    const original = window.matchMedia;
+    const setTouchOnly = (on: boolean) => {
+      window.matchMedia = ((q: string) => ({
+        matches: on && q.includes('pointer: coarse'),
+        media: q,
+        addEventListener() {},
+        removeEventListener() {},
+        addListener() {},
+        removeListener() {},
+        onchange: null,
+        dispatchEvent: () => false,
+      })) as unknown as typeof window.matchMedia;
+    };
+    try {
+      setTouchOnly(false);
+      render(<Harness />, container);
+      await flush();
+      expect(document.activeElement?.tagName).toBe('INPUT');
+      render(null, container);
+      (document.activeElement as HTMLElement | null)?.blur();
+      setTouchOnly(true);
+      render(<Harness />, container);
+      await flush();
+      expect(document.activeElement?.tagName).not.toBe('INPUT');
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it('renders a row for every visible setting, straight from the descriptors', async () => {
     render(<Harness />, container);
     await flush();

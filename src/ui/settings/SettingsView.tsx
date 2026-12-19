@@ -19,6 +19,7 @@ import {
 } from '../../shared/setting-descriptors';
 import type { NovaSettings } from '../../shared/settings';
 import { StatsView } from '../feedback/StatsView';
+import { readViewport } from '../phone/phone-layout';
 import { Switch } from './controls';
 import { actionMatches, KeymapEditor } from './KeymapEditor';
 import { SettingRow, type SettingsPatcher } from './SettingControl';
@@ -98,7 +99,8 @@ export function SettingsView(props: SettingsViewProps) {
 
   useEffect(() => {
     if (props.focusGroup) scrollToGroup(props.focusGroup);
-    else searchRef.current?.focus({ preventScroll: true });
+    // Touch-only screens: focusing the search would pop up the on-screen keyboard
+    else if (!readViewport().touchOnly) searchRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.focusGroup]);
 
