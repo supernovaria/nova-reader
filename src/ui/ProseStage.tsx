@@ -1980,18 +1980,20 @@ export function ProseStage({
     setLineChip(mode === 'prose' && !compactStrip ? lineRectOnScreen() : null);
   }, [currentIndex, mode, domVersion, layoutVersion, compactStrip]);
 
-  // The "Your line" button lives in the bottom bar; report state up to ReaderApp
+  // The "Your line" and "Resume auto-scroll" buttons live in the bottom bar; report state up
+  // to ReaderApp. The Split strip has no line focus but does follow the cursor.
+  const resumeAutoScrollRef = useRef<() => void>(() => {});
   useEffect(() => {
-    if (compactStrip) return;
     onLineNavChange?.({
-      dir: lineChip,
+      dir: compactStrip ? null : lineChip,
       jump: () => jumpToLineRef.current(),
       canGoBack,
       goBack: () => {
         engine.goBack();
       },
+      resumeAutoScroll: autoScrollDetached ? () => resumeAutoScrollRef.current() : null,
     });
-  }, [lineChip, canGoBack, compactStrip]);
+  }, [lineChip, canGoBack, compactStrip, autoScrollDetached]);
   useEffect(() => {
     readingFrozenRef.current = false;
     pendingViewRef.current = null;
@@ -2021,6 +2023,7 @@ export function ProseStage({
     lastLineTopRef.current = null;
     scrollToActiveBand(true);
   };
+  resumeAutoScrollRef.current = handleResumeAutoScroll;
 
   const evaluateSelection = () => {
     const articleEl = articleRef.current;
@@ -2691,6 +2694,8 @@ export function ProseStage({
         </button>
       )}
 
+      {/* Wide layouts show this in the bottom bar's slot (ControlBar); CSS keeps the floating
+          button for the phone layout only */}
       {autoScrollDetached && (
         <button
           type="button"

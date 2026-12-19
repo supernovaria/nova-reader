@@ -658,6 +658,11 @@
   border-color: var(--nova-orp);
 }
 
+/* Wide layouts resume from the bottom bar's reserved slot; only the phone keeps the floating button */
+.nova-reader-shell:not([data-nova-phone]) .nova-resume-autoscroll-btn {
+  display: none;
+}
+
 /* ============================================================================
    6. Media Inspector Modal (Figures, Code, Tables, Math)
    ============================================================================ */

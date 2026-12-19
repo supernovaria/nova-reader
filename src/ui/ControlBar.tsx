@@ -70,6 +70,9 @@ function DesktopControlBar(props: ControlBarProps) {
   const backStack = engine.backStack.value;
   const topBack = backStack.length > 0 ? backStack[backStack.length - 1] : null;
   const backLabel = topBack ? BACK_LABELS[topBack.reason] : 'Go back to where you were';
+  const resumeAutoScroll = props.lineNav?.resumeAutoScroll ?? null;
+  const resumeShown = Boolean(resumeAutoScroll);
+  const lineShown = Boolean(props.lineNav?.dir) && !resumeShown;
 
   const cycleChunkSize = () => {
     const next: 1 | 2 | 3 =
@@ -77,7 +80,6 @@ function DesktopControlBar(props: ControlBarProps) {
     updateSettings({ chunkSize: next });
   };
 
-  const paragraphBack: ActionId = mode === 'prose' ? 'reader.paragraphBack' : 'nav.paragraphBack';
   const paragraphForward: ActionId = mode === 'prose' ? 'reader.paragraphForward' : 'nav.paragraphForward';
 
   return (
@@ -117,49 +119,35 @@ function DesktopControlBar(props: ControlBarProps) {
           >
             {'↩'} Go back
           </button>
-          <button
-            type="button"
-            class={`nova-line-nav-btn${props.lineNav?.dir ? ' is-shown' : ''}`}
-            onClick={() => props.lineNav?.jump()}
-            disabled={!props.lineNav?.dir}
-            tabIndex={props.lineNav?.dir ? 0 : -1}
-            title={withKeys('Back to your line', 'reader.jumpToLine')}
-          >
-            {props.lineNav?.dir === 'below' ? '↓' : '↑'} Your line
-          </button>
+          {/* Your line (Reader) and Resume auto-scroll (Guided / Split, playing) never show
+              together; they share one cell, so the slot stays as wide as before */}
+          <span class="nova-line-nav-stack">
+            <button
+              type="button"
+              class={`nova-line-nav-btn nova-line-nav-line${lineShown ? ' is-shown' : ''}`}
+              onClick={() => props.lineNav?.jump()}
+              disabled={!lineShown}
+              tabIndex={lineShown ? 0 : -1}
+              title={withKeys('Back to your line', 'reader.jumpToLine')}
+            >
+              {props.lineNav?.dir === 'below' ? '↓' : '↑'} Your line
+            </button>
+            <button
+              type="button"
+              class={`nova-line-nav-btn nova-line-nav-resume${resumeShown ? ' is-shown' : ''}`}
+              onClick={() => resumeAutoScroll?.()}
+              disabled={!resumeShown}
+              tabIndex={resumeShown ? 0 : -1}
+              title="Resume auto-scroll: follow the cursor again"
+              aria-label="Resume auto-scroll"
+            >
+              {'↘'} Resume scroll
+            </button>
+          </span>
         </div>
       </div>
 
       <div class="nova-transport" role="group" aria-label="Playback transport">
-        <button
-          type="button"
-          class="nova-ctrl-btn nova-hintable"
-          disabled={!hasDoc}
-          onClick={() => engine.stepParagraph(-1)}
-          aria-label="Previous paragraph"
-          title={withKeys('Previous paragraph', paragraphBack)}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M19 20 9 12l10-8v16Z" />
-            <path d="M5 19V5" />
-          </svg>
-          <KeyCaps id={paragraphBack} max={1} />
-        </button>
-
-        <button
-          type="button"
-          class="nova-ctrl-btn nova-hintable"
-          disabled={!hasDoc}
-          onClick={() => engine.stepWord(-1)}
-          aria-label="Previous word"
-          title={withKeys('Previous word', 'nav.wordBack')}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m15 18-6-6 6-6" />
-          </svg>
-          <KeyCaps id="nav.wordBack" max={1} />
-        </button>
-
         <button
           type="button"
           class="nova-ctrl-btn nova-hintable"
@@ -198,20 +186,6 @@ function DesktopControlBar(props: ControlBarProps) {
             </svg>
           )}
           <KeyCaps id="playback.toggle" max={1} />
-        </button>
-
-        <button
-          type="button"
-          class="nova-ctrl-btn nova-hintable"
-          disabled={!hasDoc}
-          onClick={() => engine.stepWord(1)}
-          aria-label="Next word"
-          title={withKeys('Next word', 'nav.wordForward')}
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="m9 18 6-6-6-6" />
-          </svg>
-          <KeyCaps id="nav.wordForward" max={1} />
         </button>
 
         <button

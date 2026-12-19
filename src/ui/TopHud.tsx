@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatKey, keysFor } from '../shared/keymap';
-import { resolveTheme } from '../shared/settings';
 import type { IReaderEngine } from '../shared/types';
-import { keymapSignal, updateSettings } from '../storage/settings-store';
+import { keymapSignal } from '../storage/settings-store';
 import { hintsVisible, KeyCaps, withKeys } from './feedback/key-hints';
 import type { PhoneLayout } from './phone/phone-layout';
 import { searchMarks } from './search/search-state';
@@ -50,13 +49,6 @@ export function formatShortDuration(ms: number): string {
   return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
-function getSystemPrefersDark(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return false;
-  }
-  return window.matchMedia('(prefers-color-scheme: dark)').matches;
-}
-
 export function TopHud(props: TopHudProps) {
   const { engine } = props;
   const doc = engine.doc.value;
@@ -65,14 +57,11 @@ export function TopHud(props: TopHudProps) {
   const lineIndex = engine.currentIndex.value;
   const showLineTick =
     engine.mode.value === 'prose' && engine.readingPosition.value !== null && lineIndex !== currentIndex;
-  const effectiveWpm = engine.effectiveWpm.value;
-  const targetRampActive = engine.targetRampActive.value;
   const activeHeadingIndex = engine.activeHeadingIndex.value;
   const highlights = engine.highlights.value;
   const remainingMs = engine.remainingMs.value;
   const progressRatio = engine.progressRatio.value;
 
-  const [prefersDark, setPrefersDark] = useState<boolean>(getSystemPrefersDark);
   void keymapSignal.value;
   const showHints = hintsVisible(settings.showKeyHints);
   const paletteKeys = keysFor('palette.open', keymapSignal.value);
@@ -93,15 +82,6 @@ export function TopHud(props: TopHudProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = (e: MediaQueryListEvent) => setPrefersDark(e.matches);
-    setPrefersDark(mq.matches);
-    mq.addEventListener?.('change', onChange);
-    return () => mq.removeEventListener?.('change', onChange);
-  }, []);
-
   // Progress, scrubbing and word count cover the counted main text (see bodyEndToken)
   const totalTokens = doc ? engine.bodyEndToken.value : 0;
   const inBackMatter = Boolean(doc) && totalTokens < (doc?.tokens.length ?? 0) && currentIndex >= totalTokens;
@@ -109,9 +89,6 @@ export function TopHud(props: TopHudProps) {
     doc && activeHeadingIndex >= 0 ? doc.headings[activeHeadingIndex] ?? null : null;
   const docTitle = doc?.meta.title?.trim() || 'Nova Reader';
 
-  const resolvedTheme = resolveTheme(settings.theme, prefersDark, settings.customThemeBg);
-  const currentlyDark = resolvedTheme === 'dark' || resolvedTheme === 'oled';
-  const isSystemTheme = settings.theme === 'system';
 
   const computeHoverFromClientX = (clientX: number): HoverPreview | null => {
     const el = trackRef.current;
@@ -206,15 +183,6 @@ export function TopHud(props: TopHudProps) {
       e.preventDefault();
       engine.seekToToken(totalTokens - 1);
     }
-  };
-
-  const handleThemeClick = () => {
-    updateSettings({ theme: currentlyDark ? 'light' : 'dark' });
-  };
-
-  const handleThemeContextMenu = (e: MouseEvent) => {
-    e.preventDefault();
-    updateSettings({ theme: 'system' });
   };
 
   const headingTicks =
@@ -385,29 +353,6 @@ export function TopHud(props: TopHudProps) {
               {sittingMs >= 1000 ? ` · ${formatDuration(sittingMs)}` : ''}
             </span>
           )}
-          <span
-            class={`nova-hud-wpm${targetRampActive && settings.targetWpm > 0 ? ' is-ramping' : ''}`}
-            title={
-              targetRampActive && settings.targetWpm > 0
-                ? `Target ramp active: ${Math.round(effectiveWpm)} → ${settings.targetWpm} WPM`
-                : 'Current reading speed'
-            }
-          >
-            {Math.round(effectiveWpm)}
-            {targetRampActive && settings.targetWpm > 0 && (
-              <>
-                <span class="nova-wpm-arrow" aria-hidden="true">
-                  {' '}
-                  →{' '}
-                </span>
-                <span class="nova-wpm-target">{settings.targetWpm}</span>
-              </>
-            )}{' '}
-            WPM
-          </span>
-          <span class="nova-hud-meta-dot" aria-hidden="true">
-            •
-          </span>
           <span class="nova-hud-words">
             {displayWord.toLocaleString()} / {totalTokens.toLocaleString()}
           </span>
@@ -424,39 +369,6 @@ export function TopHud(props: TopHudProps) {
         </div>
 
         <div class="nova-hud-actions">
-          <button
-            type="button"
-            class={`nova-hud-btn nova-theme-btn${isSystemTheme ? ' is-system' : ''}`}
-            onClick={handleThemeClick}
-            onContextMenu={handleThemeContextMenu}
-            aria-label={
-              isSystemTheme
-                ? `Theme: follow system (${resolvedTheme}). Click to toggle, right-click to keep following.`
-                : `Theme: ${resolvedTheme}. Click to toggle, right-click to follow system.`
-            }
-            title={
-              isSystemTheme
-                ? `Follow system (${resolvedTheme}): click to toggle light/dark, right-click to follow the system`
-                : `Theme: ${resolvedTheme} — Click to toggle, Right-click to follow system`
-            }
-          >
-            {currentlyDark ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            ) : (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-              </svg>
-            )}
-            {isSystemTheme && (
-              <span class="nova-system-badge" title="Follow system">
-                Auto
-              </span>
-            )}
-          </button>
-
           <button
             type="button"
             class="nova-hud-btn nova-typo-btn"
@@ -484,12 +396,12 @@ export function TopHud(props: TopHudProps) {
             type="button"
             class="nova-hud-btn nova-cmd-btn nova-hintable"
             onClick={() => props.onOpenCommandPalette?.()}
-            aria-label="Command palette"
-            title={withKeys('Command palette', 'palette.open')}
+            aria-label="Search commands"
+            title={withKeys('Search commands', 'palette.open')}
           >
+            {/* A command key (⌘), not a magnifier: in-text search is its own panel */}
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="8" />
-              <path d="m21 21-4.3-4.3" />
+              <path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3" />
             </svg>
             {paletteKeys.length > 0 && <span class="nova-kbd-hint">{formatKey(paletteKeys[0])}</span>}
           </button>

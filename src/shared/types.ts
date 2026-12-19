@@ -414,6 +414,8 @@ export interface LineNav {
   /** Section / figure link jumps that can be undone */
   canGoBack: boolean;
   goBack: () => void;
+  /** Guided / Split while playing: you scrolled away; resumes following the cursor (null when following) */
+  resumeAutoScroll?: (() => void) | null;
 }
 
 export interface ProseContextMenuRequest {

@@ -518,20 +518,69 @@ describe('ReaderApp full integration', () => {
     expect(shell.style.getPropertyValue('--nova-rsvp-size')).toBe('48px');
   });
 
-  it('toggles theme via TopHud button and updates data-nova-theme', async () => {
+  it('desktop HUD: no speed copy, no theme button; the command button says "Search commands"', async () => {
     render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     await flushUi();
 
-    const shell = container.querySelector('.nova-reader-shell') as HTMLElement;
-    expect(shell.getAttribute('data-nova-theme')).toBe('light');
+    const hud = container.querySelector('.nova-top-hud') as HTMLElement;
+    expect(hud.textContent).not.toContain('WPM');
+    expect(hud.querySelector('.nova-theme-btn')).toBeNull();
+    // Words read and time left stay
+    expect(hud.querySelector('.nova-hud-words')).not.toBeNull();
+    expect(hud.querySelector('.nova-hud-eta')).not.toBeNull();
+    const cmd = hud.querySelector('.nova-cmd-btn') as HTMLButtonElement;
+    expect(cmd.getAttribute('aria-label')).toBe('Search commands');
+    expect(cmd.title).toContain('Search commands');
+    expect(cmd.title).toContain('Ctrl+K');
+    cmd.click();
+    await flushUi();
+    expect(container.querySelector('.nova-palette-input')).not.toBeNull();
 
-    const themeBtn = container.querySelector('.nova-theme-btn') as HTMLButtonElement;
-    expect(themeBtn).not.toBeNull();
-    themeBtn.click();
+    // The speed stays in the bar, where WPM key feedback lands
+    const bar = container.querySelector('.nova-control-bar') as HTMLElement;
+    expect(bar.querySelector('.nova-wpm-readout')?.textContent).toContain('WPM');
+  });
+
+  it('desktop bar transport: rewind sentence, play, next paragraph only', async () => {
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
     await flushUi();
 
-    expect(engine.settings.value.theme).toBe('dark');
-    expect(shell.getAttribute('data-nova-theme')).toBe('dark');
+    const transport = container.querySelector('.nova-transport') as HTMLElement;
+    const labels = [...transport.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual(['Rewind sentence', 'Play', 'Next paragraph']);
+  });
+
+  it('Resume auto-scroll lives in the bar slot, sharing the cell with Your line', async () => {
+    render(<ReaderApp engine={engine} rootNode={document} surface="tab" />, container);
+    await flushUi();
+
+    const resume = () =>
+      container.querySelector('.nova-control-bar .nova-line-nav-resume') as HTMLButtonElement;
+    const line = container.querySelector('.nova-control-bar .nova-line-nav-line') as HTMLButtonElement;
+    // Both are always in the DOM (reserved slot), hidden until needed
+    expect(resume()).not.toBeNull();
+    expect(line.parentElement).toBe(resume().parentElement);
+    expect(resume().classList.contains('is-shown')).toBe(false);
+    expect(resume().disabled).toBe(true);
+
+    engine.setMode('guided');
+    await flushUi();
+    engine.play();
+    await flushUi();
+
+    const scroller = container.querySelector('.nova-prose-scroller') as HTMLElement;
+    scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
+    await flushUi();
+
+    expect(resume().classList.contains('is-shown')).toBe(true);
+    expect(resume().disabled).toBe(false);
+    expect(line.classList.contains('is-shown')).toBe(false);
+
+    resume().click();
+    await flushUi();
+    expect(resume().classList.contains('is-shown')).toBe(false);
+    expect(engine.playing.value).toBe(true);
+    engine.pause();
   });
 
   it('opens CommandPalette with Ctrl+K, searches document text, and jumps on Enter', async () => {
