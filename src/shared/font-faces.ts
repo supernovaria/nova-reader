@@ -26,7 +26,7 @@ export function buildFontFacesCss(baseUrl: string): string {
   font-family: '${face.family}';
   font-style: ${face.style};
   font-weight: ${face.weight};
-  font-display: block;
+  font-display: swap;
   src: url('${base}/${fontFileName(face)}') format('woff2');
 }
 `,
